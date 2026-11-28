@@ -22,6 +22,7 @@
 //the IOP).
 //--------------------------------------------------------------
 #include "dash_internal.h"
+#include "hdd_install_recovery.h"
 #include "init.h"
 #include <kernel.h>
 #include <delaythread.h>
@@ -209,7 +210,7 @@ void dashWorkerGetStatus(char *out, int size, int *done, int *total)
 //--------------------------------------------------------------
 static void dispatch(void)
 {
-	if (cur_state != CUR_IDLE || q_count == 0)
+	if (cur_state != CUR_IDLE || q_count == 0 || hddInstallRecoveryFault())
 		return;
 	cur = queue[q_head];
 	q_head = (q_head + 1) % JOB_QUEUE;

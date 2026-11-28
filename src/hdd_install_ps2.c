@@ -514,6 +514,59 @@ static int stageSpace(HddInstall *in)
              (unsigned)(available / (1024 * 1024)), (unsigned)((needed + 1024 * 1024 - 1) / (1024 * 1024)));
     return -ENOSPC;
 }
+static int verifyArchiveSha1(HddInstall *in, const char *path, const char *name,
+                             uint32_t size, const char *expected)
+{
+    enum { HASH_READ_SIZE = 32 * 1024 };
+    static const char hex[] = "0123456789abcdef";
+    char status[160], actual[41];
+    uint8_t digest[20];
+    SaveSha1 hash;
+    unsigned char *buffer = memalign(64, HASH_READ_SIZE);
+    if (!buffer) return -ENOMEM;
+
+    snprintf(status, sizeof(status), "Verifying SHA-1 for %s", name);
+    hddInstallStatus(status, 0, size);
+    int ret = genOpen(path, FIO_O_RDONLY);
+    if (ret >= 0) {
+        int fd = ret;
+        saveHashInit(&hash);
+        for (uint32_t offset = 0; offset < size;) {
+            unsigned count = size - offset;
+            if (count > HASH_READ_SIZE) count = HASH_READ_SIZE;
+            ret = readAll(fd, buffer, count);
+            if (ret < 0) break;
+            saveHashUpdate(&hash, buffer, count);
+            offset += count;
+            hddInstallProgress(status, offset, size);
+        }
+        if (ret >= 0) {
+            int extra = genRead(fd, buffer, 1);
+            ret = extra < 0 ? extra : extra ? -EIO : 0;
+        }
+        ret = closeResult(fd, ret);
+    }
+    free(buffer);
+    if (ret < 0) {
+        snprintf(in->error, sizeof(in->error), "Could not read %s for SHA-1 verification (error %d).", name, ret);
+        return ret;
+    }
+
+    saveHashFinish(&hash, digest);
+    for (unsigned i = 0; i < sizeof(digest); i++) {
+        actual[2 * i] = hex[digest[i] >> 4];
+        actual[2 * i + 1] = hex[digest[i] & 15];
+    }
+    actual[sizeof(actual) - 1] = 0;
+    if (strcasecmp(actual, expected)) {
+        hddInstallLog("SHA-1 mismatch for %s: expected %s, read %s", name, expected, actual);
+        snprintf(in->error, sizeof(in->error), "The staged %s does not match Archive.org's SHA-1.", name);
+        return -EBADMSG;
+    }
+    hddInstallLog("SHA-1 verified for %s (%u bytes)", name, (unsigned)size);
+    return 0;
+}
+
 static void transferProgress(int done, int total, void *context)
 {
     InstallTransfer *transfer = context;
@@ -521,10 +574,9 @@ static void transferProgress(int done, int total, void *context)
     hddInstallProgress(transfer->name, done, transfer->expected);
     hddInstallOverall(transfer->completed + (unsigned)done, transfer->total);
 }
-/* Three file attempts: wait 2s before each retry. Reopen with TRUNC before retrying
- * a partial body; never append new bytes to an interrupted response. */
+/* Use the same three-attempt limit for transport errors and archive hash mismatches. */
 static int downloadFile(HddInstall *in, const char *url, const char *name,
-                        uint32_t expected, InstallTransfer *transfer)
+                        uint32_t expected, const char *sha1, InstallTransfer *transfer)
 {
     char path[MAX_PATH];
     int ret = pathJoin(path, sizeof(path), in->stage, name);
@@ -553,9 +605,14 @@ static int downloadFile(HddInstall *in, const char *url, const char *name,
             return closed;
         }
         if (ret >= 0) {
-            if ((uint32_t)size == expected) return 0;
-            snprintf(in->error, sizeof(in->error), "Downloaded file has %d bytes; expected %u.", size, (unsigned)expected);
-            return -EIO;
+            if ((uint32_t)size != expected) {
+                snprintf(in->error, sizeof(in->error), "Downloaded file has %d bytes; expected %u.", size, (unsigned)expected);
+                return -EIO;
+            }
+            if (!sha1) return 0;
+            ret = verifyArchiveSha1(in, path, name, expected, sha1);
+            if (ret >= 0) return 0;
+            retryable = ret == -EBADMSG;
         }
         if (!retryable || attempt == 3) return ret;
         unsigned delay = 2;
@@ -721,7 +778,7 @@ static int downloadLaunchers(HddInstall *in, const char **phase, uint64_t comple
         hddInstallLog("LAUNCHER download %u/%u: %s (%u bytes)", i + 1, in->launcher_count, file->path, (unsigned)file->size);
         hddInstallLogFlush(in);
         InstallTransfer transfer = {file->path, completed, total, file->size};
-        ret = downloadFile(in, url, name, file->size, &transfer);
+        ret = downloadFile(in, url, name, file->size, NULL, &transfer);
         if (ret < 0) return ret;
         in->downloaded_launchers = i + 1;
         ret = hddInstallResumeSave(in); if (ret < 0) return ret;
@@ -736,6 +793,24 @@ static void installerHttpsStatus(const char *status, void *context)
     snprintf(text, sizeof(text), "%.48s: %.72s", *phase, status);
     hddInstallProgress(text, 0, 0);
 }
+static int reuseCachedAsset(HddInstall *in, unsigned asset, const char *path, const char *sha1)
+{
+    const char *name = hddInstallAssetName(asset);
+    unsigned mask = 1u << asset;
+    if (!(in->downloaded_assets & mask) || checkFileSize(in, name, in->sizes[asset]) < 0)
+        return hddInstallRecoveryFault();
+    if (!sha1) return 1;
+    int ret = verifyArchiveSha1(in, path, name, in->sizes[asset], sha1);
+    if (ret != -EBADMSG) return ret < 0 ? ret : 1;
+
+    /* Invalidate the old checkpoint before truncating its cached archive. */
+    in->downloaded_assets &= ~mask;
+    ret = hddInstallResumeSave(in);
+    if (ret < 0) return ret;
+    hddInstallLog("Cached %s failed SHA-1 verification; downloading a fresh copy", name);
+    return 0;
+}
+
 static int downloadInstaller(HddInstall *in, const char **phase)
 {
     HttpsResponse response;
@@ -824,8 +899,18 @@ static int downloadInstaller(HddInstall *in, const char **phase)
     }
     for (unsigned asset = 0; asset < HDD_INSTALL_ASSETS; asset++) {
         if (!hddInstallSelectedAsset(in, asset)) continue;
-        if (pathJoin(local, sizeof(local), in->stage, hddInstallAssetName(asset)) < 0) { ret = -ENAMETOOLONG; goto invalid; }
-        if ((in->downloaded_assets & (1u << asset)) && checkFileSize(in, hddInstallAssetName(asset), in->sizes[asset]) == 0) {
+        const char *name = hddInstallAssetName(asset);
+        int is_archive = asset == HI_SYSTEM || asset == HI_LANGUAGE || asset == HI_CHANNELS || asset == HI_PS2LINUX;
+        const char *sha1 = is_archive && !in->populated ? in->hashes[asset] : NULL;
+        if (sha1 && !hddInstallHex(sha1, 40)) {
+            snprintf(in->error, sizeof(in->error), "The source SHA-1 for %s is missing or invalid.", name);
+            ret = -EINVAL;
+            goto invalid;
+        }
+        if (pathJoin(local, sizeof(local), in->stage, name) < 0) { ret = -ENAMETOOLONG; goto invalid; }
+        ret = reuseCachedAsset(in, asset, local, sha1);
+        if (ret < 0) goto invalid;
+        if (ret > 0) {
             downloaded += in->sizes[asset]; hddInstallOverall(downloaded, download_total); continue;
         }
         if (hddInstallRecoveryFault()) { ret = HDD_INSTALL_ATA_TIMEOUT; goto invalid; }
@@ -837,14 +922,14 @@ static int downloadInstaller(HddInstall *in, const char **phase)
             snprintf(url, sizeof(url), "https://archive.org/download/%s/%s", in->archive_item,
                      asset == HI_CHANNELS ? in->channels : in->archives[asset - HI_SYSTEM]);
         else snprintf(url, sizeof(url), "https://raw.githubusercontent.com/" HDD_INSTALL_REPOSITORY "/%s/%s", in->commit, hddInstallAssetPath(asset));
-        *phase = hddInstallAssetName(asset);
-        hddInstallLog("DOWNLOAD %u/%u: %s", asset + 1, (unsigned)HDD_INSTALL_ASSETS, *phase);
+        *phase = name;
+        hddInstallLog("DOWNLOAD %u/%u: %s", asset + 1, (unsigned)HDD_INSTALL_ASSETS, name);
         hddInstallLog("URL: %s", url);
         hddInstallLog("Destination: %s; expected=%u bytes", local, (unsigned)in->sizes[asset]);
         hddInstallLogFlush(in);
         {
-            InstallTransfer transfer = {hddInstallAssetName(asset), downloaded, download_total, in->sizes[asset]};
-            ret = downloadFile(in, url, hddInstallAssetName(asset), in->sizes[asset], &transfer);
+            InstallTransfer transfer = {name, downloaded, download_total, in->sizes[asset]};
+            ret = downloadFile(in, url, name, in->sizes[asset], sha1, &transfer);
         }
         hddInstallLogFlush(in);
         if (ret < 0) goto invalid;

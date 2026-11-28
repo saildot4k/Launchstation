@@ -94,7 +94,7 @@ static void dashModalMessage(int icon,const char *title,const char *body,const c
 static int dashWorkerSubmit(const char *s,int flags,void(*run)(void*),void(*done)(void*),void *arg){
  assert(s&&flags==1&&run&&!done);if(worker_error)return -1;run(arg);worker_runs++;return 1;
 }
-int dashHddInstallAwait(int id,const char *title){assert(id==1&&title);return 1;}
+int dashHddInstallAwait(int id,const char *title,int show_fault_log){assert(id==1&&title&&!show_fault_log);return 1;}
 static int dashModalSelect(const char *title,const char *const *items,int count,int initial){
  if(!strcmp(title,"Choice 7 of 7: Download temp location")){
   assert(count==2&&initial==0&&!strcmp(items[0],"hdd0:__common:pfs:/tmp")&&!strcmp(items[1],"ata0:/tmp"));

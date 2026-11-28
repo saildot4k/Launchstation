@@ -13,14 +13,11 @@ code = r'''
 #include "dash_internal.h"
 #include "hdd_install_recovery.h"
 #include <assert.h>
-#include <setjmp.h>
 #include <stdio.h>
-#include <string.h>
 extern int __wrap_sceSifCallRpc(SifRpcClientData_t*,int,int,void*,int,void*,int,SifRpcEndFunc_t,void*);
 extern int __wrap_sceSifBindRpc(SifRpcClientData_t*,int,int);
 static u64 now;
 static int polls,calls,binds,resets,scenario,worker=1;
-static jmp_buf reload_timeout;
 static int *live_buffer;
 static SifRpcClientData_t *waiting;
 u64 Timer(void){return now;}
@@ -28,12 +25,7 @@ int GetThreadId(void){return 2;}
 int dashWorkerOnThread(void){return worker;}
 int DashIsActive(void){return !worker;}
 int dashGfxCanYield(void){return 1;}
-void dashLoadingRedraw(void){assert(!worker&&hddInstallRebootPending());}
-void dashHddInstallRecoveryStop(const char *reason){
- assert(!worker&&waiting&&live_buffer&&hddInstallRebootPending());
- assert(strstr(reason,"driver reload timed out"));
- longjmp(reload_timeout,1);
-}
+void dashLoadingRedraw(void){assert(0);}
 int __real_sceSifCallRpc(SifRpcClientData_t *cd,int cmd,int mode,void *send,int size,void *recv,int rsize,SifRpcEndFunc_t cb,void *arg){
  (void)cmd;(void)send;(void)size;(void)cb;(void)arg;calls++;assert(rsize==4&&recv==live_buffer);
  if(hddInstallRecoveryActive())assert(mode&SIF_RPC_M_NOWAIT);
@@ -58,8 +50,7 @@ static void reset(int n){
  hddInstallRecoveryEnd();scenario=n;now=0;polls=calls=binds=resets=0;waiting=NULL;
  hddInstallRecoveryBegin();assert(!hddInstallRecoveryFault()&&!hddInstallRecoveryResetRequested());
 }
-int main(int argc,char **argv){
- int restart_with_missing_server=argc==2 && !strcmp(argv[1],"bind");
+int main(void){
  int output=1234;live_buffer=&output;SifRpcClientData_t cd={0};
  reset(0);assert(!__wrap_sceSifCallRpc(&cd,1,0,NULL,0,&output,4,NULL,NULL)&&calls==1&&!resets&&!hddInstallRecoveryFault());
  reset(2);assert(!__wrap_sceSifCallRpc(&cd,1,0,NULL,0,&output,4,NULL,NULL)&&hddInstallRecoveryFault()==-502);
@@ -74,16 +65,6 @@ int main(int argc,char **argv){
  hddInstallRecoveryEnd();assert(!hddInstallRecoveryActive()&&!hddInstallRecoveryFault());
  hddInstallRecoveryObserve(-502);assert(!hddInstallRecoveryFault());
  assert(!__wrap_sceSifCallRpc(&cd,1,0,NULL,0,&output,4,NULL,NULL));
- worker=0;
- dashIoInit();
- reset(restart_with_missing_server?4:1);hddInstallRebootRequest();
- if(!setjmp(reload_timeout)){
-  if(restart_with_missing_server)__wrap_sceSifBindRpc(&cd,123,0);
-  else __wrap_sceSifCallRpc(&cd,1,0,NULL,0,&output,4,NULL,NULL);
-  assert(0);
- }
- assert(!resets&&!hddInstallRecoveryFault()&&now>=HDD_INSTALL_RPC_TIMEOUT_MS);
- assert(restart_with_missing_server?binds>1:cd.busy);
  puts("PASS: returned ATA faults suppress cleanup RPCs; stalled calls/bindings retain buffers until UI reset; non-installer paths stay unchanged");
 }
 '''
@@ -96,7 +77,6 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-recovery-') as directory:
                     str(root / 'src/dash_io.c'), str(root / 'src/hdd_install_recovery.c'),
                     str(d / 'test.c'), '-Wl,--gc-sections', '-o', str(d / 'test')], check=True)
     subprocess.run([str(d / 'test')], check=True, timeout=10)
-    subprocess.run([str(d / 'test'), 'bind'], check=True, timeout=10)
 
 
 def function(source, signature):
@@ -124,7 +104,7 @@ typedef uint64_t u64;
 typedef struct { int pressed; } DashInput;
 static int debug_open,worker_alive,done,suspended,stopped,forgot,reset_calls,sync_calls;
 static int rebuilding,core_calls,pads,inputs,frames,pumps,fallback,loading,ds34;
-static int fail_reset,fail_sync,fail_pad,expect_terminal,storage,raw,fail_storage;
+static int fail_reset,fail_sync,fail_pad,expect_terminal,fault_log;
 static int pccf_bus_owned,pccf_loaded;
 static unsigned iop_reset_generation;
 static u64 now;
@@ -136,26 +116,19 @@ static void SifInitRpc(int n){assert(!n&&!rebuilding);}
 #define SIF_REG_SMFLAG 1
 #define SIF_REG_MSFLAG 2
 #define SIF_SYSREG_SUBADDR 3
-static int exited_rpc, cache_writebacks;
+static int exited_rpc;
 static void SifExitRpc(void){assert(!rebuilding);exited_rpc++;}
-#define WRITEBACK_DCACHE 0
-static void FlushCache(int mode){
-    assert(mode==WRITEBACK_DCACHE&&hddInstallRebootPending()&&!hddInstallRecoveryFault());
-    assert(worker_alive&&suspended&&exited_rpc==1&&!reset_calls&&!rebuilding);
-    cache_writebacks++;
-}
 static unsigned SifGetReg(int reg){assert(reg>=1&&reg<=3);return 0x12345678;}
 static int SifIopReset(const char *s,int n){
     assert(s&&!s[0]&&!n&&suspended&&!rebuilding&&exited_rpc);
-    assert(cache_writebacks==!!hddInstallRebootPending());
     reset_calls++;return !fail_reset&&reset_calls>=2;
 }
 static int SifIopSync(void){assert(reset_calls>=2&&!rebuilding);sync_calls++;if(!fail_sync&&sync_calls>=2){stopped=1;return 1;}return 0;}
 static void padForgetAfterRecovery(void){assert(stopped&&!rebuilding);forgot++;}
 static void clearPadPressState(void){assert(stopped);}
-static void fileXioExit(void){assert(stopped&&(!worker_alive||hddInstallRebootPending())&&forgot);rebuilding=1;core_calls++;}
+static void fileXioExit(void){assert(stopped&&!worker_alive&&forgot);rebuilding=1;core_calls++;}
 static void SifLoadFileExit(void){assert(rebuilding);}
-static void clearIopModuleState(void){assert(rebuilding&&(!worker_alive||hddInstallRebootPending()));}
+static void clearIopModuleState(void){assert(rebuilding&&!worker_alive);}
 static int SifLoadFileInit(void){assert(rebuilding);return 0;}
 static int SifInitIopHeap(void){assert(rebuilding);return 0;}
 static void initsbv_patches(void){assert(rebuilding);}
@@ -164,11 +137,8 @@ static void dashSoundShutdown(void){assert(rebuilding);}
 #ifdef DS34
 static void loadDs34InputModules(void){assert(rebuilding);ds34++;}
 #endif
-static int setupPad(void){assert(rebuilding&&(!worker_alive||hddInstallRebootPending()));pads++;return !fail_pad;}
+static int setupPad(void){assert(rebuilding&&!worker_alive);pads++;return !fail_pad;}
 static void startKbd(void){assert(pads);}
-static unsigned getIopResetGeneration(void){return iop_reset_generation;}
-static int loadHddModules(void){assert(hddInstallRebootPending()&&pads&&worker_alive);storage++;return !fail_storage;}
-static int hddFormatLoad(void){assert(hddInstallRebootPending()&&storage==1);raw++;return 0;}
 void hddInstallLog(const char *s,...){assert(s);}
 void hddInstallProgress(const char *s,int a,int b){assert(s&&!a&&!b);}
 static void dashLoadingFrame(const char *s,int a,int b){
@@ -189,28 +159,33 @@ static void dashWorkerPump(void){
 }
 static void dashInputPoll(DashInput *in){assert(in&&!hddInstallRecoveryFault());inputs++;}
 static void debugInput(DashInput *in){assert(in);}
+static void debugShowFault(void){
+    assert(hddInstallRecoveryFault()==HDD_INSTALL_ATA_TIMEOUT);
+    assert(!reset_calls&&!suspended&&!pads&&!core_calls&&!pumps&&!inputs);
+    fault_log=hddInstallRecoveryResetRequested()?2:1;
+    longjmp(terminal,1);
+}
 static int dashWorkerAwait(int id,const char *s,int cancelable){assert(id==1&&s&&!cancelable);fallback++;return 1;}
 '''
 transport += init[init.index('static const char *installer_recovery_error'):init.index('int resetInstallerIopTransport(')]
 transport += function(init, 'int resetInstallerIopTransport(')
 transport += function(init, 'int reloadInstallerCoreAfterReset(')
-transport += function(ui, 'void dashHddInstallRecoveryStop(')
 transport += function(ui, 'void dashHddInstallRecoveryFailed(')
 transport += function(ui, 'int dashHddInstallAwait(')
 transport += r'''
 static void reset(void){
-    hddInstallRecoveryEnd();exited_rpc=cache_writebacks=0;worker_alive=1;
+    hddInstallRecoveryEnd();exited_rpc=0;worker_alive=1;
     done=suspended=stopped=forgot=reset_calls=sync_calls=0;
     rebuilding=core_calls=pads=inputs=frames=pumps=fallback=loading=ds34=0;
-    fail_reset=fail_sync=fail_pad=expect_terminal=storage=raw=fail_storage=0;pccf_bus_owned=pccf_loaded=1;now=0;
+    fail_reset=fail_sync=fail_pad=expect_terminal=fault_log=0;pccf_bus_owned=pccf_loaded=1;now=0;
 }
 int main(void){
-    reset();assert(dashHddInstallAwait(1,"Fallback")&&fallback==1&&!frames);
-    reset();hddInstallRecoveryBegin();assert(dashHddInstallAwait(1,"Normal"));
+    reset();assert(dashHddInstallAwait(1,"Fallback",0)&&fallback==1&&!frames);
+    reset();hddInstallRecoveryBegin();assert(dashHddInstallAwait(1,"Normal",1));
     assert(!worker_alive&&!core_calls&&inputs==1&&frames==1&&!loading);
     reset();hddInstallRecoveryBegin();hddInstallRecoveryRequestReset();
     unsigned generation=iop_reset_generation;
-    assert(dashHddInstallAwait(1,"Recovery"));
+    assert(dashHddInstallAwait(1,"Recovery",0));
     assert(!worker_alive&&!inputs&&!core_calls&&hddInstallRecoveryWasReset()&&forgot==1);
     assert(iop_reset_generation==generation+1&&!pccf_bus_owned&&!pccf_loaded);
     hddInstallRecoveryEnd();assert(reloadInstallerCoreAfterReset()&&core_calls==1&&pads==1);
@@ -222,21 +197,20 @@ int main(void){
     for(int failure=0;failure<2;failure++){
         reset();fail_reset=!failure;fail_sync=failure;expect_terminal=1;
         hddInstallRecoveryBegin();hddInstallRecoveryRequestReset();
-        if(!setjmp(terminal)){dashHddInstallAwait(1,"Failed reset");assert(0);}
+        if(!setjmp(terminal)){dashHddInstallAwait(1,"Failed reset",0);assert(0);}
         assert(strstr(installerIopRecoveryError(),failure?"boot completion":"could not be queued"));
         assert(now>=15000&&worker_alive&&!forgot&&!core_calls&&!hddInstallRecoveryWasReset());
     }
-    for(int failed=0;failed<2;failed++){
-        reset();fail_storage=failed;hddInstallRecoveryBegin();hddInstallRebootRequest();
-        assert(dashHddInstallAwait(1,"Planned reboot"));
-        assert(stopped&&forgot==1&&core_calls==1&&pads==1&&storage==1&&raw==!failed&&cache_writebacks==1);
-        assert(!worker_alive&&!hddInstallRebootPending()&&!hddInstallRecoveryWasReset());
-        assert(hddInstallRebootResult()==(failed?-ENODEV:0));
+    for(int mode=0;mode<3;mode++){
+        reset();hddInstallRecoveryBegin();
+        if(mode==1)hddInstallRecoveryRequestReset();
+        else hddInstallRecoveryObserve(HDD_INSTALL_ATA_TIMEOUT);
+        if(mode==2){done=1;worker_alive=0;}
+        if(!setjmp(terminal)){dashHddInstallAwait(1,"PSBBN installation",1);assert(0);}
+        assert(fault_log==(mode==1?2:1)&&!hddInstallRecoveryWasReset()&&hddInstallRecoveryActive());
+        assert(worker_alive==(mode!=2)&&!reset_calls&&!inputs&&!core_calls&&!frames);
     }
-    reset();fail_sync=expect_terminal=1;hddInstallRecoveryBegin();hddInstallRebootRequest();
-    if(!setjmp(terminal)){dashHddInstallAwait(1,"Failed planned reboot");assert(0);}
-    assert(strstr(installerIopRecoveryError(),"boot completion")&&hddInstallRebootPending()&&!storage);
-    puts("PASS: reset skips old-server cleanup, UI releases RPC only after IOP acknowledgment, rebuild follows worker unwind, reset failures retain buffers");
+    puts("PASS: PSBBN halts on ATA or RPC timeout with buffers retained; other recovery waits for IOP acknowledgment before reloading drivers");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='hdd-installer-reset-') as directory:

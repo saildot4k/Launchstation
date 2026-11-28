@@ -168,7 +168,7 @@ static int writeLog(int fd, const char *text, unsigned size)
     }
     return 0;
 }
-static void flushLog(HddInstall *in, int checkpoint)
+void hddInstallLogFlush(HddInstall *in)
 {
     HddInstallLogSnapshot snap;
     char path[sizeof(log_state.path)], line[HDD_INSTALL_LOG_COLS + 1];
@@ -202,8 +202,6 @@ static void flushLog(HddInstall *in, int checkpoint)
                 ret = fileXioSync(volume, 0);
             }
         }
-        if (ret >= 0 && checkpoint)
-            ret = fileXioDevctl("hdd0:", HDIOC_FLUSH, NULL, 0, NULL, 0);
         if (ret >= 0) { lock(); log_state.saved = written; unlock(); }
     }
     lock(); previous = log_state.disk_error; log_state.disk_error = ret < 0 ? ret : 0;
@@ -211,6 +209,3 @@ static void flushLog(HddInstall *in, int checkpoint)
     unlock();
     if (ret < 0 && ret != previous) hddInstallLog("LOG WRITE ERROR %d; diagnostics remain in RAM", ret);
 }
-
-void hddInstallLogFlush(HddInstall *in) { flushLog(in, 0); }
-void hddInstallLogCheckpoint(HddInstall *in) { flushLog(in, 1); }

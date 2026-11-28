@@ -188,7 +188,7 @@ int main(void) {
     headers[0].prev^=8*MB;cache[0].flags|=APA_CACHE_FLAG_DIRTY;apaCacheFlushAllDirty(0);
     assert(hddApaCanAllocate(readSector,NULL,hddDevices[0].totalLBA,8*MB)==-EIO);
     assert(flushes>1000);
-    puts("PASS: 8/128 MiB size choices and jumps, free-space bounds, existing growth minima, production mixed-size allocator, free splits/coalescing, 2000 fragmented operations and APA Jail bounds");
+    puts("PASS: 8/128 MiB size choices and jumps, free-space bounds, existing growth minima, production mixed-size allocator, free splits/coalescing, 2000 fragmented operations and APA-Jail bounds");
 }
 '''
 with tempfile.TemporaryDirectory(prefix="apa-mini-") as tmp:

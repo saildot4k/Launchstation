@@ -43,8 +43,7 @@ int hddGetApaCapacity(uint32_t *sectors);
 int hddFormatLoad(void);
 int hddFormatDisk(const HddFormatPlan *plan, int *started);
 /* The installer can restart the raw session while retaining its EE state. */
-typedef int (*HddInstallRestart)(void *);
-typedef int (*HddInstallPopulate)(void *, const HddFormatIo *, HddInstallRestart);
+typedef int (*HddInstallPopulate)(void *, const HddFormatIo *);
 /* Commit a downloaded MBR only after its files/configs have been installed.
  * Also refresh A2 recovery metadata after new partitions. An optional populate
  * callback runs inside the raw session before activation. NULL mbr skips boot

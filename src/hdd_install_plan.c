@@ -141,7 +141,7 @@ int hddInstallRequiredMb(const HddInstall *in, unsigned base)
             end = start + size;
         }
     }
-    /* The outer APA Jail reservation remains aligned to 128 MiB. */
+    /* The outer APA-Jail reservation remains aligned to 128 MiB. */
     if (in->jail) end = (end + 127u) & ~127u;
     if (end > 131072 || in->reserved_mb > 131072 - end) return -ENOSPC;
     return end - base + in->reserved_mb;

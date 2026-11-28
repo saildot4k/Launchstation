@@ -357,7 +357,7 @@ int main(void) {
         assert(scan.ret == 0 && scan.formatted && scan.n == 3 && scan.filesystem == (HDD_FS_APA | format));
         assert(!scan.filesystem_error && format_reads == 6 && !mounts && !unmounts);
         hm.filesystem = scan.filesystem; hm.status = scan.status; actStatus();
-        assert(strstr(status_body, "APA Jail") && strstr(status_body, "APA partitions") && strstr(status_body, "File Browser"));
+        assert(strstr(status_body, "APA-Jail") && strstr(status_body, "APA partitions") && strstr(status_body, "File Browser"));
         free(scan.parts);
     }
     /* Additional-probe failures cannot erase known APA or its partition list. */

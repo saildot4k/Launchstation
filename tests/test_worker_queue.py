@@ -27,7 +27,8 @@ void *_gp;
 void (*iopResetNotify)(int);
 int (*iopResetBlocked)(void);
 int dashWorkerOnThread(void);
-static int drained, signaled;
+static int drained, signaled, installer_fault;
+static int hddInstallRecoveryFault(void) {return installer_fault;}
 static int CreateSema(void *p) {(void)p; return 1;}
 static int CreateThread(void *p) {(void)p; return 2;}
 static int StartThread(int id, void *p) {(void)id; (void)p; return 0;}
@@ -64,8 +65,14 @@ int main(void) {
         assert(!dashWorkerDone(ids[i]));
         cur.run(cur.arg); /* deterministic completion of one kernel job */
         cur_state=CUR_FINISHED;
+        if (i == 0) installer_fault = -502;
         dashWorkerPump();
         assert(dashWorkerDone(ids[i]));
+        if (i == 0) {
+            assert(cur_state == CUR_IDLE && q_count == JOB_QUEUE);
+            installer_fault = 0;
+            dashWorkerPump();
+        }
     }
     assert(!dashWorkerBusy() && ran == JOB_QUEUE+1 && finished == ran);
     puts("PASS: unavailable/full rejection, caller ownership, no UI libmc wait, FIFO IDs and callbacks");

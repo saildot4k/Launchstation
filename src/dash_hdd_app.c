@@ -375,17 +375,17 @@ static void prepare(void *arg)
     int ret = releasePfs();
     if (ret < 0) { in->result = ret; return; }
     uint32_t limit;
-    context(in, "Reading APA Jail boundary", "hdd0:");
+    context(in, "Reading APA-Jail boundary", "hdd0:");
     ret = hddGetApaCapacity(&limit);
     if (ret < 0) { in->result = ret; return; }
     context(in, "Checking HDD status", "hdd0:");
     ret = fileXioDevctl("hdd0:", HDIOC_STATUS, NULL, 0, NULL, 0);
     if (ret) { in->result = ret < 0 ? ret : -ENODEV; return; }
-    /* Only an APA Jail hybrid is suitable for a launcher targeting ata0. */
+    /* Only an APA-Jail hybrid is suitable for a launcher targeting ata0. */
     int sectors = fileXioDevctl("hdd0:", HDIOC_TOTALSECTOR, NULL, 0, NULL, 0);
     if (sectors >= -4095 && sectors <= 0) { in->result = sectors ? sectors : -ENODEV; return; }
     if (limit >= (uint32_t)sectors) {
-        snprintf(in->network.error, sizeof(in->network.error), "This HDD has no APA Jail FAT/exFAT area for ata0:/APPS.");
+        snprintf(in->network.error, sizeof(in->network.error), "This HDD has no APA-Jail FAT/exFAT area for ata0:/APPS.");
         in->result = -ENOTSUP; return;
     }
     context(in, "Checking free APA space", "hdd0:");
@@ -397,7 +397,7 @@ static void prepare(void *arg)
     if (ret >= 0) ret = exists("pfs3:/osdmenu/hosdmenu.elf");
     ret = unmountPartition(in, ret == 1 ? 0 : ret < 0 ? ret : -ENOENT);
     if (ret < 0) {
-        snprintf(in->network.error, sizeof(in->network.error), "Install HOSDMenu on this APA Jail HDD first.");
+        snprintf(in->network.error, sizeof(in->network.error), "Install HOSDMenu on this APA-Jail HDD first.");
         in->result = ret; return;
     }
     context(in, "Preparing app download folder", APP_TEMP);
@@ -711,7 +711,7 @@ static int run(AppInstall *in, const char *title, void (*work)(void *))
     hddInstallRecoveryBegin();
     int id = dashWorkerSubmit(title, 0, work, NULL, in);
     if (id < 0) { hddInstallRecoveryEnd(); dashLoadingEnd(); in->result = -EBUSY; return 0; }
-    int done = dashHddInstallAwait(id, title);
+    int done = dashHddInstallAwait(id, title, 0);
     int fault = hddInstallRecoveryFault(), reset = hddInstallRecoveryWasReset();
     hddInstallRecoveryEnd();
     if (fault || in->metadata_error) {
@@ -807,12 +807,12 @@ void dashHddInstallApp(const char *psu_path)
     int count = 1, installed = 0, result = 0;
     if (!dashWorkerAwaitAll("Preparing app installer")) return;
     if (console_is_PSX) {
-        dashModalMessage(DI_WARNING, "App installer unavailable", "This installer requires a PS2 APA Jail HDD with HOSDMenu.", NULL); return;
+        dashModalMessage(DI_WARNING, "App installer unavailable", "This installer requires a PS2 APA-Jail HDD with HOSDMenu.", NULL); return;
     }
     if (vmcMounted[0] || vmcMounted[1] || isFtpServerRunning()) {
         dashModalMessage(DI_WARNING, "HDD busy", "Unmount VMCs and stop the FTP server before installing an app.", NULL); return;
     }
-    if (!dashModalConfirm("Install apps to HDD", "Requires an Internet connection to download HDD icons and artwork from PSBBN DP. Requires APA Jail with HOSDMenu; app files go on ata0: and each launcher uses an 8 MiB APA partition.", "Continue", 0)) return;
+    if (!dashModalConfirm("Install apps to HDD", "Requires an Internet connection to download HDD icons and artwork from PSBBN DP. Requires APA-Jail with HOSDMenu; app files go on ata0: and each launcher uses an 8 MiB APA partition.", "Continue", 0)) return;
     if (!psu_path) {
         count = dashPickFiles("Choose app PSUs", "", "PSU", &paths);
         if (!count) return;

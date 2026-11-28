@@ -1563,7 +1563,7 @@ static void actionsMenu(void)
 			ADD(DI_TEXT, "Open in Text Editor", NULL, 0, F_EDIT);
 #if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
 		if (f && !isDir(f) && fb.nmarked <= 1 && fullPath(f, path, sizeof(path)) && genCmpFileExt(path, "PSU"))
-			ADD(DI_ARCHIVE_EXTRACT, "Install app to HDD...", "APA Jail; Internet required", 0, F_HDD_APP);
+			ADD(DI_ARCHIVE_EXTRACT, "Install app to HDD...", "APA-Jail; Internet required", 0, F_HDD_APP);
 #endif
 		if (is_elf && !ps1_card) {
 			int args_disabled = isPcCardCfPath(fb.dir) ? 1 : 0;

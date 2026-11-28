@@ -1907,7 +1907,7 @@ static void stopDs34Input(void)
 
 /* Installer reset with bounded queue/boot waits. It does not call storage,
  * PAD, audio or card servers. A faulted worker keeps its RPC buffers pinned
- * until the reset is acknowledged. A planned pause has closed its handles. */
+ * until the reset is acknowledged. */
 static const char *installer_recovery_error = "IOP recovery failed. Restart the console.";
 const char *installerIopRecoveryError(void) { return installer_recovery_error; }
 static void installerResetTrace(const char *phase)
@@ -1932,13 +1932,6 @@ int resetInstallerIopTransport(void)
 	 * sending the reset command. This only touches EE state; old client/DMA
 	 * buffers remain alive until the IOP acknowledges its new boot. */
 	SifExitRpc();
-	if (hddInstallRebootPending()) {
-		/* The extraction worker has drained its I/O and still owns the
-		 * live gzip and ext2 state in EE memory. Preserve dirty data. */
-		hddInstallLog("PLANNED IOP reboot: EE data cache writeback starting");
-		FlushCache(WRITEBACK_DCACHE);
-		hddInstallLog("PLANNED IOP reboot: EE data cache writeback complete");
-	}
 	started = Timer();
 	while (!SifIopReset("", 0)) {
 		if (Timer() - started >= 15000) { installerResetTrace("reset queue timeout"); return 0; }
@@ -1961,8 +1954,7 @@ int resetInstallerIopTransport(void)
 }
 int reloadInstallerCoreAfterReset(void)
 {
-	/* The worker has unwound or is paused between archive entries with no
-	 * live IOP handles or RPCs. Its old library mutexes and buffers are free. */
+	/* The worker has unwound. Its old library mutexes and buffers are free. */
 	installer_recovery_error = "IOP core services could not be loaded. Restart the console.";
 	hddInstallLog("IOP recovery: rebuilding EE file and heap clients");
 	fileXioExit(); SifLoadFileExit(); clearIopModuleState();

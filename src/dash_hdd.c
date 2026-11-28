@@ -219,7 +219,7 @@ static void scanRun(HddJob *j)
 				if (hddApaLimit(hddReadFormatSector, "hdd0:", (u32)sectors, &limit) == 0)
 					j->apa_mb = limit / SECTORS_PER_MB;
 			}
-			/* APA Jail can contain both APA and FAT/exFAT metadata. Check
+			/* APA-Jail can contain both APA and FAT/exFAT metadata. Check
 			 * independently and retain the driver-confirmed APA result. */
 			j->filesystem_error = hddProbeFilesystem(hddReadFormatSector, "hdd0:", (u32)sectors, &additional);
 			if (j->filesystem_error == 0)
@@ -488,6 +488,7 @@ static int runJob(HddJob *j, const char *title, int cancelable)
 {
 	int probing = j->op == HOP_RESUME_LOOKUP || j->op == HOP_RESUME_AVAILABLE;
 	int recoverable = j->installer && (probing || j->op == HOP_DOWNLOAD_INSTALLER || j->op == HOP_INSTALL_SOFTWARE);
+	int show_fault_log = j->installer && (j->installer->flags & HDD_INSTALL_PSBBN) && j->op == HOP_INSTALL_SOFTWARE;
 	int owns_loading = recoverable && !dashLoadingActive();
 	if (owns_loading) dashLoadingBegin(title);
 	/* Both fresh and resumed installs reach here after the download worker has
@@ -510,13 +511,18 @@ static int runJob(HddJob *j, const char *title, int cancelable)
 			return 0;
 		}
 		if (!(recoverable || (j->installer && (j->installer->flags & HDD_INSTALL_PSBBN)) ?
-		      dashHddInstallAwait(id, title) : dashWorkerAwait(id, title, cancelable))) {
+		      dashHddInstallAwait(id, title, show_fault_log) : dashWorkerAwait(id, title, cancelable))) {
 			j->abandoned = 1; return 0;
 		}
 		if (!recoverable) return 1;
 		fault = hddInstallRecoveryFault(); was_reset = hddInstallRecoveryWasReset();
 		hddInstallRecoveryEnd();
-		if (!fault) { if (owns_loading) dashLoadingEnd(); return 1; }
+		if (!fault) {
+			/* Review failed PSBBN installs without the post-install IOP reboot. */
+			if (show_fault_log && j->ret < 0) j->format_started = 0;
+			if (owns_loading) dashLoadingEnd();
+			return 1;
+		}
 		hddInstallLog("ATA timeout: recovering %s (completed %u retries)", title, j->installer->recovery_attempts);
 		hddInstallProgress("Recovering storage and controller", 0, 0);
 		/* The worker has unwound. No old file/RPC buffers may be in use now. */
@@ -1002,7 +1008,7 @@ static void actRenameGame(HddPart *p)
 static void actFormat(void)
 {
 #ifndef NO_IOP_RESET
-	static const char *const formats[] = {"APA", "exFAT", "APA Jail (APA + exFAT)"};
+	static const char *const formats[] = {"APA", "exFAT", "APA-Jail (APA + exFAT)"};
 	HddFormatPlan plan;
 	HddInstall install;
 	HddJob *j;
@@ -1223,7 +1229,7 @@ static void actResume(void)
 	}
 	DashTableRow rows[14]; char values[14][96]; int count = 0;
 #define RESUME_ROW(label_, ...) do { snprintf(values[count], sizeof(values[count]), __VA_ARGS__); rows[count].label = label_; rows[count].value = values[count]; count++; } while (0)
-	RESUME_ROW("Layout", "%s", install.jail ? "APA Jail (APA + exFAT)" : "APA");
+	RESUME_ROW("Layout", "%s", install.jail ? "APA-Jail (APA + exFAT)" : "APA");
 	RESUME_ROW("Drive capacity", "%u MiB", (unsigned)(plan.sectors / 2048));
 	RESUME_ROW("Cache", "%.95s", (install.flags & HDD_INSTALL_PSBBN) && !install.stage_on_ata ? HDD_INSTALL_PFS_TEMP : install.stage);
 	RESUME_ROW("Repository", "%.7s", install.commit);
@@ -1277,7 +1283,7 @@ static void actStatus(void)
 	char body[320], detail[48];
 
 	if ((hm.filesystem & HDD_FS_APA) && (hm.filesystem & (HDD_FS_EXFAT | HDD_FS_FAT32)))
-		snprintf(body, sizeof(body), "This drive contains APA partitions and %s volumes, a hybrid layout used by APA Jail. HDD Manager lists APA partitions. Browse FAT/exFAT files in File Browser.",
+		snprintf(body, sizeof(body), "This drive contains APA partitions and %s volumes, a hybrid layout used by APA-Jail. HDD Manager lists APA partitions. Browse FAT/exFAT files in File Browser.",
 		         hddFilesystemName(hm.filesystem & ~HDD_FS_APA));
 	else if (hm.filesystem == HDD_FS_APA && hm.filesystem_error < 0)
 		snprintf(body, sizeof(body), "APA partitions were detected. Checking for additional exFAT/FAT32 volumes failed (error %d). Refresh to try again.", hm.filesystem_error);

@@ -8,9 +8,9 @@ format and its capacity summary have been selected.
 | --- | --- |
 | APA | Existing APA formatter and PFS system partitions |
 | exFAT | MBR, one partition starting at 1 MiB, label `PS2`, 32 KiB clusters |
-| APA Jail (APA + exFAT) | A2 marker, MBR APA area, 32 MiB ext2 `RECOVERY`, then exFAT `PS2` with 32 KiB clusters |
+| APA-Jail (APA + exFAT) | A2 marker, MBR APA area, 32 MiB ext2 `RECOVERY`, then exFAT `PS2` with 32 KiB clusters |
 
-The APA Jail size selector reserves **additional** space after the standard
+The APA-Jail size selector reserves **additional** space after the standard
 APA system partitions. It uses 128 MiB increments and permits zero additional
 space. The maximum keeps the APA area within half of the drive. The system
 partition sizes follow the existing driver's capacity-dependent size cap;
@@ -69,13 +69,13 @@ buttons use the same choices; a non-aligned free-space limit is rounded down
 to a selectable size. Existing volumes retain their original size as the
 minimum when expanding them. Internal create/grow requests still support
 8 MiB increments so allocation can split/reuse smaller free extents without
-exposing those details in the picker. The APA Jail outer reservation and
+exposing those details in the picker. The APA-Jail outer reservation and
 system partition layout retain their existing 128 MiB alignment. Other apps
 must also support mini APA layouts before managing these disks.
 
 ## Install an app PSU
 
-On an APA Jail HDD with HOSDMenu installed, choose **Install apps from PSU...**
+On an APA-Jail HDD with HOSDMenu installed, choose **Install apps from PSU...**
 in HDD Manager Options, or **Install app to HDD...** on a PSU in File Browser.
 HDD Manager's **Install apps from PSU...** picker accepts several PSUs: Square
 or Confirm toggles a file, and Start begins the selected queue (or the focused
@@ -186,7 +186,7 @@ application binaries, icons and system resources are downloaded; none are
 bundled in Launchstation. A working network connection is required. Launchstation
 uses its embedded HTTPS CA bundle unless `WLE-UPDATE-CA.PEM` is beside the ELF. After the two erase confirmations the HDD is
 formatted, then installer files are downloaded to `hdd0:__common:pfs:/tmp`
-for APA Jail (mounted as `pfs2:/tmp`). Pure APA uses
+for APA-Jail (mounted as `pfs2:/tmp`). Pure APA uses
 `hdd0:__common:pfs:/PSBBN_DP_TEMP` on the same temporary PFS mount.
 Archives stream from this cache directly into their final filesystems; no
 second uncompressed archive copy is staged. Metadata is fetched first, then
@@ -196,7 +196,7 @@ test keeps the standard `__common` size: selections that do not fit report
 the required/free space instead of switching to exFAT or filling the partition.
 The `__contents` extraction target uses `pfs3:` so that the `__common` cache,
 log and checkpoints remain mounted on `pfs2:` throughout extraction.
-Installed APA Jail apps and launcher runtimes still go to their configured
+Installed APA-Jail apps and launcher runtimes still go to their configured
 `ata0:` destinations. Both filesystems still share the existing ATA backend;
 this change removes exFAT staging I/O, not the resident BDM/ATA modules.
 No USB or MMCE download folder is needed. The CA bundle is held in EE memory
@@ -227,7 +227,7 @@ Progress counts bytes accepted by storage, including the final buffered flush.
   also gets an **8 MiB PFS launcher partition** with PATINFO and its HDD icon,
   using persistent `hdd0:__common:pfs:/APPS/...` paths. The two launchers add
   16 MiB of APA allocation. No PSBBN/Linux partitions are created.
-- **APA Jail:** format only, or install English PSBBN DP, OSDMenu MBR,
+- **APA-Jail:** format only, or install English PSBBN DP, OSDMenu MBR,
   HOSDMenu, WLE-R3Z, R3CONFIGURATOR, RiptOPL, Neutrino, and Ember. Apps live on exFAT under `ata0:/APPS`.
   WLE-R3Z, R3CONFIGURATOR and the game frontend each get an **8 MiB PFS
   launcher partition** with PATINFO, HDD icons and PSBBN browser metadata.
@@ -331,13 +331,14 @@ longer request those removed upstream assets.
 
 Repository assets come from
 [PSBBN DP](https://github.com/CosmicScale/PSBBN-Definitive-Project) at one
-resolved Git commit. File content hashes are not calculated or compared. HDD-OSD-only installs
-fetch DP's referenced `extras.zip`. PSBBN installations fetch the newest
-complete system and selected language versions from DP's
-[Archive.org collection](https://archive.org/details/psbbn-definitive-patch-v4.1),
-using its published sizes. Archive decompression, CRCs, paths,
+resolved Git commit. HDD-OSD-only installs fetch DP's referenced `extras.zip`.
+PSBBN installations fetch the newest complete system and selected language
+versions from DP's
+[Archive.org collection](https://archive.org/details/psbbn-definitive-patch-v4.1).
+Before filesystem population, the installer reads each staged tar.gz and
+compares its SHA-1 with the published value. Archive decompression, CRCs, paths,
 required boot files and capacity bounds are checked during installation. Each
-archive is decompressed once, with no separate preflight option. Invalid archives
+archive is decompressed once. Invalid archives
 can leave a partial installation; boot activation remains conditional on complete
 success. Staged file sizes are checked immediately before
 copying installed files. Downloads and verification report file progress; DNS,
@@ -456,23 +457,20 @@ The log records the Launchstation build, disk layout and LBAs, Git revision,
 downloaded files, partition creation, filesystem setup, archive completion,
 MBR activation, recovery and errors. Byte counters and transient DNS/TLS/header
 status update the live display without adding history entries or disk checkpoints.
-During `system.tar.gz` extraction, the installer saves a progress record after
-every 100 completed entries per ext2 partition. It records the last completed
-path, partition and archive entry counts, and compressed bytes read from
-staging. Compressed bytes read include gzip read-ahead. The installer flushes
-the log through the drive cache at each record.
-It never records certificate contents, credentials,
-request headers or response bodies.
+During extraction, the installer saves diagnostics when opening or completing
+an archive or switching destinations. Current file and raw I/O progress appear
+in the live view. Certificate contents, credentials, request headers and response
+bodies are excluded from the log.
 
 After the temporary folder exists, checkpoints append diagnostics to
-`hdd0:__common:pfs:/tmp/INSTALLER.LOG` for APA Jail. Successful installs remove downloaded
+`hdd0:__common:pfs:/tmp/INSTALLER.LOG` for APA-Jail. Successful installs remove downloaded
 payloads but retain this log and its ownership marker. Failed installs retain
 the entire temporary folder. If the drive cannot write the log, the GUI reports
 the write error and keeps the latest 256 display lines in RAM. Before a log
 file can be created, diagnostics are available in the GUI only.
 
-File SHA-1 comparisons and their full-file read passes are omitted. The HTTPS
-downloader also skips SHA-256 when no digest is requested, as in this installer;
+Archive SHA-1 verification reads the staged file in bounded chunks and logs
+the result. The HTTPS downloader skips SHA-256 when no digest is requested;
 callers requesting a digest, including the app updater, still receive one.
 TLS validation, transfer/file-size bounds, archive CRC/format checks and
 MBR/NVRAM readback checks remain in place.
@@ -486,7 +484,7 @@ and without Linux, individual file-write progress, and I/O errors. Log/view test
 check both bars, large byte counters, phase transitions, file resets and the
 success-only completion rule.
 
-### Planned reboots during PSBBN installation
+### IOP preparation before PSBBN extraction
 
 After successful downloads/cache checks, the worker saves its checkpoint/log,
 unmounts `__common` staging and flushes the HDD. Before queueing the local
@@ -499,35 +497,28 @@ the planned reboot. Preparation failures leave cached downloads intact and
 stop before the installation worker runs. This is a diagnostic mitigation,
 not evidence that IOP memory pressure causes the observed extraction failures.
 
-Extraction pauses after every 2,000 completed archive entries per ext2
-partition. The count includes directories, links and device nodes, and carries
-across archive and destination changes. Each pause writes pending ext2 metadata,
-closes the archive, unmounts PFS volumes and flushes the raw disk session.
-The UI stops EE RPC reception and writes back the EE data cache before
-restarting the IOP. It rebuilds the EE file, heap and raw disk RPC clients and
-reloads controller and storage services. The worker then reopens the raw
-session, remounts the volumes and continues the same gzip stream from EE memory.
-The ext2 volumes remain unclean until every archive
-passes validation. The log shows the partition, entry count and restart result.
+Extraction streams each archive in one pass after the pre-install IOP reboot.
+The ext2 volumes remain unclean until every archive passes validation.
+ATA and RPC timeouts during software installation open the failure log in place.
 
 `tests/test_hdd_installer_retry.py` covers preparation ordering/failures,
 completed-stage skips, durable download handoff and storage-only recovery.
 `tests/test_hdd_installer_streaming.py` covers destination changes and revisits.
 
-### Recovery from ATA timeouts
+### ATA and RPC timeouts
 
-During installer download and software installation jobs, ATA timeout `-502`
-stops further IOP calls, including disk-log writes, unmounts and flushes. An
-installer RPC or server binding that does not complete within 60 seconds also
-requests recovery. The UI performs an emergency IOP reset without first calling
-unresponsive storage, audio or controller servers. Outstanding RPC buffers stay
-alive until the reset is acknowledged; only after the worker unwinds are the EE
-clients recreated and controller/storage drivers reloaded. Download retries
-also restore networking; local installation retries leave it unloaded. This
-does not depend on the controller responding. The DS34 polling thread is also
-stopped before its clients and buffers are reused.
+An ATA timeout (`-502`) or a 60-second RPC watchdog timeout stops further
+installer storage calls. During PSBBN software installation, the dashboard
+opens the newest in-memory log entries in place and keeps the last file and
+raw disk operation visible. Outstanding DMA buffers stay alive until the
+console is restarted. The D-pad and Square scroll through existing wired pad
+data when it is still updating. Restart the console to resume from the saved
+installation checkpoint.
 
-There are at most two automatic retries across the installation. Completed,
+The download, resume-probe and other HDD installer paths still use the
+emergency IOP reset. The worker keeps outstanding buffers until reset is
+acknowledged. Drivers and clients are reloaded once the worker unwinds.
+Downloads also restore networking and can retry up to two times. Completed,
 closed downloads are retained after checking their sizes; a partial download is
 truncated and downloaded again. The pinned manifest and staging ownership marker
 remain in use. The drive is never formatted again by recovery. A partially
@@ -538,7 +529,6 @@ format was interrupted. The staging volume is preserved.
 
 An interrupted PSBBN filesystem population rebuilds its ext2 filesystems from
 the cached archives and reapplies PFS overlays and generated settings.
-The saved 100-entry records identify extraction progress for troubleshooting.
 Resume checkpoints cover completed installation stages. Completed
 population is retained if the later MBR/boot stage needs retrying, and completed
 boot setup is not repeated for a cleanup retry. RAM diagnostics survive resets
@@ -579,7 +569,7 @@ launcher and space choices. This action cannot format the drive. Cancellation
 and failed validation preserve the cache.
 
 Two alternating `RESUME0.BIN` / `RESUME1.BIN` files live in the owned
-staging folder in `__common`: `tmp` for APA Jail, or `PSBBN_DP_TEMP` for
+staging folder in `__common`: `tmp` for APA-Jail, or `PSBBN_DP_TEMP` for
 pure APA. Resume detection, saved certificates and timeout retries all use
 these same PFS paths. Older ATA staging folders are not migrated or resumed
 by this test build; their contents are left alone.
@@ -591,16 +581,16 @@ are flushed before publishing their checkpoint, and the checkpoint itself is
 closed and flushed before advancing its sequence number. PFS metadata is
 synced before the HDD cache flush; log appends also sync PFS before reporting
 that diagnostics have been saved. Journals are removed
-after successful cleanup. The CRC checks the checkpoint, not downloaded files;
-payload content hashing remains disabled.
+after successful cleanup. The journal CRC covers the checkpoint itself.
 
 Resume verifies the staging owner, actual drive capacity and APA boundary.
-APA Jail also verifies the exFAT offset, size and volume serial. If software
+APA-Jail also verifies the exFAT offset, size and volume serial. If software
 setup completed, PSBBN partition types, extents and sizes must still match.
 Paths in saved launcher metadata must remain inside the permitted repository
-trees. Valid closed downloads are retained; interrupted files are downloaded
-again. Interrupted filesystem population is rebuilt from cached archives,
-while completed population and boot stages can be skipped. Normal HTTPS trust,
+trees. Resume verifies cached tar.gz files against their published SHA-1
+before filesystem population and downloads a fresh copy if a cache entry
+fails the comparison. Interrupted filesystem population starts from the
+beginning. Completed population and boot stages can be skipped. Normal HTTPS trust,
 archive CRC/bounds and final MBR/NVRAM checks remain enabled.
 
 The saved certificate is read before changing network stacks. Fresh installer
@@ -647,7 +637,7 @@ rewrite PSBBN entries or other saved paths referring to the old partition ID.
 The PSBBN DP installer is labeled **Experimental** in its software choice,
 review and installer-log popups. Format/install choice lists use
 only the cursor to indicate focus; initial defaults do not receive check marks.
-The APA Jail software menu offers **No software, format only** and
+The APA-Jail software menu offers **No software, format only** and
 **PSBBN DP, HOSDMenu**, with **EXPERIMENTAL** in the second row's detail column.
 Selecting PSBBN immediately shows the Sony Network Adapter / GameStar warning,
 then asks for the default PS2 game core: **Neutrino (RiptOPL)**, listed before

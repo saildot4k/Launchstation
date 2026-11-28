@@ -22,9 +22,7 @@ static const char *const required_paths[] = {
 };
 enum {
     REQUIRED_PATHS = sizeof(required_paths) / sizeof(*required_paths),
-    REQUIRED_OSD = 7,
-    EXT2_ENTRIES_PER_LOG = 100,
-    EXT2_ENTRIES_PER_REBOOT = 2000
+    REQUIRED_OSD = 7
 };
 static uint32_t le32(const unsigned char *p)
 { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -94,14 +92,12 @@ typedef struct {
     HddInstall *in;
     InstallExt2 *fs[HDD_INSTALL_LINUX_PARTITIONS];
     PendingPfsFile *pending;
-    const HddFormatIo *disk;
-    HddInstallRestart restart;
-    int input, output, route, entry_finished, stage_mounted;
+    int input, output, route, entry_finished;
     unsigned mounted;
     char archive_path[MAX_PATH];
     unsigned entries, required, archive, linux_required;
     uint64_t archive_done, archive_total;
-    uint32_t archive_read, file_done, file_size;
+    uint32_t file_done, file_size;
     uint32_t blocks[HDD_INSTALL_LINUX_PARTITIONS + 3], inodes[HDD_INSTALL_LINUX_PARTITIONS + 3];
     char current[INSTALL_TAR_PATH];
 } Payload;
@@ -282,96 +278,18 @@ static int data(void *context, const void *bytes, unsigned size)
     }
     return 0;
 }
-static int rebootBetweenEntries(Payload *p)
-{
-    unsigned route = p->route, entries = p->inodes[route];
-    const char *step = "saving the installer log";
-    int ret;
-
-    hddInstallStatus("Preparing IOP reboot during PSBBN extraction", 0, 0);
-    hddInstallLog("PLANNED IOP reboot: %s after %u entries, last=%.120s",
-                  linux_names[route], entries, p->current);
-    hddInstallLogFlush(p->in);
-    ret = hddInstallRecoveryFault();
-    if (ret < 0) goto failed;
-
-    step = "syncing ext2 metadata";
-    for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
-        if (!p->fs[i]) continue;
-        ret = installExt2Sync(p->fs[i]);
-        if (ret < 0) goto failed;
-    }
-
-    step = "closing the archive";
-    ret = genClose(p->input); p->input = -1;
-    if (ret < 0) goto failed;
-
-    step = "unmounting PSBBN volumes";
-    ret = unmountTargets(p, 0);
-    if (ret >= 0) ret = hddInstallUnmountStage(p->in);
-    if (ret >= 0) {
-        p->stage_mounted = 0;
-        step = "restarting the IOP or reopening raw disk access";
-        ret = p->restart(p->disk->context);
-    }
-
-    /* Restore mounts on a healthy IOP even after an error, so archive
-     * cleanup can reach staged files and the installer can save its log. */
-    if (!hddInstallRecoveryFault()) {
-        int mounted = p->stage_mounted ? 0 : hddInstallMountStage(p->in);
-        if (mounted >= 0) p->stage_mounted = 1;
-        if (ret >= 0 && mounted < 0) { step = "remounting the download cache"; ret = mounted; }
-        if (!hddInstallRecoveryFault()) {
-            mounted = mountTargets(p);
-            if (ret >= 0 && mounted < 0) { step = "remounting PSBBN volumes"; ret = mounted; }
-        }
-    }
-    if (ret < 0) goto failed;
-
-    /* The gzip reader still owns its compressed/uncompressed buffers.
-     * readArchive seeks to the next unread compressed offset on demand. */
-    step = "reopening the archive";
-    p->input = genOpen(p->archive_path, FIO_O_RDONLY);
-    if (p->input < 0) { ret = p->input; goto failed; }
-
-    step = "saving the restart result";
-    hddInstallLog("PLANNED IOP reboot complete: continuing %s after %u entries", linux_names[route], entries);
-    hddInstallLogFlush(p->in);
-    ret = hddInstallRecoveryFault();
-    if (ret >= 0) return 0;
-
-failed:
-    snprintf(p->in->error, sizeof(p->in->error),
-             "IOP reboot at %s entry %u failed while %s (error %d).", linux_names[route], entries, step, ret);
-    return ret;
-}
-
 static int end(void *context)
 {
     Payload *p = context;
-    int ext2 = p->route >= 0 && p->route < HDD_INSTALL_LINUX_PARTITIONS;
     int ret = 0;
-    if (ext2) ret = installExt2End(p->fs[p->route]);
+    if (p->route >= 0 && p->route < HDD_INSTALL_LINUX_PARTITIONS)
+        ret = installExt2End(p->fs[p->route]);
     else if (p->output >= 0) {
         if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
         ret = genClose(p->output); p->output = -1;
     }
     p->entry_finished = ret >= 0;
-    if (ret < 0) return ret;
-    if (!ext2) return 0;
-
-    unsigned count = p->inodes[p->route];
-    if (p->archive == HI_SYSTEM && count % EXT2_ENTRIES_PER_LOG == 0) {
-        hddInstallLog("EXTRACT progress %s %s entries=%u archive_entries=%u compressed_read=%u last=%s",
-                      hddInstallAssetName(p->archive), linux_names[p->route], count,
-                      p->entries, (unsigned)p->archive_read, p->current);
-        hddInstallLogCheckpoint(p->in);
-        ret = hddInstallRecoveryFault();
-        if (ret < 0) return ret;
-    }
-    if (p->restart && count % EXT2_ENTRIES_PER_REBOOT == 0)
-        return rebootBetweenEntries(p);
-    return 0;
+    return ret;
 }
 static int readArchive(void *context, uint32_t offset, void *bytes, unsigned size)
 {
@@ -383,9 +301,8 @@ static int readArchive(void *context, uint32_t offset, void *bytes, unsigned siz
         if (n <= 0 || (unsigned)n > size - done) return n < 0 ? n : -EIO;
         done += n;
     }
-    p->archive_read = offset + size;
     if (p->archive_total) {
-        uint64_t completed = p->archive_done + p->archive_read;
+        uint64_t completed = p->archive_done + offset + size;
         hddInstallOverall(100 + 800 * completed / p->archive_total, 1000);
     }
     return 0;
@@ -405,7 +322,7 @@ static int archives(Payload *p)
         const char *name = hddInstallAssetName(i);
         if (snprintf(p->archive_path, sizeof(p->archive_path), "%s/%s", p->in->stage, name) >= (int)sizeof(p->archive_path))
             return -ENAMETOOLONG;
-        p->archive = i; p->archive_read = 0; p->route = -1; p->current[0] = 0; p->entry_finished = 0;
+        p->archive = i; p->route = -1; p->current[0] = 0; p->entry_finished = 0;
         p->input = genOpen(p->archive_path, FIO_O_RDONLY);
         if (p->input < 0) {
             snprintf(p->in->error, sizeof(p->in->error), "Could not open %s (error %d).", name, p->input);
@@ -426,7 +343,7 @@ static int archives(Payload *p)
                          "Extraction of %s failed (error %d) while processing %.130s.", name, ret, p->current);
         }
         hddInstallLog("ARCHIVE completed rc=%d entries=%u last=%s", ret, p->entries, p->current);
-        if (p->stage_mounted) hddInstallLogFlush(p->in);
+        hddInstallLogFlush(p->in);
         if (p->input >= 0) {
             int closed = hddInstallRecoveryFault() ? HDD_INSTALL_ATA_TIMEOUT : genClose(p->input);
             p->input = -1;
@@ -467,7 +384,7 @@ static int verifyRequired(const Payload *p)
     snprintf(p->in->error, sizeof(p->in->error), "A required archive entry is missing or invalid (%s).", missing);
     return -EINVAL;
 }
-int hddInstallPsbbnPayload(void *context, const HddFormatIo *io, HddInstallRestart restart)
+int hddInstallPsbbnPayload(void *context, const HddFormatIo *io)
 {
     HddInstall *in = context;
     Payload *p;
@@ -478,7 +395,6 @@ int hddInstallPsbbnPayload(void *context, const HddFormatIo *io, HddInstallResta
     p = calloc(1, sizeof(*p)); if (!p) return -ENOMEM;
     in->error[0] = 0;
     p->in = in; p->input = p->output = -1;
-    p->disk = io; p->restart = restart; p->stage_mounted = 1;
     for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
         if (!hddInstallPartitionMb(in, i)) continue;
         uint32_t sum = 0, start = in->linux[i].start, sectors = in->linux[i].sectors;
@@ -540,6 +456,6 @@ done:
         hddInstallLog("ERROR: %s", in->error);
     }
     hddInstallLog("PSBBN population finished rc=%d entries=%u last=%s", ret, p->entries, p->current);
-    if (p->stage_mounted) hddInstallLogFlush(in);
+    hddInstallLogFlush(in);
     free(p); return ret;
 }

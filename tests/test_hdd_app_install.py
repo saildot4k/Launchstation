@@ -92,7 +92,7 @@ static int loadHddModules(void){assert(core_reloads);hdd_reloads++;return 1;}
 static int loadAtaModules(void){assert(hdd_reloads);ata_reloads++;return 1;}
 void dashHddInstallRecoveryFailed(void){abort();}
 static int dashWorkerSubmit(const char*t,int flags,void(*work)(void*),void(*done)(void*),void*arg){assert(t&&!flags&&!done&&loading);worker_complete=0;work(arg);worker_complete=1;return 1;}
-int dashHddInstallAwait(int id,const char*t){assert(id==1&&t&&worker_complete);return 1;}
+int dashHddInstallAwait(int id,const char*t,int show_fault_log){assert(id==1&&t&&worker_complete&&!show_fault_log);return 1;}
 static int isFtpServerRunning(void){return 0;}
 static void unmountParty(int i){assert(i>=0&&i<4);mountedParty[i][0]=0;}
 static void dashWorkerStatus(const char*t,int d,int n){(void)t;assert(d>=0&&n>=0);}
@@ -254,7 +254,7 @@ int main(int argc,char**argv){
         if(crash==1)capacity_error=-EINVAL;
         if(crash==2)allocation_error=-EINVAL;
         prepare(in);
-        if(crash==1||crash==2){assert(in->result==-EINVAL);assert(!strcmp(in->operation,crash==1?"Reading APA Jail boundary":"Checking free APA space"));assert(!strcmp(in->location,"hdd0:"));}
+        if(crash==1||crash==2){assert(in->result==-EINVAL);assert(!strcmp(in->operation,crash==1?"Reading APA-Jail boundary":"Checking free APA space"));assert(!strcmp(in->location,"hdd0:"));}
         else {
             assert(!in->result&&!in->resumed&&in->journal.sequence&&!in->journal.update);
             /* A torn first checkpoint must not make selecting the PSU fail forever. */

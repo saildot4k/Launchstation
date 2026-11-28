@@ -1,6 +1,6 @@
 /* MBR/exFAT writer. Geometry follows Microsoft's exFAT specification:
  * https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification
- * APA Jail A2 layout follows PSBBN Definitive Project's installer. */
+ * APA-Jail A2 layout follows PSBBN Definitive Project's installer. */
 #include "hdd_format.h"
 #include <errno.h>
 #include <stdlib.h>

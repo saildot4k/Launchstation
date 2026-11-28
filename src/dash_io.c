@@ -10,7 +10,7 @@
  */
 #include "dash_internal.h"
 #include "save_archive.h"
-#include "hdd_install.h"
+#include "hdd_install_recovery.h"
 #include <string.h>
 
 static int io_owner = -1;
@@ -36,12 +36,12 @@ void dashIoInit(void)
 
 int dashIoBusy(void)
 {
-	return io_waiting;
+	return io_waiting || hddInstallRecoveryFault();
 }
 
 int DashIoBusy(void)
 {
-	return io_waiting || dashWorkerIoBusy() || dashIopParked() ||
+	return dashIoBusy() || dashWorkerIoBusy() || dashIopParked() ||
 	       (io_owner >= 0 && DashIsActive() && !dashGfxCanYield());
 }
 
@@ -89,18 +89,10 @@ static int installerRpcWait(SifRpcClientData_t *cd, u64 started)
 	}
 }
 
-static void checkInstallerReloadTimeout(u64 started)
+static void cooperativeRpcWait(SifRpcClientData_t *cd)
 {
-	if (hddInstallRebootPending() && Timer() - started >= HDD_INSTALL_RPC_TIMEOUT_MS)
-		dashHddInstallRecoveryStop("IOP driver reload timed out. Restart the console.");
-}
-
-static void cooperativeRpcWait(SifRpcClientData_t *cd, u64 started)
-{
-	while (SifCheckStatRpc(cd)) {
-		checkInstallerReloadTimeout(started);
+	while (SifCheckStatRpc(cd))
 		waitFrame();
-	}
 }
 
 int __wrap_sceSifCallRpc(SifRpcClientData_t *cd, int number, int mode,
@@ -136,7 +128,7 @@ int __wrap_sceSifCallRpc(SifRpcClientData_t *cd, int number, int mode,
 	                            send, send_size, receive, receive_size,
 	                            complete ? complete : rpcComplete, arg);
 	if (result >= 0)
-		cooperativeRpcWait(cd, Timer());
+		cooperativeRpcWait(cd);
 	io_waiting--;
 	return result;
 }
@@ -157,15 +149,9 @@ int __wrap_sceSifBindRpc(SifRpcClientData_t *cd, int server, int mode)
 	if ((mode & SIF_RPC_M_NOWAIT) || !canCooperate())
 		return __real_sceSifBindRpc(cd, server, mode);
 	io_waiting++;
-	u64 started = Timer();
-	do {
-		result = __real_sceSifBindRpc(cd, server, mode | SIF_RPC_M_NOWAIT);
-		if (result < 0) break;
-		cooperativeRpcWait(cd, started);
-		if (cd->server || !hddInstallRebootPending()) break;
-		checkInstallerReloadTimeout(started);
-		waitFrame();
-	} while (1);
+	result = __real_sceSifBindRpc(cd, server, mode | SIF_RPC_M_NOWAIT);
+	if (result >= 0)
+		cooperativeRpcWait(cd);
 	io_waiting--;
 	return result;
 }

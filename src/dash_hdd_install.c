@@ -128,7 +128,7 @@ int dashHddInstallPrepare(HddInstall *in)
          * language job so navigation audio is ready for the remaining choices. */
         dashSoundMaintain();
         int id = dashWorkerSubmit("Reading PSBBN languages", DASH_JOB_VISIBLE, loadLanguages, NULL, &choices);
-        if (id < 0 || !dashHddInstallAwait(id, "Reading PSBBN languages") || choices.count < 1) {
+        if (id < 0 || !dashHddInstallAwait(id, "Reading PSBBN languages", 0) || choices.count < 1) {
             dashModalMessage(DI_WARNING, "PSBBN languages unavailable", in->error[0] ? in->error : "Could not read the repository language choices. The HDD has not been changed.", NULL);
             hddInstallRelease(in); return 0;
         }
@@ -212,7 +212,7 @@ int dashHddInstallPrepareExtraction(HddInstall *in)
  * polling belongs to the normal wait/review loops, never RPC wait frames. */
 static DashLoadingView debug_previous_view;
 static int debug_open, debug_review, debug_result, debug_rows = 8;
-static int debug_top = -1;
+static int debug_top = -1, debug_fault;
 
 static void debugInput(const DashInput *in)
 {
@@ -237,6 +237,7 @@ static void debugDraw(const char *title)
     char line[HDD_INSTALL_LOG_COLS], counters[160];
     unsigned first, tail;
     float hx;
+    int failed = debug_fault || (debug_review && debug_result < 0);
     hddInstallLogSnapshot(&snapshot);
     debug_rows = (int)((hints_y - 10 - log_y) / 24);
     if (debug_rows < 1) debug_rows = 1;
@@ -245,13 +246,18 @@ static void debugDraw(const char *title)
     if (debug_top >= 0 && debug_top < (int)snapshot.first) debug_top = snapshot.first;
     if (debug_top >= 0 && debug_top > (int)tail) debug_top = tail;
     first = debug_top < 0 ? tail : (unsigned)debug_top;
-    dashRenderScene();
-    dashModalBackdrop(1);
+    if (debug_fault) {
+        dashGfxBeginFrame();
+        dashRect(0, 0, DASH_VW, DASH_VH, DC(0, 0, 0, 255));
+    } else {
+        dashRenderScene();
+        dashModalBackdrop(1);
+    }
     dashModalPanel(x, y, w, h, 1);
-    dashIcon(debug_review ? (debug_result < 0 ? DI_WARNING : DI_CHECK) : DI_HDD,
-             x + 20, y + 18, 22, debug_result < 0 && debug_review ? DASH_C_DANGER : DASH_C_ACCENT);
+    dashIcon(failed ? DI_WARNING : debug_review ? DI_CHECK : DI_HDD,
+             x + 20, y + 18, 22, failed ? DASH_C_DANGER : DASH_C_ACCENT);
     dashTextFit(x + 52, y + 18, w - 90, title, DASH_FS_LABEL, DASH_C_TEXT);
-    if (!debug_review) dashDrawSpinner(x + w - 24, y + 29, 7, DASH_C_ACCENT);
+    if (!debug_review && !debug_fault) dashDrawSpinner(x + w - 24, y + 29, 7, DASH_C_ACCENT);
     snprintf(counters, sizeof(counters), "Overall (estimated): %u%% | %s", snapshot.overall / 10, snapshot.phase);
     dashTextFit(x + 20, y + 48, w - 40, counters, DASH_FS_SMALL, DASH_C_TEXT2);
     dashRect(x + 20, y + 68, w - 40, 5, dashColorA(DASH_C_TEXT3, 0.3f));
@@ -260,7 +266,7 @@ static void debugDraw(const char *title)
     dashRect(x + 20, y + 104, w - 40, 5, dashColorA(DASH_C_TEXT3, 0.3f));
     if (snapshot.total > 0)
         dashRect(x + 20, y + 104, (w - 40) * dashClampf(snapshot.done / (float)snapshot.total, 0, 1), 5, DASH_C_ACCENT);
-    else if (!debug_review) {
+    else if (!debug_review && !debug_fault) {
         float part = (snapshot.elapsed % 1600) / 1600.0f;
         dashRect(x + 20 + (w - 40) * 0.8f * part, y + 104, (w - 40) * 0.2f, 5, DASH_C_ACCENT);
     }
@@ -271,9 +277,9 @@ static void debugDraw(const char *title)
     else
         snprintf(counters, sizeof(counters), "Elapsed %u:%02u | Last update %u s ago | %s",
                  (unsigned)(snapshot.elapsed / 60000), (unsigned)(snapshot.elapsed / 1000 % 60),
-                 (unsigned)(snapshot.idle / 1000), debug_review ? "Stopped" : "Working...");
+                 (unsigned)(snapshot.idle / 1000), debug_review || debug_fault ? "Stopped" : "Working...");
     dashTextFit(x + 20, y + 116, w - 40, counters, DASH_FS_SMALL, DASH_C_TEXT2);
-    if (snapshot.io[0]) dashTextFit(x + 20, y + 138, w - 40, snapshot.io, DASH_FS_SMALL, DASH_C_TEXT3);
+    if (snapshot.io[0]) dashTextFit(x + 20, y + 138, w - 40, snapshot.io, DASH_FS_SMALL, debug_fault ? DASH_C_DANGER : DASH_C_TEXT3);
     snprintf(counters, sizeof(counters), "Installation log: lines %u-%u of %u%s", first + 1,
              first + debug_rows < snapshot.next ? first + debug_rows : snapshot.next,
              snapshot.next, debug_top < 0 ? " (live)" : " (scrolling)");
@@ -296,7 +302,9 @@ static void debugDraw(const char *title)
     hx += dashDrawButton(hx, hints_y, DI_BTN_SQUARE, NULL) + 4;
     hx = dashTextS(hx, dashButtonTextY(hints_y, DASH_FS_SMALL), "Latest", DASH_FS_SMALL, DASH_C_TEXT2) + 16;
     if (debug_review) dashModalHintRow(hx, hints_y, dashOkIcon(), "Close", -1, NULL);
-    if (snapshot.disk_error)
+    if (debug_fault)
+        snprintf(counters, sizeof(counters), "Log in memory. Restart the console to resume installation.");
+    else if (snapshot.disk_error)
         snprintf(counters, sizeof(counters), "Log write error %d; messages remain in RAM", snapshot.disk_error);
     else if (snapshot.path[0]) snprintf(counters, sizeof(counters), "Log: %.150s", snapshot.path);
     else snprintf(counters, sizeof(counters), "RAM log; file will be saved when the HDD temporary folder is ready");
@@ -308,7 +316,7 @@ void dashHddInstallDebugBegin(HddInstall *in, const HddFormatPlan *plan)
     if (!(in->flags & HDD_INSTALL_PSBBN)) return;
     hddInstallLogStart();
     if (!hddInstallLogEnabled()) return;
-    debug_top = -1; debug_open = 1; debug_review = debug_result = 0;
+    debug_top = -1; debug_open = 1; debug_review = debug_fault = debug_result = 0;
     debug_previous_view = dashLoadingSetView(debugDraw);
     hddInstallLog("Launchstation build %s", GIT_HASH);
     hddInstallLog("Layout kind=%u sectors=%u APA=%u reserve=%u MiB", (unsigned)plan->kind, (unsigned)plan->sectors, (unsigned)plan->apa_sectors, (unsigned)plan->reserve_mb);
@@ -321,40 +329,72 @@ void dashHddInstallDebugBegin(HddInstall *in, const HddFormatPlan *plan)
     hddInstallStatus("Preparing installer; the HDD has not been erased yet", 0, 0);
     dashLoadingBegin("PSBBN DP installer log (Experimental)");
 }
-void dashHddInstallRecoveryStop(const char *reason)
+void dashHddInstallRecoveryFailed(void)
 {
+    const char *reason = installerIopRecoveryError();
     /* Keep outstanding DMA buffers pinned and draw without issuing more RPCs. */
     hddInstallLog("ERROR IOP recovery failed: %s", reason);
     hddInstallProgress(reason, 0, 0);
     for (;;) dashLoadingFrame(reason, 0, 0);
 }
-void dashHddInstallRecoveryFailed(void)
+/* libpad reads the wired controller's existing EE DMA buffer here. USB and
+ * Bluetooth polling can wait on IOP RPC, so use only the wired ports. */
+static u32 debugFaultButtons(void)
 {
-    dashHddInstallRecoveryStop(installerIopRecoveryError());
+    u32 held = 0;
+    for (int port = 0; port < 2; port++) {
+        struct padButtonStatus pad = {.btns = 0xffff};
+        int state = padGetState(port, 0);
+        if ((state == PAD_STATE_STABLE || state == PAD_STATE_FINDCTP1) && padRead(port, 0, &pad))
+            held |= (u16)~pad.btns;
+    }
+    return held;
 }
-int dashHddInstallAwait(int id, const char *title)
+
+static void debugShowFault(void) __attribute__((noreturn));
+static void debugShowFault(void)
+{
+    int watchdog = hddInstallRecoveryResetRequested();
+    const char *title = watchdog ? "PSBBN installer stopped (RPC timeout)" : "PSBBN installer stopped (ATA timeout)";
+    u32 previous = debugFaultButtons();
+
+    /* Keep an outstanding RPC's buffers pinned. The worker may finish
+     * unwinding a returned error and add details to the RAM log. */
+    hddInstallLog(watchdog ? "ERROR: Installer RPC timed out." : "ERROR: ATA timeout (-502).");
+    debug_fault = 1;
+    debug_review = 0;
+    debug_top = -1;
+    for (;;) {
+        debugDraw(title);
+        u32 held = debugFaultButtons();
+        u32 pressed = held & ~previous;
+        previous = held;
+        if (pressed) {
+            DashInput in = {0};
+            if (pressed & PAD_UP) in.pressed |= DASH_IN_UP;
+            if (pressed & PAD_DOWN) in.pressed |= DASH_IN_DOWN;
+            if (pressed & PAD_LEFT) in.pressed |= DASH_IN_LEFT;
+            if (pressed & PAD_RIGHT) in.pressed |= DASH_IN_RIGHT;
+            if (pressed & PAD_SQUARE) in.pressed |= DASH_IN_FAV;
+            debugInput(&in);
+        }
+    }
+}
+
+int dashHddInstallAwait(int id, const char *title, int show_fault_log)
 {
     int owns_loading = !dashLoadingActive();
     if (!debug_open && !hddInstallRecoveryActive()) return dashWorkerAwait(id, title, 0);
     if (owns_loading) dashLoadingBegin(title);
     while (!dashWorkerDone(id)) {
         DashInput in;
-        if (hddInstallRecoveryResetRequested()) {
+        int reset_requested = hddInstallRecoveryResetRequested();
+        if (show_fault_log && (reset_requested || hddInstallRecoveryFault())) debugShowFault();
+        if (reset_requested) {
             hddInstallLog("RPC watchdog expired; resetting IOP before releasing old DMA buffers");
             hddInstallProgress("Recovering storage: resetting IOP", 0, 0);
             if (!resetInstallerIopTransport()) dashHddInstallRecoveryFailed();
             hddInstallRecoveryResetComplete();
-        } else if (hddInstallRebootPending()) {
-            hddInstallProgress("Writing back EE data cache before IOP reboot", 0, 0);
-            dashLoadingFrame(NULL, 0, 0);
-            if (!resetInstallerIopTransport() || !reloadInstallerCoreAfterReset())
-                dashHddInstallRecoveryFailed();
-
-            hddInstallProgress("Reloading PSBBN storage drivers", 0, 0);
-            hddInstallLog("PLANNED IOP reboot: reloading HDD/PFS/ATA drivers and raw install service");
-            int ret = loadHddModules() ? hddFormatLoad() : -ENODEV;
-            hddInstallLog("PLANNED IOP reboot: local storage rc=%d, generation=%u", ret, getIopResetGeneration());
-            hddInstallRebootComplete(ret);
         }
         dashWorkerPump();
         if (dashWorkerDone(id)) break;
@@ -365,6 +405,7 @@ int dashHddInstallAwait(int id, const char *title)
             dashLoadingFrame(status, done, total);
         } else dashLoadingFrame(NULL, 0, 0);
     }
+    if (show_fault_log && hddInstallRecoveryFault()) debugShowFault();
     if (owns_loading) dashLoadingEnd();
     return 1;
 }
@@ -390,7 +431,7 @@ void dashHddInstallDebugEnd(HddInstall *in, int result)
     hddInstallLogResult(result);
     if (save_log) {
         int id = dashWorkerSubmit("Saving installer log", 0, debugSave, NULL, in);
-        if (id > 0) dashHddInstallAwait(id, "Saving installer log");
+        if (id > 0) dashHddInstallAwait(id, "Saving installer log", 0);
         else hddInstallLog("ERROR log-save job could not be queued");
     }
     if (result == 0) hddInstallPhase(HDD_INSTALL_PHASE_COMPLETE);
