@@ -514,7 +514,7 @@ $(EE_ASM_DIR)usbmass_bd_irx.s:$(USBMASS_BD_SOURCE) | $(EE_ASM_DIR)
 # Build the same local ATA BDM driver as ps2build.
 ATA_BD_DIR := iop/ata_bd
 ATA_BD_SOURCE := iop/__generated/ata_bd.irx
-ATA_BD_DEPS := $(wildcard $(ATA_BD_DIR)/Makefile $(ATA_BD_DIR)/src/* $(ATA_BD_DIR)/include/*)
+ATA_BD_DEPS := $(wildcard $(ATA_BD_DIR)/Makefile $(ATA_BD_DIR)/src/* $(ATA_BD_DIR)/include/*) include/hdd_format_rpc.h
 
 $(ATA_BD_SOURCE): $(ATA_BD_DEPS) | iop/__generated
 	$(MAKE) -C $(ATA_BD_DIR) \

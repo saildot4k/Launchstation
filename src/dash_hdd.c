@@ -416,7 +416,9 @@ static void hddJobRun(void *arg)
 			j->ret = hddInstallMountStage(j->installer);
 			if (j->ret >= 0) {
 				j->ret = j->installer->stage_ready ? hddInstallFindStage(j->installer) : hddInstallCreateStage(j->installer);
+				if (j->ret >= 0) j->ret = hddInstallCancelPoint();
 				if (j->ret >= 0) j->ret = hddInstallDownload(j->installer);
+				if (j->ret >= 0) j->ret = hddInstallCancelFinish();
 				hddInstallLog("JOB download finished rc=%d; closing staging before local installation", j->ret);
 				hddInstallLogFlush(j->installer);
 				{ int closed = hddInstallUnmountStage(j->installer); if (j->ret >= 0) j->ret = closed; }
@@ -428,7 +430,8 @@ static void hddJobRun(void *arg)
 			hddInstallLog("JOB install: verifying staged files and installing software");
 			filerSizeCacheInvalidate("hdd0:/");
 			filerSizeCacheInvalidate("ata0:/");
-			j->ret = j->installer->applied ? 0 : hddInstallApply(j->installer);
+			j->ret = hddInstallCancelPoint();
+			if (j->ret >= 0 && !j->installer->applied) j->ret = hddInstallApply(j->installer);
 			if (j->ret >= 0) j->installer->applied = 1;
 			if (j->ret >= 0) j->ret = hddInstallMountStage(j->installer);
 			if (j->ret >= 0 && (!j->installer->committed || j->installer->owned)) j->ret = hddInstallFindStage(j->installer);
@@ -489,6 +492,8 @@ static int runJob(HddJob *j, const char *title, int cancelable)
 	int probing = j->op == HOP_RESUME_LOOKUP || j->op == HOP_RESUME_AVAILABLE;
 	int recoverable = j->installer && (probing || j->op == HOP_DOWNLOAD_INSTALLER || j->op == HOP_INSTALL_SOFTWARE);
 	int show_fault_log = j->installer && (j->installer->flags & HDD_INSTALL_PSBBN) && j->op == HOP_INSTALL_SOFTWARE;
+	int can_cancel = recoverable && !probing && !j->installer->committed &&
+	                 (j->installer->flags & HDD_INSTALL_PSBBN);
 	int owns_loading = recoverable && !dashLoadingActive();
 	if (owns_loading) dashLoadingBegin(title);
 	/* Both fresh and resumed installs reach here after the download worker has
@@ -501,7 +506,10 @@ static int runJob(HddJob *j, const char *title, int cancelable)
 	}
 	for (;;) {
 		int fault, was_reset;
-		if (recoverable) hddInstallRecoveryBegin();
+		if (recoverable) {
+			hddInstallRecoveryBegin();
+			if (can_cancel) hddInstallCancelStart();
+		}
 		int id = dashWorkerSubmit(title, DASH_JOB_VISIBLE, hddJobRun, hddJobDone, j);
 		if (id < 0) {
 			if (recoverable) hddInstallRecoveryEnd();
@@ -1177,7 +1185,10 @@ static void actFormat(void)
 				}
 			}
 		}
-		if (ret < 0) {
+		if (ret == -ECANCELED) {
+			dashModalMessage(DI_INFO, "Installation cancelled",
+			                 "Completed downloads and the last checkpoint are kept. Resume from HDD Manager.", NULL);
+		} else if (ret < 0) {
 			if (!install.error[0]) snprintf(install.error, sizeof(install.error), "Installer error %d.", ret);
 			snprintf(body, sizeof(body), "The HDD is formatted, but software installation is incomplete. %s", install.error);
 			dashModalMessage(DI_WARNING, "Software installation incomplete", body, install.stage[0] ? install.stage : NULL);
@@ -1269,7 +1280,10 @@ static void actResume(void)
 		}
 	}
 	hddInstallResumeEnd();
-	if (ret < 0) dashModalMessage(DI_WARNING, "Installation incomplete", install.error[0] ? install.error : "The installer could not finish. Cached files and the last checkpoint are retained.", install.stage);
+	if (ret == -ECANCELED)
+		dashModalMessage(DI_INFO, "Installation cancelled",
+		                 "Completed downloads and the last checkpoint are kept. Resume from HDD Manager.", NULL);
+	else if (ret < 0) dashModalMessage(DI_WARNING, "Installation incomplete", install.error[0] ? install.error : "The installer could not finish. Cached files and the last checkpoint are retained.", install.stage);
 	else dashToast(DASH_TOAST_OK, "HDD software installation completed");
 	dashHddInstallDebugEnd(&install, ret); hddInstallRelease(&install);
 	dashSoundMaintain(); dashBgmStart(); sel = top = 0; top_anim = -1; afterChange();

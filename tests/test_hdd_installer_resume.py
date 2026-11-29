@@ -202,13 +202,14 @@ ui = r'''
 #define ETH
 #define EXFAT
 #define DI_WARNING 1
+#define DI_INFO 3
 #define DASH_TOAST_OK 2
 enum { HOP_RESUME_LOOKUP=1,HOP_DOWNLOAD_INSTALLER,HOP_INSTALL_SOFTWARE };
 typedef struct { const char *label,*value; } DashTableRow;
 typedef struct {int op,ret,format_started;unsigned resume_sequence;HddInstall *installer;HddFormatPlan format_plan;} HddJob;
 static int console_is_PSX,sel,top,ftp,cancel,lookup_error,committed,download_error,network_error;
 static float top_anim;
-static int confirmation,lookups,downloads,installs,network,rawloads,resets,starts,ends,finished;
+static int confirmation,lookups,downloads,installs,network,rawloads,resets,starts,ends,finished,cancelled;
 static int isFtpServerRunning(void){return ftp;}
 static int dashWorkerAwaitAll(const char*s){assert(s);return 1;}
 static void dashSoundShutdown(void){}
@@ -228,7 +229,11 @@ static int runJob(HddJob*j,const char *s,int cancelable){
  else{assert(j->op==HOP_INSTALL_SOFTWARE&&confirmation);if(!committed)assert(hddFormatLoad()==0);installs++;j->format_started=!committed;j->ret=0;}
  return 1;
 }
-static void dashModalMessage(int icon,const char *title,const char *body,const char *detail){assert(icon==1&&title&&body);(void)detail;}
+static void dashModalMessage(int icon,const char *title,const char *body,const char *detail){
+ if(icon==DI_INFO){assert(!strcmp(title,"Installation cancelled")&&strstr(body,"Resume"));cancelled++;}
+ else assert(icon==DI_WARNING&&title&&body);
+ (void)detail;
+}
 static int dashModalConfirmTable(const char *title,const DashTableRow *rows,int n,const char *button,int danger){
  assert(!strcmp(title,"Resume HDD installation")&&!strcmp(button,"Resume")&&!danger&&n>=9&&n<=14&&lookups==1);
  assert(!strcmp(rows[n-1].label,"Formatting")&&!strcmp(rows[n-1].value,"Keep existing drive layout"));
@@ -250,13 +255,14 @@ static void afterChange(void){}
 const char *hddInstallGameName(unsigned n){(void)n;return "Neutrino";}
 '''
 ui += action + r'''
-static void reset(void){confirmation=lookups=downloads=installs=network=rawloads=resets=starts=ends=finished=0;cancel=lookup_error=committed=download_error=network_error=0;}
+static void reset(void){confirmation=lookups=downloads=installs=network=rawloads=resets=starts=ends=finished=cancelled=0;cancel=lookup_error=committed=download_error=network_error=0;}
 int main(void){
  reset();actResume();assert(lookups==1&&confirmation==1&&network==1&&downloads==1&&installs==1&&rawloads==1&&resets==1&&starts==1&&ends==1&&finished==1);
  reset();committed=1;actResume();assert(installs==1&&!network&&!downloads&&!rawloads&&!resets&&finished==1);
  reset();cancel=1;actResume();assert(lookups==1&&confirmation==1&&!starts&&!network&&!downloads&&!installs);
  reset();lookup_error=-EINVAL;actResume();assert(lookups==1&&!confirmation&&!starts&&!network&&!installs);
  reset();download_error=-EIO;actResume();assert(downloads==1&&!installs&&ends==1&&!finished);
+ reset();download_error=-ECANCELED;actResume();assert(downloads==1&&!installs&&ends==1&&!finished&&cancelled==1);
  reset();network_error=-EIO;actResume();assert(network==1&&!downloads&&!installs&&ends==1&&!finished);
  reset();ftp=1;actResume();assert(!lookups&&!confirmation&&!starts);
  puts("PASS: resume reads before confirmation, shows saved choices, has no format path, skips completed boot/download work and preserves cache on cancel/failure");

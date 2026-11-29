@@ -22,8 +22,9 @@ void menuTitleGetClockFormat(int *use_12h, int *date_format);
 int menuTitleLoadSavedClockSettings(void);
 void menuTitleGetClockSettings(MenuClockSettings *settings);
 /* Serialized IOP access. Returns 1 on verified success, 0 on failure with the
- * original configuration intact, -1 if restoring the original could not verify. */
-int menuTitleSaveClockSettings(const MenuClockSettings *settings);
+ * original configuration intact, -1 if restoring the original could not verify.
+ * Writes a diagnostic into the optional error buffer on failure. */
+int menuTitleSaveClockSettings(const MenuClockSettings *settings, char *error, size_t error_size);
 int menuTitleConvertTimestampForSettings(int fields[6], const MenuClockSettings *settings, int to_local);
 void menuTitleFormatClockTime(char *dst, size_t dst_size, int hour, int minute, int second, int use_12h);
 void menuTitleFormatClockDate(char *dst, size_t dst_size, int year, int month, int day, int date_format);

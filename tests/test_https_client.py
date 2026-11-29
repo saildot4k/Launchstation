@@ -161,7 +161,7 @@ c += http[http.index('typedef struct {\n    char line[40];'):
           http.index('static int download_write(')]
 c += http[http.index('/* Only a scoped download batch'):http.index('static int downloadOnce(')]
 for signature in ('static int download_write(', 'static int download_chunked_consume(',
-                  'static int downloadOnce(', 'int httpsDownloadFd('):
+                  'static int downloadOnce(', 'int httpsDownloadFdControlled(', 'int httpsDownloadFd('):
     c += function(signature)
 c += r'''
 #define FIO_O_WRONLY 1
@@ -190,6 +190,10 @@ static int download(int limit,int *size,unsigned char *hash,char *error) {
     progress_calls=progress_done=progress_total=0;
     return httpsDownloadFd("https://github.com/release",5,"WLE-UPDATE-CA.PEM",
                            limit,size,hash,observe_download,&progress_calls,error,256);
+}
+static int cancel_download(void *arg) {
+    int *remaining=arg;
+    return --*remaining ? 0 : -ECANCELED;
 }
 static int status_updates;
 static void observe_status(const char *text,void *arg) {
@@ -362,6 +366,12 @@ int main(void) {
     reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";fail_write=1;
     assert(download(100,&size,hash,error)<0 && size==0 && closed==1);
     assert(strstr(error,"Could not write downloaded update") && !httpsFailureRetryable());
+
+    reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";read_step=1;
+    int cancel_in=3;
+    assert(httpsDownloadFdControlled("https://github.com/release",5,"WLE-UPDATE-CA.PEM",
+                                     100,&size,hash,NULL,&cancel_in,cancel_download,error,256)==-ECANCELED);
+    assert(closed==1&&size==0&&!httpsFailureRetryable());
 
     reset();replies[0]="HTTP/1.1 404 Missing\r\n\r\n";
     assert(download(100,&size,hash,error)==-ENOENT && strstr(error,"HTTP 404") && !httpsFailureRetryable());

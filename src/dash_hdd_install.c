@@ -262,7 +262,11 @@ static void debugDraw(const char *title)
     dashTextFit(x + 20, y + 48, w - 40, counters, DASH_FS_SMALL, DASH_C_TEXT2);
     dashRect(x + 20, y + 68, w - 40, 5, dashColorA(DASH_C_TEXT3, 0.3f));
     dashRect(x + 20, y + 68, (w - 40) * dashClampf(snapshot.overall / 1000.0f, 0, 1), 5, DASH_C_ACCENT);
-    dashTextFit(x + 20, y + 82, w - 40, snapshot.status, DASH_FS_SMALL, DASH_C_TEXT2);
+    int cancel = debug_review || debug_fault ? HDD_INSTALL_CANCEL_DISABLED : hddInstallCancelState();
+    const char *status = snapshot.status;
+    if (cancel == HDD_INSTALL_PAUSE_REQUESTED) status = "Pausing after the current operation...";
+    if (cancel == HDD_INSTALL_CANCEL_CONFIRMED) status = "Stopping installation...";
+    dashTextFit(x + 20, y + 82, w - 40, status, DASH_FS_SMALL, DASH_C_TEXT2);
     dashRect(x + 20, y + 104, w - 40, 5, dashColorA(DASH_C_TEXT3, 0.3f));
     if (snapshot.total > 0)
         dashRect(x + 20, y + 104, (w - 40) * dashClampf(snapshot.done / (float)snapshot.total, 0, 1), 5, DASH_C_ACCENT);
@@ -302,6 +306,8 @@ static void debugDraw(const char *title)
     hx += dashDrawButton(hx, hints_y, DI_BTN_SQUARE, NULL) + 4;
     hx = dashTextS(hx, dashButtonTextY(hints_y, DASH_FS_SMALL), "Latest", DASH_FS_SMALL, DASH_C_TEXT2) + 16;
     if (debug_review) dashModalHintRow(hx, hints_y, dashOkIcon(), "Close", -1, NULL);
+    else if (cancel == HDD_INSTALL_CANCEL_READY)
+        dashModalHintRow(hx, hints_y, -1, NULL, dashBackIcon(), "Cancel install");
     if (debug_fault)
         snprintf(counters, sizeof(counters), "Log in memory. Restart the console to resume installation.");
     else if (snapshot.disk_error)
@@ -398,7 +404,22 @@ int dashHddInstallAwait(int id, const char *title, int show_fault_log)
         }
         dashWorkerPump();
         if (dashWorkerDone(id)) break;
-        if (!hddInstallRecoveryFault()) { dashInputPoll(&in); if (debug_open) debugInput(&in); }
+        if (!hddInstallRecoveryFault()) {
+            dashInputPoll(&in);
+            if (debug_open) debugInput(&in);
+            if (in.pressed & DASH_IN_BACK) hddInstallCancelRequest();
+            if (hddInstallCancelState() == HDD_INSTALL_PAUSED) {
+                static const DashMenuItem choices[] = {
+                    {DI_PLAY, "Continue installation", NULL, 0},
+                    {DI_WARNING, "Cancel installation", NULL, 0}
+                };
+                int stop = dashModalMenu("Cancel PSBBN installation?",
+                                        "Installation paused. Completed downloads and the last checkpoint are kept.",
+                                        choices, sizeof(choices) / sizeof(choices[0]), 0) == 1;
+                hddInstallLog(stop ? "Installation cancellation confirmed" : "Continuing paused installation");
+                hddInstallCancelRespond(stop);
+            }
+        }
         if (!debug_open && !hddInstallRecoveryFault()) {
             char status[96]; int done, total;
             dashWorkerGetStatus(status, sizeof(status), &done, &total);
@@ -427,7 +448,7 @@ void dashHddInstallDebugEnd(HddInstall *in, int result)
     if (!save_log && in->owned && in->stage_ready)
         hddInstallLog("Final log could not be saved; installation status follows in RAM");
     hddInstallLog("SESSION %s: result=%d", result == -ECANCELED ? "CANCELLED" : result < 0 ? "FAILED" : "COMPLETE", result);
-    if (result < 0 && in->error[0]) hddInstallLog("ERROR detail: %s", in->error);
+    if (result < 0 && result != -ECANCELED && in->error[0]) hddInstallLog("ERROR detail: %s", in->error);
     hddInstallLogResult(result);
     if (save_log) {
         int id = dashWorkerSubmit("Saving installer log", 0, debugSave, NULL, in);

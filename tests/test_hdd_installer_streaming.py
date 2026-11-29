@@ -51,7 +51,13 @@ static const char *work;
 static unsigned mounted,unmounted,created,finished,config_writes,entries,archive_opens,slots=4;
 static HddInstall settings;
 static unsigned destinations,linux1,linux4;
-static int scenario;
+static int scenario, pauses;
+int DIntr(void){return 1;}
+int EIntr(void){return 1;}
+int DelayThread(int usec){
+ assert(usec==1000&&hddInstallCancelState()==HDD_INSTALL_PAUSED);
+ pauses++;hddInstallCancelRespond(1);return 0;
+}
 static unsigned archive_offset, archive_log_lines, archive_log_flushes, raw_flushes;
 static int archive_fd=-1;
 struct InstallExt2 {unsigned entries, route;};
@@ -63,7 +69,11 @@ int installExt2Begin(InstallExt2 *fs,const InstallTarEntry *e){
  assert(fs&&e);entries++;fs->entries++;
  return scenario==9&&!strcmp(e->name,"etc/httpd/conf/httpd.conf")?-EINVAL:0;
 }
-int installExt2Data(InstallExt2 *fs,const void *p,unsigned n){assert(fs&&p&&n);return 0;}
+int installExt2Data(InstallExt2 *fs,const void *p,unsigned n){
+ assert(fs&&p&&n);
+ if(scenario==17&&fs->route==0)hddInstallCancelRequest();
+ return 0;
+}
 int installExt2End(InstallExt2 *fs){
  assert(fs);return scenario==16&&fs->route==0&&fs->entries==100?-EIO:0;
 }
@@ -175,7 +185,12 @@ int main(int argc,char **argv){
   assert(!stat(translate(path),&st));settings.sizes[assets[i]]=st.st_size;
  }
  HddFormatIo io={.context=&settings,.read=rawRead,.flush=rawFlush};
+ if(scenario==17){hddInstallRecoveryBegin();hddInstallCancelStart();}
  int ret=hddInstallPsbbnPayload(&settings,&io);
+ if(scenario==17){
+  assert(ret==-ECANCELED&&pauses==1&&!settings.populated&&!settings.error[0]&&archive_opens==1);
+  hddInstallRecoveryEnd();
+ }
  if(scenario==13||scenario==14){
   assert(!ret&&finished==created&&config_writes==1&&archive_opens==2&&entries>6000&&settings.populated);
  }
@@ -222,13 +237,15 @@ def archive(path, entries, bad_padding=False):
 with tempfile.TemporaryDirectory(prefix='hdd-installer-streaming-') as directory:
     d = Path(directory)
     (d / 'test.c').write_text(code)
+    (d / 'kernel.h').write_text('int DIntr(void); int EIntr(void);')
+    (d / 'delaythread.h').write_text('int DelayThread(int);')
     subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
-                    '-I', str(root / 'include'), str(d / 'test.c'), str(root / 'src/hdd_install_plan.c'), str(root / 'src/hdd_install_recovery.c'),
+                    '-D_EE', '-I', str(d), '-I', str(root / 'include'), str(d / 'test.c'), str(root / 'src/hdd_install_plan.c'), str(root / 'src/hdd_install_recovery.c'),
                     str(root / 'src/install_tar.c'), '-lz', '-o', str(d / 'test')], check=True)
     required = ['__system/p2lboot/osdboot.elf', '__system/p2lboot/vmlinux', '__linux.1/sbin/init',
                 '__linux.1/bin/sh', '__linux.1/etc/fstab', '__linux.4/bn/script/utility/sysconf.xml']
     required += ['__system/osd100/' + name for name in ('OSDSYS_A.XLF', 'FNTOSD', 'ICOIMAGE', 'JISUCS', 'SKBIMAGE', 'SNDIMAGE', 'TEXIMAGE')]
-    for scenario in range(17):
+    for scenario in range(18):
         work = d / str(scenario)
         work.mkdir()
         for i in range(4): (work / f'pfs{i}').mkdir()
@@ -252,7 +269,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-streaming-') as directory
             entries.extend((f'__linux.1/bulk/first{i}', rng.randbytes(96)) for i in range(1995))
             entries.extend((f'__linux.4/bulk/independent{i}', rng.randbytes(96)) for i in range(1998))
             entries.extend((f'__linux.1/bulk/second{i}', rng.randbytes(96)) for i in range(2002))
-        if scenario in (15, 16):
+        if scenario in (15, 16, 17):
             kernel.parent.mkdir()
             kernel.write_bytes(b'previous good kernel')
         archive(stage / 'system.tar.gz', entries, bad_padding=scenario == 15)

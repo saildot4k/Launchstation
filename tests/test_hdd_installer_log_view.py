@@ -15,6 +15,7 @@ code=r'''
 #include <stdio.h>
 #include <string.h>
 #include "hdd_install.h"
+#include "hdd_install_recovery.h"
 typedef int DashColor;
 typedef struct {unsigned pressed;} DashInput;
 #define DASH_IN_UP 1
@@ -42,7 +43,8 @@ static float view_h=448;
 static int debug_review,debug_result,debug_rows=8,debug_top=-1,debug_fault;
 static HddInstallLogSnapshot snapshot;
 static unsigned first_drawn,drawn;
-static int clipped,closed_hint;
+static int clipped,closed_hint,cancel_hint,cancel_state;
+int hddInstallCancelState(void){return cancel_state;}
 static float scrollbar_first,scrollbar_height;
 static int scrollbar_visible,scrollbar_total,scrollbar_calls;
 static float overall_pixels,current_pixels;
@@ -105,7 +107,12 @@ static void dashDrawScrollbar(float x,float y,float h,float first,int visible,in
 static float dashDrawButton(float x,float y,int icon,const char*key){float w=key?48:22;(void)icon;assert(x>=20&&x+w<=620&&y+22<=view_h-20);return w;}
 static float dashButtonTextY(float y,float scale){return y+11-16*scale;}
 static int dashOkIcon(void){return 0;}
-static void dashModalHintRow(float x,float y,int icon,const char*a,int back,const char*b){(void)icon;assert(a&&!strcmp(a,"Close")&&back==-1&&!b);assert(x+70<=620&&y+22<=view_h-20);closed_hint++;}
+static int dashBackIcon(void){return 1;}
+static void dashModalHintRow(float x,float y,int icon,const char*a,int back,const char*b){
+ if(a){assert(!strcmp(a,"Close")&&icon==0&&back==-1&&!b);closed_hint++;}
+ else{assert(icon==-1&&back==1&&b&&!strcmp(b,"Cancel install"));cancel_hint++;}
+ assert(x+100<=620&&y+22<=view_h-20);
+}
 static void dashGfxPresent(void){
  assert(!clipped);
  if(debug_fault){
@@ -134,6 +141,8 @@ int main(void){
   assert(scrollbar_height==debug_rows*24&&scrollbar_visible==debug_rows&&scrollbar_total==50+1);
   debug_review=1;debug_result=-1;drawn=0;debugDraw("Installer failed");assert(closed_hint==1&&drawn==(unsigned)debug_rows);
  }
+ debug_review=0;cancel_state=HDD_INSTALL_CANCEL_READY;debugDraw("Installer");assert(cancel_hint==1);
+ cancel_state=HDD_INSTALL_CANCEL_DISABLED;debug_review=1;
  snapshot.first=300;snapshot.next=556;debug_top=100;drawn=0;debugDraw("History rollover");assert(first_drawn==300);
  assert(scrollbar_first==0&&scrollbar_total==256&&scrollbar_calls>0);
  snapshot.first=0;snapshot.next=2;debug_top=100;drawn=0;debugDraw("Short log");assert(first_drawn==0&&scrollbar_first==0&&scrollbar_total==2);

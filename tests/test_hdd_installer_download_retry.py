@@ -93,10 +93,11 @@ void hddInstallProgress(const char *text,int done,int total){
 }
 void hddInstallOverall(uint64_t done,uint64_t total){assert(done<=total&&total==6);}
 static void DelayThread(int usec){assert(usec==1000000);seconds++;}
-int httpsDownloadFd(const char *url,int fd,const char *ca,int max,int *size,unsigned char digest[32],
-                    HttpsProgressCallback progress,void *context,char *error,int error_size){
+int httpsDownloadFdControlled(const char *url,int fd,const char *ca,int max,int *size,unsigned char digest[32],
+                              HttpsProgressCallback progress,void *context,HttpsDownloadControl control,char *error,int error_size){
  assert(!strcmp(url,"https://example.com/system.tar.gz")&&fd==last_fd&&!strcmp(ca,"ca.pem")&&max==6&&!digest);
- downloads++;*size=0;retryable=0;
+ downloads++;*size=0;retryable=0;assert(control&&control(context)==0);
+ if(scenario==19){assert(write(fd,"partial",7)==7);return -ECANCELED;}
  if((scenario==1&&downloads<3)||scenario==3||scenario==6){
   retryable=1;snprintf(error,error_size,"TCP connection");return -1;
  }
@@ -115,7 +116,7 @@ code += source[start:source.index("} InstallTransfer;", start) + len("} InstallT
 for signature in (
     "static int pathJoin(", "static int readAll(", "static int closeResult(",
     "static int checkFileSize(", "static int verifyArchiveSha1(", "static int reuseCachedAsset(",
-    "static void transferProgress(", "static int downloadFile(",
+    "static void transferProgress(", "static int downloadControl(", "static int downloadFile(",
 ):
     code += function(signature)
 code += r'''
@@ -170,7 +171,14 @@ int main(int argc,char **argv){
   if(scenario==17){assert(reader_fd>=0&&!close(reader_fd));reader_fd=-1;} /* Reset releases the old descriptor. */
   hddInstallRecoveryEnd();
  }
- puts("PASS: bounded download retries, staged archive SHA-1, same-size cache corruption redownload, and preservation on storage errors");
+ scenario=19;snprintf(path,sizeof(path),"%s/cancelled",argv[1]);target=path;
+ settings.resumed=1;settings.downloaded_assets=1u<<HI_MBR;
+ downloads=closes=0;hddInstallRecoveryBegin();
+ InstallTransfer transfer={"system.tar.gz",0,6,6};
+ assert(downloadFile(&settings,"https://example.com/system.tar.gz","system.tar.gz",6,NULL,&transfer)==-ECANCELED);
+ assert(downloads==1&&closes==1&&settings.downloaded_assets==(1u<<HI_MBR));
+ hddInstallRecoveryEnd();
+ puts("PASS: bounded download retries, staged SHA-1, resume, and deliberate cancellation without retry");
 }
 '''
 with tempfile.TemporaryDirectory(prefix="hdd-download-retry-") as directory:

@@ -38,6 +38,9 @@ int httpsFailureRetryable(void);
 /* Download progress runs on the caller's thread after bytes are written.
  * A zero total means the server has not supplied a body length. */
 typedef void (*HttpsProgressCallback)(int done, int total, void *arg);
+/* Optional safe point on the caller's thread. A negative result stops the
+ * download and is returned to the caller after the connection is closed. */
+typedef int (*HttpsDownloadControl)(void *arg);
 
 void httpsResponseFree(HttpsResponse *response);
 int httpsRequest(const char *method, const char *host, const char *path,
@@ -55,5 +58,9 @@ int httpsDownloadFd(const char *url, int fd, const char *ca_path,
                     unsigned char digest[32],
                     HttpsProgressCallback progress, void *progress_arg,
                     char *error, int error_size);
+int httpsDownloadFdControlled(const char *url, int fd, const char *ca_path,
+                              int max_bytes, int *out_size, unsigned char digest[32],
+                              HttpsProgressCallback progress, void *progress_arg,
+                              HttpsDownloadControl control, char *error, int error_size);
 
 #endif

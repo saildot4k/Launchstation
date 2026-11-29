@@ -1031,8 +1031,9 @@ int dashClockDaysInMonth(int year, int month);
 struct MenuClockSettings;
 void dashClockManualLimits(int minimum[6], int maximum[6]);
 void dashClockManualLimitsForSettings(int minimum[6], int maximum[6], const struct MenuClockSettings *settings);
+/* NULL fields leave the RTC running at its current time. */
 int dashClockSetManualWithSettings(const int fields[6], const struct MenuClockSettings *settings,
-                                   char *result, int result_size);
+                                   int save_settings, char *result, int result_size);
 int dashClockSetManual(int year, int month, int day, int hour, int minute, int second,
                        char *result, int result_size);
 int dashClockSyncInternet(char *result, int result_size);

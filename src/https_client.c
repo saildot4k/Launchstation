@@ -1085,7 +1085,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
                     int max_bytes, int *out_size,
                     unsigned char digest[32],
                     HttpsProgressCallback progress, void *progress_arg,
-                    char *error, int error_size, int *retry)
+                    HttpsDownloadControl control, char *error, int error_size, int *retry)
 {
     char current[HTTPS_LOCATION_MAX];
     int redirect;
@@ -1105,6 +1105,8 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
         memset(digest, 0, 32);
 
     for (redirect = 0; redirect < 6; redirect++) {
+        int stopped = control ? control(progress_arg) : 0;
+        if (stopped < 0) return stopped;
         HttpsTls *tls;
         int reused = 0, persistent = 0;
         char host[256], path[2048], request[4096];
@@ -1299,6 +1301,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
             return -1;
         }
         memset(&decoder, 0, sizeof(decoder));
+        if (control && (stopped = control(progress_arg)) < 0) goto cancelled;
         if (progress) progress(0, chunked || content_length < 0 ? 0 : content_length, progress_arg);
 
         if (body_len > 0) {
@@ -1333,6 +1336,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
         if (progress) progress(buffer.offset, chunked || content_length < 0 ? 0 : content_length, progress_arg);
 
         while (!complete) {
+            if (control && (stopped = control(progress_arg)) < 0) goto cancelled;
             r = mbedtls_ssl_read(&tls->ssl, io_buf, HTTPS_IO);
             if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
                 if (wait_tls_io(tls, r) == 0)
@@ -1424,10 +1428,36 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
             *out_size = written;
         if (progress) progress(written, written, progress_arg);
         return 0;
+
+cancelled:
+        mbedtls_sha256_free(&sha);
+        downloadDrop(tls);
+        free(raw);
+        free(io_buf);
+        return stopped;
     }
 
     set_error(error, error_size, "Too many HTTPS redirects", 0);
     return -1;
+}
+
+int httpsDownloadFdControlled(const char *url, int fd, const char *ca_path,
+                              int max_bytes, int *out_size, unsigned char digest[32],
+                              HttpsProgressCallback progress, void *progress_arg,
+                              HttpsDownloadControl control, char *error, int error_size)
+{
+    int retry, ret = downloadOnce(url, fd, ca_path, max_bytes, out_size, digest,
+                                  progress, progress_arg, control, error, error_size, &retry);
+    /* Retry once only when a reused session failed before any file payload.
+     * Partial body failures are returned to the caller; never append a retry. */
+    if (ret < 0 && retry)
+        ret = downloadOnce(url, fd, ca_path, max_bytes, out_size, digest,
+                            progress, progress_arg, control, error, error_size, &retry);
+    if (ret >= 0) {
+        https_retryable = 0;
+        if (error && error_size > 0) error[0] = 0;
+    }
+    return ret;
 }
 
 int httpsDownloadFd(const char *url, int fd, const char *ca_path,
@@ -1435,16 +1465,6 @@ int httpsDownloadFd(const char *url, int fd, const char *ca_path,
                     HttpsProgressCallback progress, void *progress_arg,
                     char *error, int error_size)
 {
-    int retry, ret = downloadOnce(url, fd, ca_path, max_bytes, out_size, digest,
-                                  progress, progress_arg, error, error_size, &retry);
-    /* Retry once only when a reused session failed before any file payload.
-     * Partial body failures are returned to the caller; never append a retry. */
-    if (ret < 0 && retry)
-        ret = downloadOnce(url, fd, ca_path, max_bytes, out_size, digest,
-                            progress, progress_arg, error, error_size, &retry);
-    if (ret >= 0) {
-        https_retryable = 0;
-        if (error && error_size > 0) error[0] = 0;
-    }
-    return ret;
+    return httpsDownloadFdControlled(url, fd, ca_path, max_bytes, out_size, digest,
+                                     progress, progress_arg, NULL, error, error_size);
 }

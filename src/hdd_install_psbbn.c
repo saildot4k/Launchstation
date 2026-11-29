@@ -36,6 +36,8 @@ int hddInstallPsbbnPartitions(HddInstall *in)
         unsigned mb = hddInstallPartitionMb(in, i);
         iox_stat_t st;
         if (!mb) continue;
+        ret = hddInstallCancelPoint();
+        if (ret < 0) return ret;
         hddInstallLog("Create %s: %u MiB type=%s", linux_names[i], mb, i == 1 ? "SWAP" : "EXT2");
         hddInstallLogFlush(in);
         snprintf(path, sizeof(path), "hdd0:%s", linux_names[i]);
@@ -196,7 +198,8 @@ static int begin(void *context, const InstallTarEntry *entry)
     Payload *p = context;
     InstallTarEntry e = *entry;
     const char *relative, *link;
-    int r, ret, previous = p->route;
+    int r, ret = hddInstallCancelPoint(), previous = p->route;
+    if (ret < 0) return ret;
     p->entry_finished = 0;
     snprintf(p->current, sizeof(p->current), "%s", entry->name);
     if (p->archive == HI_PS2LINUX) { r = 8; relative = entry->name; }
@@ -260,6 +263,8 @@ static int data(void *context, const void *bytes, unsigned size)
 {
     Payload *p = context;
     unsigned done = 0;
+    int check = hddInstallCancelPoint();
+    if (check < 0) return check;
     if (p->route >= 0 && p->route < HDD_INSTALL_LINUX_PARTITIONS) {
         int ret = installExt2Data(p->fs[p->route], bytes, size);
         if (ret >= 0) {
@@ -281,7 +286,8 @@ static int data(void *context, const void *bytes, unsigned size)
 static int end(void *context)
 {
     Payload *p = context;
-    int ret = 0;
+    int ret = hddInstallCancelPoint();
+    if (ret < 0) return ret;
     if (p->route >= 0 && p->route < HDD_INSTALL_LINUX_PARTITIONS)
         ret = installExt2End(p->fs[p->route]);
     else if (p->output >= 0) {
@@ -332,7 +338,7 @@ static int archives(Payload *p)
         hddInstallLog("EXTRACT %s (%u compressed bytes)", p->archive_path, (unsigned)p->in->sizes[i]);
         hddInstallLogFlush(p->in);
         ret = installTarGzip(&io, p->in->sizes[i], &sink);
-        if (ret < 0 && !*p->in->error) {
+        if (ret < 0 && ret != -ECANCELED && !*p->in->error) {
             if (!*p->current)
                 snprintf(p->in->error, sizeof(p->in->error), "Could not start extracting %s (error %d).", name, ret);
             else if (p->entry_finished)
@@ -357,7 +363,7 @@ static int archives(Payload *p)
         /* The gzip trailer can reject an archive after all entries have closed. */
         ret = finishPfsFiles(p, ret);
         if (ret < 0) {
-            if (!*p->in->error)
+            if (ret != -ECANCELED && !*p->in->error)
                 snprintf(p->in->error, sizeof(p->in->error), "Could not close %s (error %d).", name, ret);
             break;
         }
@@ -398,6 +404,8 @@ int hddInstallPsbbnPayload(void *context, const HddFormatIo *io)
     for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
         if (!hddInstallPartitionMb(in, i)) continue;
         uint32_t sum = 0, start = in->linux[i].start, sectors = in->linux[i].sectors;
+        ret = hddInstallCancelPoint();
+        if (ret < 0) goto done;
         /* Revalidate each exact extent through raw I/O before writing it. */
         if (sectors != hddInstallPartitionMb(in, i) * 2048u || start < 2048 || start > 131072u * 2048 - sectors) { ret = -EINVAL; goto done; }
         ret = io->read(io->context, start, 2, header); if (ret < 0) goto done;
@@ -422,6 +430,7 @@ int hddInstallPsbbnPayload(void *context, const HddFormatIo *io)
     ret = mountTargets(p); if (ret < 0) goto done;
     step = "Extracting PSBBN archives";
     ret = archives(p); if (ret < 0) goto done;
+    ret = hddInstallCancelPoint(); if (ret < 0) goto done;
     /* Every archive is decompressed exactly once. Its CRC, routes, bounds
      * and required boot files must pass before marking clean or enabling boot. */
     ret = verifyRequired(p); if (ret < 0) goto done;
@@ -441,7 +450,11 @@ int hddInstallPsbbnPayload(void *context, const HddFormatIo *io)
     step = "Installing launchers and boot configuration";
     ret = hddInstallWriteConfigs(in); if (ret < 0) goto done;
     step = "Finalizing PSBBN filesystems";
-    for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) if (p->fs[i]) { ret = installExt2Finish(p->fs[i]); if (ret < 0) goto done; }
+    for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) if (p->fs[i]) {
+        ret = hddInstallCancelPoint();
+        if (ret >= 0) ret = installExt2Finish(p->fs[i]);
+        if (ret < 0) goto done;
+    }
     ret = io->flush(io->context);
 done:
     if (ret >= 0) step = "Unmounting PSBBN partitions";
@@ -451,7 +464,7 @@ done:
         step = "Saving the PSBBN installation checkpoint";
         in->populated = 1; ret = hddInstallResumeSave(in);
     }
-    if (ret < 0) {
+    if (ret < 0 && ret != -ECANCELED) {
         if (!*in->error) snprintf(in->error, sizeof(in->error), "%s failed (error %d).", step, ret);
         hddInstallLog("ERROR: %s", in->error);
     }

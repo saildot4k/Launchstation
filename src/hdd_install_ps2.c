@@ -534,7 +534,8 @@ static int verifyArchiveSha1(HddInstall *in, const char *path, const char *name,
         for (uint32_t offset = 0; offset < size;) {
             unsigned count = size - offset;
             if (count > HASH_READ_SIZE) count = HASH_READ_SIZE;
-            ret = readAll(fd, buffer, count);
+            ret = hddInstallCancelPoint();
+            if (ret >= 0) ret = readAll(fd, buffer, count);
             if (ret < 0) break;
             saveHashUpdate(&hash, buffer, count);
             offset += count;
@@ -548,7 +549,8 @@ static int verifyArchiveSha1(HddInstall *in, const char *path, const char *name,
     }
     free(buffer);
     if (ret < 0) {
-        snprintf(in->error, sizeof(in->error), "Could not read %s for SHA-1 verification (error %d).", name, ret);
+        if (ret != -ECANCELED)
+            snprintf(in->error, sizeof(in->error), "Could not read %s for SHA-1 verification (error %d).", name, ret);
         return ret;
     }
 
@@ -574,6 +576,12 @@ static void transferProgress(int done, int total, void *context)
     hddInstallProgress(transfer->name, done, transfer->expected);
     hddInstallOverall(transfer->completed + (unsigned)done, transfer->total);
 }
+static int downloadControl(void *context)
+{
+    (void)context;
+    return hddInstallCancelPoint();
+}
+
 /* Use the same three-attempt limit for transport errors and archive hash mismatches. */
 static int downloadFile(HddInstall *in, const char *url, const char *name,
                         uint32_t expected, const char *sha1, InstallTransfer *transfer)
@@ -584,6 +592,8 @@ static int downloadFile(HddInstall *in, const char *url, const char *name,
     for (unsigned attempt = 1; attempt <= 3; attempt++) {
         int size = 0, retryable = 0, closed;
         if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
+        ret = hddInstallCancelPoint();
+        if (ret < 0) return ret;
         in->error[0] = 0;
         int fd = genOpen(path, FIO_O_WRONLY | FIO_O_CREAT |
                         ((attempt > 1 || in->recovery_attempts || in->resumed) ? FIO_O_TRUNC : FIO_O_EXCL));
@@ -593,13 +603,14 @@ static int downloadFile(HddInstall *in, const char *url, const char *name,
         }
         ret = 0;
         if (expected) {
-            ret = httpsDownloadFd(url, fd, in->ca_path, expected, &size, NULL,
-                                  transferProgress, transfer, in->error, sizeof(in->error));
+            ret = httpsDownloadFdControlled(url, fd, in->ca_path, expected, &size, NULL,
+                                            transferProgress, transfer, downloadControl, in->error, sizeof(in->error));
             retryable = ret < 0 && httpsFailureRetryable();
         }
         if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
         closed = genClose(fd);
         hddInstallLog("DOWNLOAD attempt %u/3 rc=%d bytes=%d expected=%u", attempt, ret, size, (unsigned)expected);
+        if (ret == -ECANCELED) return ret;
         if (closed < 0) {
             snprintf(in->error, sizeof(in->error), "Could not close download file (error %d).", closed);
             return closed;
@@ -969,6 +980,7 @@ static int downloadInstaller(HddInstall *in, const char **phase)
     in->ready = 1;
     return hddInstallResumeSave(in);
 invalid:
+    if (ret == -ECANCELED) return ret;
     hddInstallLog("ERROR download/verification rc=%d detail=%s", ret, in->error);
     hddInstallLogFlush(in);
     if (!in->error[0]) snprintf(in->error, sizeof(in->error), "Downloaded installer files failed verification (error %d). The HDD is formatted; installation is incomplete.", ret);
@@ -1133,7 +1145,8 @@ static int copyFile(HddInstall *in, const char *name, uint32_t size, const char 
     hddInstallProgress(destination, 0, size);
     while (done < size) {
         unsigned n = size - done > 32768 ? 32768 : size - done;
-        ret = readAll(input, buffer, n);
+        ret = hddInstallCancelPoint();
+        if (ret >= 0) ret = readAll(input, buffer, n);
         if (ret >= 0) ret = writeAll(output, buffer, n);
         if (ret < 0) break;
         done += n; hddInstallProgress(destination, done, size);
@@ -1445,7 +1458,7 @@ int hddInstallApply(HddInstall *in)
     }
     ret = 0;
 failed:
-    if (ret < 0) hddInstallLog("ERROR apply rc=%d", ret);
+    if (ret < 0 && ret != -ECANCELED) hddInstallLog("ERROR apply rc=%d", ret);
     while (mounts && !hddInstallRecoveryFault()) {
         int closed = fileXioUmount(pfs[--mounts]);
         if (ret >= 0 && closed < 0) ret = closed;
@@ -1454,7 +1467,8 @@ failed:
         int closed = hddInstallUnmountStage(in);
         if (ret >= 0) ret = closed;
     }
-    if (ret < 0) snprintf(in->error, sizeof(in->error), "Software installation failed (error %d). The HDD is formatted, but installation is incomplete.", ret);
-    else hddInstallOverall(100, 1000);
+    if (ret < 0 && ret != -ECANCELED)
+        snprintf(in->error, sizeof(in->error), "Software installation failed (error %d). The HDD is formatted, but installation is incomplete.", ret);
+    if (ret >= 0) hddInstallOverall(100, 1000);
     return ret;
 }

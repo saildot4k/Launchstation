@@ -3,6 +3,7 @@ I_RegisterLibraryEntries
 loadcore_IMPORTS_end
 
 thbase_IMPORTS_start
+I_GetThreadId
 I_DelayThread
 I_SetAlarm
 I_CancelAlarm

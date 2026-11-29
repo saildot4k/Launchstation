@@ -204,36 +204,47 @@ static int decodeTimezoneOffsetMinutes(int raw_offset)
 	return value;
 }
 
+enum { CLOCK_CONFIG_FAILED, CLOCK_CONFIG_OK, CLOCK_CONFIG_OPEN_FAILED };
+
 /* Configuration set 1: two 15-byte blocks (PS1, then PS2). Use the
  * MECHACON configuration service so it owns the model-specific NVRAM layout
  * and checksums. Layout: ps2homebrew/OSD-Initialization-Libraries OSDInit.h. */
-static int clockConfigAccess(int writing, u8 data[32])
+static int clockConfigAccess(int writing, u8 data[32], const char *operation,
+                             char *error, size_t error_size)
 {
-	u32 status;
-	int attempt, opened = 0, closed = 0, ok;
+	u32 status, mask = writing ? 0x89 : 0x81;
+	int attempt, result, transferred;
 	for (attempt = 0; attempt < 3; attempt++) {
 		status = 0xffffffff;
-		if (sceCdOpenConfig(1, writing, 2, &status) && !(status & 0x81)) {
-			opened = 1;
-			break;
-		}
+		result = sceCdOpenConfig(1, writing, 2, &status);
+		if (result > 0 && !(status & mask)) break;
 		DelayThread(1000);
 	}
-	if (!opened) return 0;
+	if (attempt == 3) {
+		if (error) snprintf(error, error_size, "NVRAM %s open failed (rc=%d, status=%#x).",
+		                    operation, result, (unsigned)status);
+		return CLOCK_CONFIG_OPEN_FAILED;
+	}
+
 	status = 0xffffffff;
-	if (writing)
-		ok = sceCdWriteConfig(data, &status) && !(status & 0x89);
-	else
-		ok = sceCdReadConfig(data, &status) && !(status & 0x81);
+	result = writing ? sceCdWriteConfig(data, &status) : sceCdReadConfig(data, &status);
+	/* These calls return the number of blocks transferred. */
+	transferred = result == 2 && status == 0;
+	if (!transferred && error)
+		snprintf(error, error_size, "NVRAM %s transfer failed (blocks=%d/2, status=%#x).",
+		         operation, result, (unsigned)status);
+
 	for (attempt = 0; attempt < 3; attempt++) {
 		status = 0xffffffff;
-		if (sceCdCloseConfig(&status) && !(status & 0x81)) {
-			closed = 1;
-			break;
-		}
+		result = sceCdCloseConfig(&status);
+		if (result > 0 && !(status & mask))
+			return transferred ? CLOCK_CONFIG_OK : CLOCK_CONFIG_FAILED;
 		DelayThread(1000);
 	}
-	return ok && closed;
+	if (transferred && error)
+		snprintf(error, error_size, "NVRAM %s close failed (rc=%d, status=%#x).",
+		         operation, result, (unsigned)status);
+	return CLOCK_CONFIG_FAILED;
 }
 
 static int decodeClockSettings(const u8 data[32], MenuClockSettings *settings)
@@ -264,7 +275,8 @@ int menuTitleLoadSavedClockSettings(void)
 {
 	u8 data[32] __attribute__((aligned(64))) = {0};
 	MenuClockSettings settings;
-	int loaded = clockConfigAccess(0, data) && decodeClockSettings(data, &settings);
+	int loaded = clockConfigAccess(0, data, "read", NULL, 0) == CLOCK_CONFIG_OK &&
+	             decodeClockSettings(data, &settings);
 	if (loaded) rememberClockSettings(&settings);
 	/* Retain a previously read saved value across a transient NVRAM error. */
 	osd_local_offset_cached = 0;
@@ -298,19 +310,33 @@ void menuTitleGetClockSettings(MenuClockSettings *settings)
 	settings->date_format = config2.dateFormat <= 2 ? config2.dateFormat : 0;
 }
 
-int menuTitleSaveClockSettings(const MenuClockSettings *settings)
+int menuTitleSaveClockSettings(const MenuClockSettings *settings, char *error, size_t error_size)
 {
 	u8 original[32] __attribute__((aligned(64))) = {0};
 	u8 changed[32] __attribute__((aligned(64)));
 	u8 check[32] __attribute__((aligned(64))) = {0};
+	char failure[96];
+	const char *reason = NULL;
 	MenuClockSettings decoded;
 	ConfigParam config;
 	Config2Param config2;
-	int offset, write_ok;
+	int offset, access, restored;
+
 	if (settings == NULL || settings->timezone_minutes < -720 || settings->timezone_minutes > 840 ||
 	    (settings->daylight_saving != 0 && settings->daylight_saving != 1) ||
-	    (settings->use_12h != 0 && settings->use_12h != 1)) return 0;
-	if (!clockConfigAccess(0, original) || !decodeClockSettings(original, &decoded)) return 0;
+	    (settings->use_12h != 0 && settings->use_12h != 1))
+		reason = "Invalid clock preferences.";
+	else if (clockConfigAccess(0, original, "read", failure, sizeof(failure)) != CLOCK_CONFIG_OK)
+		reason = failure;
+	else if (!(original[17] & 0x80))
+		reason = "NVRAM preferences are uninitialized. Set them in PS2 System Configuration first.";
+	else if (!decodeClockSettings(original, &decoded))
+		reason = "Saved NVRAM clock preferences are invalid.";
+	if (reason) {
+		if (error) snprintf(error, error_size, "%s Preferences unchanged.", reason);
+		return 0;
+	}
+
 	memcpy(changed, original, sizeof(changed));
 	offset = settings->timezone_minutes & 0x7ff;
 	/* Preserve date format, initialization, location ID, and every other OSD/PS1
@@ -319,13 +345,26 @@ int menuTitleSaveClockSettings(const MenuClockSettings *settings)
 	              (settings->daylight_saving << 3) | (settings->use_12h << 4);
 	changed[18] = offset & 0xff;
 	if (memcmp(original, changed, 30)) {
-		write_ok = clockConfigAccess(1, changed);
-		if (!clockConfigAccess(0, check) || !write_ok || memcmp(changed, check, 30)) {
-			/* A reported write error may still have modified NVRAM. Restore and
-			 * verify all original bytes before reporting an ordinary failure. */
-			if (!clockConfigAccess(1, original) || !clockConfigAccess(0, check) || memcmp(original, check, 30))
-				return -1;
+		access = clockConfigAccess(1, changed, "write", failure, sizeof(failure));
+		if (access == CLOCK_CONFIG_OPEN_FAILED) {
+			if (error) snprintf(error, error_size, "%s Preferences unchanged.", failure);
 			return 0;
+		}
+		if (access == CLOCK_CONFIG_OK) {
+			access = clockConfigAccess(0, check, "verification", failure, sizeof(failure));
+			if (access == CLOCK_CONFIG_OK && memcmp(changed, check, 30)) {
+				snprintf(failure, sizeof(failure), "NVRAM verification found different data.");
+				access = CLOCK_CONFIG_FAILED;
+			}
+		}
+		if (access != CLOCK_CONFIG_OK) {
+			/* A failed transfer or close can still change NVRAM. Verify the rollback. */
+			restored = clockConfigAccess(1, original, "restore", NULL, 0) == CLOCK_CONFIG_OK &&
+			           clockConfigAccess(0, check, "restore verification", NULL, 0) == CLOCK_CONFIG_OK &&
+			           memcmp(original, check, 30) == 0;
+			if (error) snprintf(error, error_size, "%s %s", failure,
+			                    restored ? "Original preferences restored." : "Preference restore could not verify.");
+			return restored ? 0 : -1;
 		}
 	}
 	decodeClockSettings(changed, &decoded);

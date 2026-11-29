@@ -102,6 +102,9 @@ transport = r'''
 #include "hdd_install_recovery.h"
 typedef uint64_t u64;
 typedef struct { int pressed; } DashInput;
+typedef struct { int icon; const char *label, *detail; int disabled; } DashMenuItem;
+enum { DASH_IN_BACK=1, DI_PLAY=2, DI_WARNING=3 };
+static int cancel_choice, cancel_prompts;
 static int debug_open,worker_alive,done,suspended,stopped,forgot,reset_calls,sync_calls;
 static int rebuilding,core_calls,pads,inputs,frames,pumps,fallback,loading,ds34;
 static int fail_reset,fail_sync,fail_pad,expect_terminal,fault_log;
@@ -157,7 +160,14 @@ static void dashWorkerPump(void){
     if(hddInstallRecoveryFault())assert(stopped&&forgot&&hddInstallRecoveryWasReset()&&!core_calls);
     if(hddInstallRecoveryFault()||pumps==2){worker_alive=0;done=1;}
 }
-static void dashInputPoll(DashInput *in){assert(in&&!hddInstallRecoveryFault());inputs++;}
+static void dashInputPoll(DashInput *in){assert(in&&!hddInstallRecoveryFault());in->pressed=0;inputs++;}
+static int dashModalMenu(const char *title,const char *body,const DashMenuItem *items,int count,int initial){
+    assert(strstr(title,"Cancel PSBBN")&&strstr(body,"paused")&&count==2&&!initial);
+    assert(items[0].icon==DI_PLAY&&!strcmp(items[0].label,"Continue installation"));
+    assert(items[1].icon==DI_WARNING&&!strcmp(items[1].label,"Cancel installation"));
+    assert(hddInstallCancelState()==HDD_INSTALL_PAUSED&&worker_alive);
+    cancel_prompts++;return cancel_choice;
+}
 static void debugInput(DashInput *in){assert(in);}
 static void debugShowFault(void){
     assert(hddInstallRecoveryFault()==HDD_INSTALL_ATA_TIMEOUT);
@@ -173,7 +183,15 @@ transport += function(init, 'int reloadInstallerCoreAfterReset(')
 transport += function(ui, 'void dashHddInstallRecoveryFailed(')
 transport += function(ui, 'int dashHddInstallAwait(')
 transport += r'''
+int DIntr(void){return 1;}
+int EIntr(void){return 1;}
+int DelayThread(int usec){
+    assert(usec==1000&&hddInstallCancelState()==HDD_INSTALL_PAUSED);
+    assert(dashHddInstallAwait(1,"Paused installer",1));
+    return 0;
+}
 static void reset(void){
+    cancel_prompts=0;
     hddInstallRecoveryEnd();exited_rpc=0;worker_alive=1;
     done=suspended=stopped=forgot=reset_calls=sync_calls=0;
     rebuilding=core_calls=pads=inputs=frames=pumps=fallback=loading=ds34=0;
@@ -210,14 +228,27 @@ int main(void){
         assert(fault_log==(mode==1?2:1)&&!hddInstallRecoveryWasReset()&&hddInstallRecoveryActive());
         assert(worker_alive==(mode!=2)&&!reset_calls&&!inputs&&!core_calls&&!frames);
     }
-    puts("PASS: PSBBN halts on ATA or RPC timeout with buffers retained; other recovery waits for IOP acknowledgment before reloading drivers");
+    for(int answer=-1;answer<=1;answer++){
+        reset();hddInstallRecoveryBegin();hddInstallCancelStart();cancel_choice=answer;
+        hddInstallCancelRequest();
+        assert(!cancel_prompts&&hddInstallCancelState()==HDD_INSTALL_PAUSE_REQUESTED);
+        int ret=hddInstallCancelPoint();
+        assert(ret==(answer==1?-ECANCELED:0)&&cancel_prompts==1);
+        assert(hddInstallCancelState()==(answer==1?HDD_INSTALL_CANCEL_CONFIRMED:HDD_INSTALL_CANCEL_READY));
+        assert(hddInstallCancelFinish()==ret);
+        hddInstallCancelRequest();
+        assert(hddInstallCancelState()==HDD_INSTALL_CANCEL_DISABLED);
+    }
+    puts("PASS: PSBBN pauses for confirmation, continues or cancels cooperatively, and halts on ATA/RPC timeout without rebooting");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='hdd-installer-reset-') as directory:
     d = Path(directory)
     (d / 'test.c').write_text(transport)
+    (d / 'kernel.h').write_text('int DIntr(void); int EIntr(void);')
+    (d / 'delaythread.h').write_text('int DelayThread(int);')
     for ds34 in (False, True):
         subprocess.run(['gcc', '-std=c99', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined',
-                        *(['-DDS34'] if ds34 else []), '-I', str(root / 'include'), str(d / 'test.c'),
+                        *(['-DDS34'] if ds34 else []), '-D_EE', '-I', str(d), '-I', str(root / 'include'), str(d / 'test.c'),
                         str(root / 'src/hdd_install_recovery.c'), '-o', str(d / 'test')], check=True)
         subprocess.run([str(d / 'test')], check=True, timeout=10)

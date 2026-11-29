@@ -43,6 +43,7 @@
 #include <speedregs.h>
 #endif
 #include <atahw.h>
+#include "../../../include/hdd_format_rpc.h"
 
 #define MODNAME "atad"
 // TODO: last sdk 3.1.0 has ATAD module version 2.9 with significant changes.
@@ -227,6 +228,40 @@ static int ata_bd_stop(struct block_device *bd);
 #endif
 
 extern struct irx_export_table _exp_atad;
+extern struct irx_export_table _exp_lsatdbg;
+
+static HddAtaTimeout ata_timeout;
+static int ata_timeout_thread = -1;
+static unsigned int ata_command;
+
+void ata_take_timeout(HddAtaTimeout *timeout)
+{
+    /* The formatter retrieves its own failure on the same RPC thread. */
+    if (ata_timeout_thread != GetThreadId())
+        return;
+    *timeout = ata_timeout;
+    ata_timeout_thread = -1;
+}
+
+static void ata_record_timeout(unsigned int stage)
+{
+#ifdef ATA_USE_DEV9
+    USE_ATA_REGS;
+    USE_SPD_REGS;
+    ata_timeout.irq_status = SPD_REG16(SPD_R_INTR_STAT);
+    ata_timeout.irq_mask = SPD_REG16(SPD_R_INTR_MASK);
+    ata_timeout.dma_status = SPD_REG16(0x38);
+#endif
+#ifdef ATA_USE_AIFDEV9
+    USE_AIF_ATA_REGS;
+#endif
+    ata_timeout.stage = stage;
+    ata_timeout.command = ata_command;
+    /* Alternate status does not acknowledge the ATA interrupt. */
+    ata_timeout.status = ata_hwport->r_control & 0xff;
+    ata_timeout.error = ata_hwport->r_error & 0xff;
+    ata_timeout_thread = GetThreadId();
+}
 
 #ifdef ATA_USE_DEV9
 // In v1.04, DMA was enabled in ata_set_dir() instead.
@@ -380,6 +415,8 @@ int _start(int argc, char *argv[])
         goto out;
     }
 
+    if (RegisterLibraryEntries(&_exp_lsatdbg) != 0)
+        M_PRINTF("Timeout diagnostics unavailable.\n");
     res = MODULE_RESIDENT_END;
     M_PRINTF("Driver loaded.\n");
 out:
@@ -479,6 +516,7 @@ static int gen_ata_wait_busy(int bits)
         DelayThread(delay);
     }
 
+    ata_record_timeout(bits == ATA_WAIT_BUSBUSY ? HDD_ATA_WAIT_BUS : HDD_ATA_WAIT_DEVICE);
     M_PRINTF("Timeout while waiting on busy (0x%02x).\n", bits);
     return ATA_RES_ERR_TIMEOUT;
 }
@@ -549,6 +587,7 @@ int sceAtaExecCmd(void *buf, u32 blkcount, u16 feature, u16 nsector, u16 sector,
     if (!atad_devinfo[device].exists)
         return ATA_RES_ERR_NODEV;
 
+    ata_command = command;
     if ((res = ata_device_select(device)) != 0)
         return res;
 
@@ -742,6 +781,7 @@ static int ata_dma_complete(void *buf, u32 blkcount, int dir)
         WaitEventFlag(ata_evflg, ATA_EV_TIMEOUT | ATA_EV_COMPLETE, WEF_CLEAR | WEF_OR, &bits);
 
         if (bits & ATA_EV_TIMEOUT) { /* Timeout.  */
+            ata_record_timeout(HDD_ATA_WAIT_DMA_DATA);
             M_PRINTF("Error: DMA timeout.\n");
             return ATA_RES_ERR_TIMEOUT;
         }
@@ -792,6 +832,7 @@ int sceAtaWaitResult(void)
     if (type == 1 || type == 6) { /* Non-data commands.  */
         WaitEventFlag(ata_evflg, ATA_EV_TIMEOUT | ATA_EV_COMPLETE, WEF_CLEAR | WEF_OR, &bits);
         if (bits & ATA_EV_TIMEOUT) { /* Timeout.  */
+            ata_record_timeout(HDD_ATA_WAIT_NON_DATA);
             M_PRINTF("Error: ATA timeout on a non-data command.\n");
             return ATA_RES_ERR_TIMEOUT;
         }
@@ -810,6 +851,7 @@ int sceAtaWaitResult(void)
             SpdIntrEnable(SPD_INTR_ATA0);
             WaitEventFlag(ata_evflg, ATA_EV_TIMEOUT | ATA_EV_COMPLETE, WEF_CLEAR | WEF_OR, &bits);
             if (bits & ATA_EV_TIMEOUT) {
+                ata_record_timeout(HDD_ATA_WAIT_DMA_COMPLETE);
                 M_PRINTF("Error: ATA timeout on DMA completion, buffer stat %04x\n", SPD_REG16(0x38));
                 M_PRINTF("Error: istat %x, ienable %x\n", SPD_REG16(SPD_R_INTR_STAT), SPD_REG16(SPD_R_INTR_MASK));
                 res = ATA_RES_ERR_TIMEOUT;

@@ -79,6 +79,7 @@ static void *command(int cmd, void *data, int size)
     unsigned int lba = p->lba, count = p->count, n;
     int ret = -EINVAL;
     if (size < 64) { p->result = -EINVAL; return p; }
+    p->timeout.stage = 0;
     if (cmd == HF_BEGIN || cmd == HF_INSTALL_BEGIN) {
         ata_devinfo_t *info;
         if (active) { p->result = -EBUSY; return p; }
@@ -138,6 +139,14 @@ static void *command(int cmd, void *data, int size)
                 if (ret < 0) break;
                 lba += n; count -= n;
             }
+        }
+    }
+    if (ret == ATA_RES_ERR_TIMEOUT) {
+        iop_library_t library = {.version = 0x0101, .name = HDD_ATA_DIAG_LIBRARY};
+        void **exports = QueryLibraryEntryTable(&library);
+        if (exports) {
+            void (*take_timeout)(HddAtaTimeout *) = (void (*)(HddAtaTimeout *))exports[4];
+            take_timeout(&p->timeout);
         }
     }
     p->result = ret;

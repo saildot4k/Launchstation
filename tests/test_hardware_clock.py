@@ -46,6 +46,7 @@ static int saved_clock_settings_valid, saved_clock_use12, saved_clock_datefmt, s
 static int saved_clock_timezone,saved_clock_dst;
 static int nvm_mode,nvm_writes,nvm_fail_write,nvm_bad_write,nvm_fail_read,kernel_writes;
 static int nvm_available, nvm_read_ok=1, nvm_close_ok=1, nvm_status, nvm_open, nvm_reads, nvm_closes;
+static int nvm_open_calls, nvm_write_open_ok=1, nvm_read_blocks=2;
 static u8 saved_nvm[30];
 typedef struct {unsigned version,timezoneOffset;} ConfigParam;
 typedef struct {unsigned timeFormat,dateFormat,daylightSaving;} Config2Param;
@@ -61,19 +62,22 @@ static void SetOsdConfigParam2(const Config2Param *config,int size,int offset) {
 }
 static void DelayThread(int delay){assert(delay==1000);}
 static int sceCdOpenConfig(int block,int mode,int count,u32 *status){
- assert(block==1 && (mode==0 || mode==1) && count==2);*status=nvm_available&&!nvm_open?0:0x80;
- if(!nvm_available || nvm_open)return 0;
- nvm_mode=mode;nvm_open=1;return 1;
+ assert(block==1 && (mode==0 || mode==1) && count==2);nvm_open_calls++;
+ if(!nvm_available || nvm_open){*status=0x80;return 0;}
+ if(mode && !nvm_write_open_ok){*status=0x08;return 1;}
+ *status=0;nvm_mode=mode;nvm_open=1;return 1;
 }
 static int sceCdReadConfig(void *data,u32 *status){
- assert(nvm_open && nvm_mode==0);nvm_reads++;memcpy(data,saved_nvm,30);*status=nvm_status;
- return nvm_read_ok && nvm_reads!=nvm_fail_read;
+ assert(nvm_open && nvm_mode==0);nvm_reads++;*status=nvm_status;
+ if(!nvm_read_ok || nvm_reads==nvm_fail_read)return 0;
+ memcpy(data,saved_nvm,nvm_read_blocks*15);
+ return nvm_read_blocks;
 }
 static int sceCdWriteConfig(const void *data,u32 *status){
  assert(nvm_open && nvm_mode==1);nvm_writes++;memcpy(saved_nvm,data,30);
  if(nvm_writes==nvm_bad_write)saved_nvm[18]^=0x40;
  *status=(nvm_fail_write==-1 || nvm_writes==nvm_fail_write)?8:0;
- return 1; /* Even an error response may have changed NVRAM. */
+ return *status ? 1 : 2; /* An incomplete write may still change NVRAM. */
 }
 static int sceCdCloseConfig(u32 *status){
  assert(nvm_open);nvm_closes++;*status=nvm_close_ok?0:0x80;
@@ -98,6 +102,8 @@ static int sceCdWriteClock(sceCdCLOCK *in) {
     return write_ok;
 }
 '''
+config_status = title.index("enum { CLOCK_CONFIG_FAILED")
+code += title[config_status:title.index("};", config_status) + 2] + "\n"
 for signature in (
     "static int decodeTimezoneOffsetMinutes(", "static int clockConfigAccess(",
     "static int decodeClockSettings(", "static void rememberClockSettings(",
@@ -120,7 +126,7 @@ for signature in (
     "static u8 manualToBcd(", "static int manualFromBcd(",
     "static int manualLeap(", "int dashClockDaysInMonth(",
     "static s64 manualSerialSeconds(", "void dashClockManualLimitsForSettings(",
-    "void dashClockManualLimits(", "static int setManualClock(",
+    "void dashClockManualLimits(", "static s64 manualRtcSeconds(", "static const char *writeManualRtc(",
     "int dashClockSetManualWithSettings(", "int dashClockSetManual(",
 ):
     code += function(clock, signature)
@@ -247,42 +253,88 @@ int main(void) {
     for(int i=0;i<30;i++)saved_nvm[i]=(u8)(i*7+3);
     saved_nvm[17]=0xc0|2;saved_nvm[18]=0x1c; // Valid saved date format 2, JST.
     u8 preserved[30];memcpy(preserved,saved_nvm,30);before=nvm_writes;
-    assert(menuTitleSaveClockSettings(&preferences)==1 && nvm_writes==before+1 && !nvm_open);
+    assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==1 && nvm_writes==before+1 && !nvm_open);
     for(int i=0;i<30;i++)if(i!=17 && i!=18)assert(saved_nvm[i]==preserved[i]);
     assert((saved_nvm[17]&0xe0)==(preserved[17]&0xe0));
     assert((saved_nvm[17]&0x1f)==0x19 && saved_nvm[18]==0x59);
     menuTitleGetClockSettings(&prior);
     assert(prior.timezone_minutes==345 && prior.daylight_saving==1 && prior.use_12h==1 && prior.date_format==2);
     assert(kernel_writes>=2 && use_12h==1 && daylight_saving==1);
-    before=nvm_writes;assert(menuTitleSaveClockSettings(&preferences)==1 && nvm_writes==before);
+    before=nvm_writes;assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==1 && nvm_writes==before);
     // Persistent write/verification failures restore every original byte and retain cached values.
+    const char *save_failures[]={"write transfer failed","verification found different data","verification transfer failed"};
     for(int failure=0;failure<3;failure++) {
         memcpy(preserved,saved_nvm,30);preferences.timezone_minutes=330;
         if(failure==0)nvm_fail_write=nvm_writes+1;
         if(failure==1)nvm_bad_write=nvm_writes+1;
         if(failure==2)nvm_fail_read=nvm_reads+2;
-        assert(menuTitleSaveClockSettings(&preferences)==0 && !memcmp(saved_nvm,preserved,30));
+        assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==0 && !memcmp(saved_nvm,preserved,30));
+        assert(strstr(result,save_failures[failure]) && strstr(result,"Original preferences restored"));
         assert(saved_clock_timezone==345 && !nvm_open);
         nvm_fail_write=nvm_bad_write=nvm_fail_read=0;
     }
     preferences.timezone_minutes=900;before=nvm_writes;
-    assert(menuTitleSaveClockSettings(&preferences)==0 && nvm_writes==before);
+    assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==0 && nvm_writes==before);
     preferences.timezone_minutes=330;nvm_fail_write=-1;
-    assert(menuTitleSaveClockSettings(&preferences)==-1);nvm_fail_write=0;
+    assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==-1);
+    assert(strstr(result,"Preference restore could not verify"));nvm_fail_write=0;
     // The early kernel never calls unsupported configuration syscalls while NVRAM still works.
     osd_version=0;before=kernel_writes;preferences.timezone_minutes=-210;preferences.use_12h=0;
-    assert(menuTitleSaveClockSettings(&preferences)==1 && kernel_writes==before);
+    assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==1 && kernel_writes==before);
     osd_version=1;
     // Apply uses the chosen offset, commits preferences, and refreshes immediately.
     const int requested[]={2028,2,29,23,59,58};preferences=(MenuClockSettings){345,1,1,2};
-    assert(dashClockSetManualWithSettings(requested,&preferences,result,sizeof(result)));
+    assert(dashClockSetManualWithSettings(requested,&preferences,1,result,sizeof(result)));
     assert(rtc.hour==0x02 && rtc.minute==0x14 && rtc.day==0x01 && rtc.month==0x03);
     assert(title_clock.hour==23 && title_clock.minute==59 && title_clock.use_12h && saved_clock_dst);
     // An unavailable NVRAM service leaves preferences intact and restores the previous RTC.
     sceCdCLOCK original_rtc=rtc;nvm_available=0;preferences.timezone_minutes=540;
-    assert(!dashClockSetManualWithSettings(requested,&preferences,result,sizeof(result)));
+    assert(!dashClockSetManualWithSettings(requested,&preferences,1,result,sizeof(result)));
     assert(!memcmp(&rtc,&original_rtc,sizeof(rtc)) && strstr(result,"Previous RTC restored"));
-    assert(saved_clock_timezone==345);nvm_available=1;
+    assert(strstr(result,"NVRAM read open failed") && strstr(result,"status=0x80"));
+    assert(saved_clock_timezone==345);
+
+    // Time-only Apply never needs a working configuration service.
+    int opens_before=nvm_open_calls;
+    menuTitleGetClockSettings(&preferences);
+    assert(dashClockSetManualWithSettings(requested,&preferences,0,result,sizeof(result)));
+    assert(nvm_open_calls==opens_before && strstr(result,"clock set and verified"));
+
+    // Preference-only Apply leaves the original hardware time running.
+    original_rtc=rtc;before=rtc_writes;
+    preferences=(MenuClockSettings){-420,0,0,2};
+    assert(!dashClockSetManualWithSettings(NULL,&preferences,1,result,sizeof(result)));
+    assert(strstr(result,"NVRAM read open failed") && !strstr(result,"RTC"));
+    assert(!memcmp(&rtc,&original_rtc,sizeof(rtc)) && rtc_writes==before);
+    nvm_available=1;
+    assert(dashClockSetManualWithSettings(NULL,&preferences,1,result,sizeof(result)));
+    assert(!memcmp(&rtc,&original_rtc,sizeof(rtc)) && rtc_writes==before);
+    saved_clock_settings_valid=0; /* Simulate reading preferences on the next launch. */
+    assert(menuTitleLoadSavedClockSettings());
+    menuTitleGetClockSettings(&prior);
+    assert(prior.timezone_minutes==-420 && !prior.daylight_saving && !prior.use_12h);
+
+    // Failure after a write restores both the original RTC and all saved preferences.
+    original_rtc=rtc;memcpy(preserved,saved_nvm,sizeof(preserved));preferences.timezone_minutes=60;
+    nvm_bad_write=nvm_writes+1;
+    assert(!dashClockSetManualWithSettings(requested,&preferences,1,result,sizeof(result)));
+    assert(!memcmp(&rtc,&original_rtc,sizeof(rtc)) && !memcmp(saved_nvm,preserved,sizeof(preserved)));
+    assert(strstr(result,"verification found different data") && strstr(result,"Previous RTC restored"));
+    nvm_bad_write=0;
+
+    // A write-open error never triggers another write, even if the RPC itself succeeded.
+    nvm_write_open_ok=0;before=nvm_writes;preferences.timezone_minutes=60;
+    assert(!menuTitleSaveClockSettings(&preferences,result,sizeof(result)));
+    assert(strstr(result,"write open failed") && strstr(result,"status=0x8") && nvm_writes==before);
+    nvm_write_open_ok=1;
+    // A successful RPC can return a partial read.
+    nvm_read_blocks=1;
+    assert(!menuTitleSaveClockSettings(&preferences,result,sizeof(result)));
+    assert(strstr(result,"read transfer failed") && strstr(result,"blocks=1/2") && nvm_writes==before);
+    nvm_read_blocks=2;
+    saved_nvm[17]&=~0x80;
+    assert(!menuTitleSaveClockSettings(&preferences,result,sizeof(result)));
+    assert(strstr(result,"uninitialized") && nvm_writes==before);
     // Failed/uninitialized/invalid reads are bounded and close every acquired session.
     for(int failure=0;failure<5;failure++) {
         saveZone(-480,0,0,0);nvm_read_ok=1;nvm_status=0;nvm_available=1;
@@ -295,6 +347,9 @@ int main(void) {
     }
     nvm_available=1;nvm_read_ok=1;nvm_status=0;saveZone(-480,0,0,0);
     nvm_close_ok=0;before=nvm_closes;assert(!menuTitleLoadSavedClockSettings() && nvm_closes==before+3);
+    nvm_open=0;before=nvm_writes;
+    assert(!menuTitleSaveClockSettings(&preferences,result,sizeof(result)));
+    assert(strstr(result,"read close failed") && nvm_writes==before);
     nvm_close_ok=1;nvm_open=0;
     saved_clock_settings_valid=0;osd_version=0;local_offset=-480;
     int format,offset;readOsdClockFormats(&u,&format,&offset);assert(!u && !format && offset==540);

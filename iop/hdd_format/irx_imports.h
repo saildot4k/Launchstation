@@ -1,4 +1,5 @@
 #include <irx.h>
+#include <loadcore.h>
 #include <atad.h>
 #include <iomanX.h>
 #include <sifrpc.h>

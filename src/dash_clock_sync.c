@@ -430,81 +430,91 @@ void dashClockManualLimits(int minimum[6], int maximum[6])
 	dashClockManualLimitsForSettings(minimum, maximum, &settings);
 }
 
-static int setManualClock(const int fields[6], const MenuClockSettings *settings, int save_settings,
-                          char *result, int result_size)
+static s64 manualRtcSeconds(const sceCdCLOCK *clock)
 {
-	sceCdCLOCK set, check, original;
-	int raw[6], shown[6], have_original = 0, saved, restored;
-	s64 want, got, diff;
-	if (result != NULL && result_size > 0) result[0] = '\0';
-	memcpy(raw, fields, sizeof(raw));
-	if (raw[0] < 1999 || raw[0] > 2100 ||
-	    !menuTitleConvertTimestampForSettings(raw, settings, 0) || raw[0] < 2000 || raw[0] > 2099) {
-		if (result) snprintf(result, result_size, "The entered date/time is invalid or outside the PS2 clock range for this time zone and DST setting.");
-		return 0;
-	}
-	if (save_settings) {
-		memset(&original, 0, sizeof(original));
-		have_original = sceCdReadClock(&original) && !original.stat;
-	}
-	memset(&set, 0, sizeof(set));
-	set.second = manualToBcd(raw[5]);
-	set.minute = manualToBcd(raw[4]);
-	set.hour = manualToBcd(raw[3]);
-	set.day = manualToBcd(raw[2]);
-	set.month = manualToBcd(raw[1]);
-	set.year = manualToBcd(raw[0] % 100);
-	if (!sceCdWriteClock(&set)) {
-		if (result) snprintf(result, result_size, "The PS2 RTC write failed.");
-		return 0;
-	}
-	memset(&check, 0, sizeof(check));
-	if (!sceCdReadClock(&check) || check.stat) {
-		if (result) snprintf(result, result_size, "The PS2 RTC could not be read back for verification.");
-		return 0;
-	}
-	shown[0] = 2000 + manualFromBcd(check.year);
-	shown[1] = manualFromBcd(check.month & 0x7f);
-	shown[2] = manualFromBcd(check.day);
-	shown[3] = manualFromBcd(check.hour);
-	shown[4] = manualFromBcd(check.minute);
-	shown[5] = manualFromBcd(check.second);
-	if (!menuTitleConvertTimestampForSettings(shown, settings, 1)) {
-		if (result) snprintf(result, result_size, "The PS2 RTC read-back value was invalid.");
-		return 0;
-	}
-	want = manualSerialSeconds(fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]);
-	got = manualSerialSeconds(shown[0], shown[1], shown[2], shown[3], shown[4], shown[5]);
-	diff = got - want;
-	if (diff < 0) diff = -diff;
-	if (diff > 2) {
-		if (result) snprintf(result, result_size, "The PS2 RTC write did not verify.");
-		return 0;
-	}
-	if (save_settings && (saved = menuTitleSaveClockSettings(settings)) != 1) {
-		restored = have_original && sceCdWriteClock(&original) && sceCdReadClock(&check) && !check.stat;
-		if (restored) {
-			/* Ignore the status/reserved byte, but verify the six BCD fields. */
-			restored = check.year == original.year && check.month == original.month && check.day == original.day &&
-			           check.hour == original.hour && check.minute == original.minute &&
-			           abs(manualFromBcd(check.second) - manualFromBcd(original.second)) <= 2;
-		}
-		if (saved < 0) menuTitleLoadSavedClockSettings();
-		menuTitleUpdateAsync(1);
-		if (result) snprintf(result, result_size, "%s %s",
-		                     saved < 0 ? "NVRAM save/restore could not verify; check system preferences." : "Clock preferences could not be saved; original preferences retained.",
-		                     restored ? "Previous RTC restored." : "RTC restoration could not verify.");
-		return 0;
-	}
-	menuTitleUpdateAsync(1);
-	if (result) snprintf(result, result_size, save_settings ? "PS2 clock verified; time zone, DST and hour format saved to NVRAM." : "PS2 system clock set and verified.");
-	return 1;
+	int year = 2000 + manualFromBcd(clock->year);
+	int month = manualFromBcd(clock->month & 0x7f);
+	int day = manualFromBcd(clock->day);
+	int hour = manualFromBcd(clock->hour);
+	int minute = manualFromBcd(clock->minute);
+	int second = manualFromBcd(clock->second);
+
+	if (year > 2099 || day < 1 || day > dashClockDaysInMonth(year, month) ||
+	    hour > 23 || minute > 59 || second > 59)
+		return -1;
+	return manualSerialSeconds(year, month, day, hour, minute, second);
+}
+
+static const char *writeManualRtc(sceCdCLOCK clock)
+{
+	sceCdCLOCK check = {0};
+	s64 want = manualRtcSeconds(&clock), got;
+
+	if (!sceCdWriteClock(&clock))
+		return "The PS2 RTC write failed.";
+	if (!sceCdReadClock(&check) || check.stat)
+		return "The PS2 RTC could not be read back for verification.";
+	got = manualRtcSeconds(&check);
+	if (got < 0)
+		return "The PS2 RTC read-back value was invalid.";
+	if (got < want - 2 || got > want + 2)
+		return "The PS2 RTC write did not verify.";
+	return NULL;
 }
 
 int dashClockSetManualWithSettings(const int fields[6], const MenuClockSettings *settings,
-                                   char *result, int result_size)
+                                   int save_settings, char *result, int result_size)
 {
-	return setManualClock(fields, settings, 1, result, result_size);
+	sceCdCLOCK set = {0}, original = {0};
+	char preference_error[144];
+	const char *failure = NULL, *rtc_recovery = "";
+	int saved = 1;
+
+	if (fields) {
+		int raw[6];
+
+		memcpy(raw, fields, sizeof(raw));
+		if (raw[0] < 1999 || raw[0] > 2100 ||
+		    !menuTitleConvertTimestampForSettings(raw, settings, 0) || raw[0] < 2000 || raw[0] > 2099) {
+			if (result) snprintf(result, result_size, "The entered date/time is invalid or outside the PS2 clock range for this time zone and DST setting.");
+			return 0;
+		}
+		/* A combined update needs a verified starting time for rollback. */
+		if (save_settings && (!sceCdReadClock(&original) || original.stat || manualRtcSeconds(&original) < 0)) {
+			if (result) snprintf(result, result_size, "The current RTC could not be read. Clock and preferences were kept.");
+			return 0;
+		}
+		set.second = manualToBcd(raw[5]);
+		set.minute = manualToBcd(raw[4]);
+		set.hour = manualToBcd(raw[3]);
+		set.day = manualToBcd(raw[2]);
+		set.month = manualToBcd(raw[1]);
+		set.year = manualToBcd(raw[0] % 100);
+		failure = writeManualRtc(set);
+	}
+
+	if (!failure && save_settings) {
+		saved = menuTitleSaveClockSettings(settings, preference_error, sizeof(preference_error));
+		if (saved != 1) failure = preference_error;
+	}
+	if (failure) {
+		if (fields && save_settings)
+			rtc_recovery = writeManualRtc(original) ? " RTC restore could not verify." : " Previous RTC restored.";
+		if (saved < 0) menuTitleLoadSavedClockSettings();
+		menuTitleUpdateAsync(1);
+		if (result) snprintf(result, result_size, "%s%s", failure, rtc_recovery);
+		return 0;
+	}
+
+	menuTitleUpdateAsync(1);
+	if (result) {
+		if (save_settings)
+			snprintf(result, result_size, fields ? "PS2 clock and preferences verified." :
+			                                       "Time zone, DST and hour format verified in NVRAM.");
+		else
+			snprintf(result, result_size, "PS2 system clock set and verified.");
+	}
+	return 1;
 }
 
 int dashClockSetManual(int year, int month, int day, int hour, int minute, int second,
@@ -514,7 +524,7 @@ int dashClockSetManual(int year, int month, int day, int hour, int minute, int s
 	MenuClockSettings settings;
 	menuTitleLoadSavedClockSettings();
 	menuTitleGetClockSettings(&settings);
-	return setManualClock(fields, &settings, 0, result, result_size);
+	return dashClockSetManualWithSettings(fields, &settings, 0, result, result_size);
 }
 //--------------------------------------------------------------
 //End of file: dash_clock_sync.c

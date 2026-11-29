@@ -113,12 +113,12 @@ int httpsRequest(const char *method,const char *host,const char *url,const char 
     response->body=load(path,&response->body_len);response->status=response->body?200:404;return 0;
 }
 void httpsResponseFree(HttpsResponse *r) { free(r->body);memset(r,0,sizeof(*r)); }
-int httpsDownloadFd(const char *url,int fd,const char *ca,int maximum,int *size,unsigned char digest[32],
-                    HttpsProgressCallback progress,void *context,char *error,int error_size) {
+int httpsDownloadFdControlled(const char *url,int fd,const char *ca,int maximum,int *size,unsigned char digest[32],
+                              HttpsProgressCallback progress,void *context,HttpsDownloadControl control,char *error,int error_size) {
     const char prefix[]="https://raw.githubusercontent.com/" HDD_INSTALL_REPOSITORY "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/";
     char path[2048];unsigned char buffer[71];FILE*f;size_t n;
     assert(!strncmp(url,prefix,sizeof(prefix)-1)&&ca&&maximum>0&&!digest&&progress);(void)error;(void)error_size;
-    downloads++;*size=0;
+    downloads++;*size=0;assert(control&&control(context)==0);
     if(!strcmp(failure,"write"))return -EIO;
     if(!strncmp(failure,"resume",6)&&downloads==3){
         assert(genWrite(fd,"unfinished",10)==10);hddInstallRecoveryObserve(-502);return -502;

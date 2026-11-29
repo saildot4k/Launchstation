@@ -16,6 +16,14 @@ static HddFormatPacket packet __attribute__((aligned(64)));
 static unsigned generation;
 static int loaded;
 
+static const char *rawCommandName(int command)
+{
+    static const char *const names[] = {
+        "unknown", "format begin", "read", "write", "zero", "flush", "finish", "install begin"
+    };
+    return command >= HF_BEGIN && command <= HF_INSTALL_BEGIN ? names[command] : names[0];
+}
+
 int hddFormatLoad(void)
 {
     int ret, id, tries;
@@ -39,11 +47,30 @@ int hddFormatLoad(void)
 
 static int call(int command, uint32_t lba, unsigned count, unsigned send, unsigned receive)
 {
-    int ret;
-    packet.lba = lba; packet.count = count;
+    static struct { int command, result; uint32_t lba; unsigned count; } previous;
+    int rpc, ret;
+    if (command == HF_BEGIN || command == HF_INSTALL_BEGIN) previous.command = 0;
+    packet.lba = lba; packet.count = count; packet.timeout.stage = 0;
     hddInstallRawTrace(command, lba, count, 1, 0);
-    ret = SifCallRpc(&client, command, 0, &packet, send, &packet, receive, NULL, NULL);
-    ret = ret < 0 ? ret : packet.result;
+    rpc = SifCallRpc(&client, command, 0, &packet, send, &packet, receive, NULL, NULL);
+    ret = rpc < 0 ? rpc : packet.result;
+    if (ret == HDD_INSTALL_ATA_TIMEOUT && rpc >= 0) {
+        static const char *const stages[] = {
+            "unknown", "bus busy", "device busy", "DMA data", "DMA completion", "non-data completion"
+        };
+        const HddAtaTimeout *t = &packet.timeout;
+        hddInstallLog("ATA timeout on raw %s LBA=%u sectors=%u", rawCommandName(command), (unsigned)lba, count);
+        if (t->stage > 0 && t->stage <= HDD_ATA_WAIT_NON_DATA) {
+            hddInstallLog("ATA wait %s, command=0x%02x status=0x%02x error=0x%02x",
+                          stages[t->stage], t->command, t->status, t->error);
+            hddInstallLog("DEV9 IRQ status=0x%04x mask=0x%04x DMA FIFO=0x%04x",
+                          t->irq_status, t->irq_mask, t->dma_status);
+        } else hddInstallLog("ATA wait details unavailable from the active driver");
+        if (previous.command)
+            hddInstallLog("Prior raw %s LBA=%u sectors=%u rc=%d", rawCommandName(previous.command),
+                          (unsigned)previous.lba, previous.count, previous.result);
+    }
+    previous.command = command; previous.lba = lba; previous.count = count; previous.result = ret;
     hddInstallRecoveryObserve(ret);
     hddInstallRawTrace(command, lba, count, 0, ret);
     return ret;
@@ -225,6 +252,8 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
         hddInstallLog("PSBBN filesystem population rc=%d", ret);
         if (ret < 0) goto finish;
     }
+    ret = hddInstallCancelFinish();
+    if (ret < 0) goto finish;
     hddInstallPhase(HDD_INSTALL_PHASE_FINISH);
     if (mbr) {
         ret = mbrPointerMatches(mbr_start, bytes / 512);

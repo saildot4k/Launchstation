@@ -10,4 +10,4 @@ include $(PS2SDKSRC)/iop/Rules.bin.make
 include $(PS2SDKSRC)/iop/Rules.make
 include $(PS2SDKSRC)/iop/Rules.release
 
-$(IOP_OBJS): Makefile include/atad.h src/irx_imports.h
+$(IOP_OBJS): Makefile include/atad.h src/irx_imports.h ../../include/hdd_format_rpc.h

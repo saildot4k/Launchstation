@@ -16,4 +16,17 @@ int hddInstallRecoveryResetRequested(void);
 void hddInstallRecoveryResetComplete(void);
 int hddInstallRecoveryWasReset(void);
 
+enum {
+    HDD_INSTALL_CANCEL_DISABLED, HDD_INSTALL_CANCEL_READY, HDD_INSTALL_PAUSE_REQUESTED,
+    HDD_INSTALL_PAUSED, HDD_INSTALL_CANCEL_CONFIRMED
+};
+/* UI requests and resolves a pause. Only the worker acknowledges it at a
+ * safe point and returns -ECANCELED so the normal cleanup can run. */
+void hddInstallCancelStart(void);
+int hddInstallCancelState(void);
+void hddInstallCancelRequest(void);
+void hddInstallCancelRespond(int stop);
+int hddInstallCancelPoint(void);
+int hddInstallCancelFinish(void); /* Honor pending requests before committing. */
+
 #endif
