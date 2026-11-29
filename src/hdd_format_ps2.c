@@ -7,6 +7,7 @@
 #include "dash_internal.h"
 #include <loadfile.h>
 #include <sifrpc.h>
+#include <smem.h>
 
 extern u8 hdd_format_irx[];
 extern int size_hdd_format_irx;
@@ -15,6 +16,9 @@ static SifRpcClientData_t client __attribute__((aligned(64)));
 static HddFormatPacket packet __attribute__((aligned(64)));
 static unsigned generation;
 static int loaded;
+static const volatile unsigned int *raw_trace_word;
+static volatile unsigned int raw_trace_request;
+static unsigned int raw_trace_sequence;
 
 static const char *rawCommandName(int command)
 {
@@ -24,11 +28,34 @@ static const char *rawCommandName(int command)
     return command >= HF_BEGIN && command <= HF_INSTALL_BEGIN ? names[command] : names[0];
 }
 
+const char *hddFormatRawStage(void)
+{
+    static const char *const stages[] = {
+        "Formatter RPC received", "Calling HDD driver", "Waiting for HDD lock",
+        "HDD lock acquired", "Issuing ATA command", "Waiting for ATA data",
+        "Entered DEV9 DMA", "DEV9 DMA returned", "Waiting for ATA completion",
+        "HDD driver returned", "RPC reply ready"
+    };
+    unsigned int request = raw_trace_request, word, stage;
+    const volatile unsigned int *trace = raw_trace_word;
+    if (!request || !trace) return NULL;
+    /* Read the IOP RAM window directly, even if the RPC thread is stuck. */
+    word = *trace;
+    if (request != raw_trace_request) return NULL;
+    stage = word & HDD_RAW_TRACE_STAGE_MASK;
+    if ((word & ~HDD_RAW_TRACE_STAGE_MASK) != request ||
+        stage < HDD_RAW_RPC_RECEIVED || stage > HDD_RAW_REPLY_READY)
+        return "No formatter stage observed";
+    return stages[stage - HDD_RAW_RPC_RECEIVED];
+}
+
 int hddFormatLoad(void)
 {
     int ret, id, tries;
     unsigned gen = getIopResetGeneration();
     if (!loaded || generation != gen) {
+        raw_trace_request = 0;
+        raw_trace_word = NULL;
         memset(&client, 0, sizeof(client));
         /* The previous IOP cannot access this packet after boot is acknowledged. */
         memset(&packet, 0, sizeof(packet));
@@ -49,11 +76,29 @@ static int call(int command, uint32_t lba, unsigned count, unsigned send, unsign
 {
     static struct { int command, result; uint32_t lba; unsigned count; } previous;
     int rpc, ret;
-    if (command == HF_BEGIN || command == HF_INSTALL_BEGIN) previous.command = 0;
+    if (command == HF_BEGIN || command == HF_INSTALL_BEGIN) {
+        previous.command = 0;
+        raw_trace_word = NULL;
+    }
     packet.lba = lba; packet.count = count; packet.timeout.stage = 0;
+    packet.trace_address = 0;
+    if (raw_trace_word) {
+        raw_trace_sequence += HDD_RAW_TRACE_REQUEST_STEP;
+        if (!raw_trace_sequence) raw_trace_sequence = HDD_RAW_TRACE_REQUEST_STEP;
+        raw_trace_request = raw_trace_sequence;
+    }
+    packet.trace_request = raw_trace_request;
     hddInstallRawTrace(command, lba, count, 1, 0);
     rpc = SifCallRpc(&client, command, 0, &packet, send, &packet, receive, NULL, NULL);
+    raw_trace_request = 0;
     ret = rpc < 0 ? rpc : packet.result;
+    if (ret >= 0 && command == HF_INSTALL_BEGIN) {
+        unsigned int address = packet.trace_address;
+        if (address && !(address & 3) && address < 0x200000u) {
+            const volatile unsigned int *word = (const volatile unsigned int *)((uintptr_t)SUB_VIRT_MEM + address);
+            if (*word == HDD_RAW_TRACE_SIGNATURE) raw_trace_word = word;
+        }
+    } else if (command == HF_FINISH) raw_trace_word = NULL;
     if (ret == HDD_INSTALL_ATA_TIMEOUT && rpc >= 0) {
         static const char *const stages[] = {
             "unknown", "bus busy", "device busy", "DMA data", "DMA completion", "non-data completion"

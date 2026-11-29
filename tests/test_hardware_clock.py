@@ -47,6 +47,7 @@ static int saved_clock_timezone,saved_clock_dst;
 static int nvm_mode,nvm_writes,nvm_fail_write,nvm_bad_write,nvm_fail_read,kernel_writes;
 static int nvm_available, nvm_read_ok=1, nvm_close_ok=1, nvm_status, nvm_open, nvm_reads, nvm_closes;
 static int nvm_open_calls, nvm_write_open_ok=1, nvm_read_blocks=2;
+static int nvm_write_close_busy, nvm_allow_read_after_busy, nvm_discard_write, nvm_write_closes;
 static u8 saved_nvm[30];
 typedef struct {unsigned version,timezoneOffset;} ConfigParam;
 typedef struct {unsigned timeFormat,dateFormat,daylightSaving;} Config2Param;
@@ -60,10 +61,12 @@ static void SetOsdConfigParam2(const Config2Param *config,int size,int offset) {
  assert(osd_version && size==sizeof(*config) && !offset);
  use_12h=config->timeFormat;daylight_saving=config->daylightSaving;date_format=config->dateFormat;kernel_writes++;
 }
-static void DelayThread(int delay){assert(delay==1000);}
+static void DelayThread(int delay){assert(delay==1000 || delay==10000);}
 static int sceCdOpenConfig(int block,int mode,int count,u32 *status){
  assert(block==1 && (mode==0 || mode==1) && count==2);nvm_open_calls++;
- if(!nvm_available || nvm_open){*status=0x80;return 0;}
+ if(!nvm_available || (nvm_open && !(nvm_mode && !mode && nvm_allow_read_after_busy))){
+  *status=0x80;return 0;
+ }
  if(mode && !nvm_write_open_ok){*status=0x08;return 1;}
  *status=0;nvm_mode=mode;nvm_open=1;return 1;
 }
@@ -74,13 +77,22 @@ static int sceCdReadConfig(void *data,u32 *status){
  return nvm_read_blocks;
 }
 static int sceCdWriteConfig(const void *data,u32 *status){
- assert(nvm_open && nvm_mode==1);nvm_writes++;memcpy(saved_nvm,data,30);
- if(nvm_writes==nvm_bad_write)saved_nvm[18]^=0x40;
+ assert(nvm_open && nvm_mode==1);nvm_writes++;
+ if(!nvm_discard_write)memcpy(saved_nvm,data,30);
+ if(nvm_bad_write==-1 || nvm_writes==nvm_bad_write)saved_nvm[18]^=0x40;
  *status=(nvm_fail_write==-1 || nvm_writes==nvm_fail_write)?8:0;
  return *status ? 1 : 2; /* An incomplete write may still change NVRAM. */
 }
 static int sceCdCloseConfig(u32 *status){
- assert(nvm_open);nvm_closes++;*status=nvm_close_ok?0:0x80;
+ assert(nvm_open);nvm_closes++;
+ if(nvm_mode){
+  nvm_write_closes++;
+  if(nvm_write_close_busy){
+   if(nvm_write_close_busy>0)nvm_write_close_busy--;
+   *status=0x01;return 1;
+  }
+ }
+ *status=nvm_close_ok?0:0x80;
  if(nvm_close_ok)nvm_open=0;
  return nvm_close_ok;
 }
@@ -276,8 +288,11 @@ int main(void) {
     preferences.timezone_minutes=900;before=nvm_writes;
     assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==0 && nvm_writes==before);
     preferences.timezone_minutes=330;nvm_fail_write=-1;
+    assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==0);
+    assert(strstr(result,"Original preferences restored") && !memcmp(saved_nvm,preserved,30));
+    nvm_fail_write=0;nvm_bad_write=-1;
     assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==-1);
-    assert(strstr(result,"Preference restore could not verify"));nvm_fail_write=0;
+    assert(strstr(result,"Preference restore could not verify"));nvm_bad_write=0;
     // The early kernel never calls unsupported configuration syscalls while NVRAM still works.
     osd_version=0;before=kernel_writes;preferences.timezone_minutes=-210;preferences.use_12h=0;
     assert(menuTitleSaveClockSettings(&preferences,result,sizeof(result))==1 && kernel_writes==before);
@@ -313,6 +328,29 @@ int main(void) {
     assert(menuTitleLoadSavedClockSettings());
     menuTitleGetClockSettings(&prior);
     assert(prior.timezone_minutes==-420 && !prior.daylight_saving && !prior.use_12h);
+
+    // A time-zone-only edit can outlast the old three close attempts.
+    int closes_before=nvm_write_closes, writes_before=nvm_writes;
+    preferences.timezone_minutes=-360;nvm_write_close_busy=6;
+    assert(dashClockSetManualWithSettings(NULL,&preferences,1,result,sizeof(result)));
+    assert(nvm_write_closes==closes_before+7 && nvm_writes==writes_before+1);
+    assert(saved_clock_timezone==-360 && rtc_writes==before && !memcmp(&rtc,&original_rtc,sizeof(rtc)));
+
+    // A fresh read can resolve an ambiguous close without rewriting NVRAM.
+    closes_before=nvm_write_closes;writes_before=nvm_writes;
+    preferences.timezone_minutes=-300;nvm_write_close_busy=-1;nvm_allow_read_after_busy=1;
+    assert(dashClockSetManualWithSettings(NULL,&preferences,1,result,sizeof(result)));
+    assert(nvm_write_closes==closes_before+100 && nvm_writes==writes_before+1);
+    assert(saved_clock_timezone==-300 && rtc_writes==before && !nvm_open);
+    assert((saved_nvm[17]&7)==((-300&0x7ff)>>8) && saved_nvm[18]==(-300&0xff));
+
+    // If the old bytes are still present, the ambiguous write needs no rollback.
+    writes_before=nvm_writes;
+    preferences.timezone_minutes=-240;nvm_discard_write=1;
+    assert(!dashClockSetManualWithSettings(NULL,&preferences,1,result,sizeof(result)));
+    assert(strstr(result,"close failed (rc=1, status=0x1)") && strstr(result,"Preferences unchanged"));
+    assert(saved_clock_timezone==-300 && nvm_writes==writes_before+1 && rtc_writes==before && !nvm_open);
+    nvm_discard_write=nvm_write_close_busy=nvm_allow_read_after_busy=0;
 
     // Failure after a write restores both the original RTC and all saved preferences.
     original_rtc=rtc;memcpy(preserved,saved_nvm,sizeof(preserved));preferences.timezone_minutes=60;

@@ -5,6 +5,8 @@
 #include "hdd_install_recovery.h"
 #include "dash_sound.h"
 
+static const char *debug_fault_stage;
+
 const char *dashHddInstallChoiceTitle(const HddInstall *in, unsigned choice, const char *title, char *out, size_t size)
 {
     if (!(in->flags & HDD_INSTALL_PSBBN)) return title;
@@ -233,12 +235,16 @@ static void debugDraw(const char *title)
 {
     HddInstallLogSnapshot snapshot;
     const float x = 20, y = 20, w = DASH_VW - 40, h = DASH_VH - 40;
-    const float log_y = y + 178, hints_y = y + h - 50;
+    const float hints_y = y + h - 50;
     char line[HDD_INSTALL_LOG_COLS], counters[160];
     unsigned first, tail;
     float hx;
     int failed = debug_fault || (debug_review && debug_result < 0);
     hddInstallLogSnapshot(&snapshot);
+    const char *stage = debug_fault ? debug_fault_stage :
+                        !debug_review && snapshot.idle >= 1000 ? hddFormatRawStage() : NULL;
+    const float log_offset = stage ? 20 : 0;
+    const float log_y = y + 178 + log_offset;
     debug_rows = (int)((hints_y - 10 - log_y) / 24);
     if (debug_rows < 1) debug_rows = 1;
     tail = snapshot.next > (unsigned)debug_rows ? snapshot.next - debug_rows : 0;
@@ -284,10 +290,14 @@ static void debugDraw(const char *title)
                  (unsigned)(snapshot.idle / 1000), debug_review || debug_fault ? "Stopped" : "Working...");
     dashTextFit(x + 20, y + 116, w - 40, counters, DASH_FS_SMALL, DASH_C_TEXT2);
     if (snapshot.io[0]) dashTextFit(x + 20, y + 138, w - 40, snapshot.io, DASH_FS_SMALL, debug_fault ? DASH_C_DANGER : DASH_C_TEXT3);
+    if (stage) {
+        snprintf(counters, sizeof(counters), "Last IOP stage: %s", stage);
+        dashTextFit(x + 20, y + 159, w - 40, counters, DASH_FS_SMALL, debug_fault ? DASH_C_DANGER : DASH_C_TEXT3);
+    }
     snprintf(counters, sizeof(counters), "Installation log: lines %u-%u of %u%s", first + 1,
              first + debug_rows < snapshot.next ? first + debug_rows : snapshot.next,
              snapshot.next, debug_top < 0 ? " (live)" : " (scrolling)");
-    dashText(x + 20, y + 160, counters, DASH_FS_CAPTION, DASH_C_TEXT3);
+    dashText(x + 20, y + 160 + log_offset, counters, DASH_FS_CAPTION, DASH_C_TEXT3);
     dashGfxScissorPush(x + 20, log_y, w - 54, debug_rows * 24);
     for (int row = 0; row < debug_rows && first + row < snapshot.next; row++) {
         if (!hddInstallLogRead(first + row, line)) continue;
@@ -367,6 +377,8 @@ static void debugShowFault(void)
     /* Keep an outstanding RPC's buffers pinned. The worker may finish
      * unwinding a returned error and add details to the RAM log. */
     hddInstallLog(watchdog ? "ERROR: Installer RPC timed out." : "ERROR: ATA timeout (-502).");
+    debug_fault_stage = watchdog ? hddFormatRawStage() : NULL;
+    if (debug_fault_stage) hddInstallLog("Last IOP stage: %s", debug_fault_stage);
     debug_fault = 1;
     debug_review = 0;
     debug_top = -1;

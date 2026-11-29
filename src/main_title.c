@@ -204,7 +204,7 @@ static int decodeTimezoneOffsetMinutes(int raw_offset)
 	return value;
 }
 
-enum { CLOCK_CONFIG_FAILED, CLOCK_CONFIG_OK, CLOCK_CONFIG_OPEN_FAILED };
+enum { CLOCK_CONFIG_FAILED, CLOCK_CONFIG_OK, CLOCK_CONFIG_OPEN_FAILED, CLOCK_CONFIG_CLOSE_BUSY };
 
 /* Configuration set 1: two 15-byte blocks (PS1, then PS2). Use the
  * MECHACON configuration service so it owns the model-specific NVRAM layout
@@ -214,6 +214,7 @@ static int clockConfigAccess(int writing, u8 data[32], const char *operation,
 {
 	u32 status, mask = writing ? 0x89 : 0x81;
 	int attempt, result, transferred;
+	const int close_attempts = writing ? 100 : 3;
 	for (attempt = 0; attempt < 3; attempt++) {
 		status = 0xffffffff;
 		result = sceCdOpenConfig(1, writing, 2, &status);
@@ -234,17 +235,21 @@ static int clockConfigAccess(int writing, u8 data[32], const char *operation,
 		snprintf(error, error_size, "NVRAM %s transfer failed (blocks=%d/2, status=%#x).",
 		         operation, result, (unsigned)status);
 
-	for (attempt = 0; attempt < 3; attempt++) {
+	/* MECHACON can keep returning bit 0 while committing a write. Allow
+	 * more time to finish without issuing another EEPROM write. */
+	for (attempt = 0; attempt < close_attempts; attempt++) {
 		status = 0xffffffff;
 		result = sceCdCloseConfig(&status);
 		if (result > 0 && !(status & mask))
 			return transferred ? CLOCK_CONFIG_OK : CLOCK_CONFIG_FAILED;
-		DelayThread(1000);
+		if (result > 0 && (status & 0x80)) break;
+		if (attempt + 1 < close_attempts) DelayThread(writing ? 10000 : 1000);
 	}
 	if (transferred && error)
 		snprintf(error, error_size, "NVRAM %s close failed (rc=%d, status=%#x).",
 		         operation, result, (unsigned)status);
-	return CLOCK_CONFIG_FAILED;
+	return writing && transferred && result > 0 && status == 0x01 ?
+	       CLOCK_CONFIG_CLOSE_BUSY : CLOCK_CONFIG_FAILED;
 }
 
 static int decodeClockSettings(const u8 data[32], MenuClockSettings *settings)
@@ -320,7 +325,7 @@ int menuTitleSaveClockSettings(const MenuClockSettings *settings, char *error, s
 	MenuClockSettings decoded;
 	ConfigParam config;
 	Config2Param config2;
-	int offset, access, restored;
+	int offset, write_result, read_result, restored;
 
 	if (settings == NULL || settings->timezone_minutes < -720 || settings->timezone_minutes > 840 ||
 	    (settings->daylight_saving != 0 && settings->daylight_saving != 1) ||
@@ -345,22 +350,26 @@ int menuTitleSaveClockSettings(const MenuClockSettings *settings, char *error, s
 	              (settings->daylight_saving << 3) | (settings->use_12h << 4);
 	changed[18] = offset & 0xff;
 	if (memcmp(original, changed, 30)) {
-		access = clockConfigAccess(1, changed, "write", failure, sizeof(failure));
-		if (access == CLOCK_CONFIG_OPEN_FAILED) {
+		write_result = clockConfigAccess(1, changed, "write", failure, sizeof(failure));
+		if (write_result == CLOCK_CONFIG_OPEN_FAILED) {
 			if (error) snprintf(error, error_size, "%s Preferences unchanged.", failure);
 			return 0;
 		}
-		if (access == CLOCK_CONFIG_OK) {
-			access = clockConfigAccess(0, check, "verification", failure, sizeof(failure));
-			if (access == CLOCK_CONFIG_OK && memcmp(changed, check, 30)) {
+		/* A fully transferred write may already be visible after a busy close.
+		 * Use a fresh read session to check all bytes before trying a rollback. */
+		read_result = clockConfigAccess(0, check, "verification",
+		                               write_result == CLOCK_CONFIG_OK ? failure : NULL, sizeof(failure));
+		if (read_result != CLOCK_CONFIG_OK || memcmp(changed, check, 30) ||
+		    (write_result != CLOCK_CONFIG_OK && write_result != CLOCK_CONFIG_CLOSE_BUSY)) {
+			if (write_result == CLOCK_CONFIG_OK && read_result == CLOCK_CONFIG_OK)
 				snprintf(failure, sizeof(failure), "NVRAM verification found different data.");
-				access = CLOCK_CONFIG_FAILED;
+			if (read_result == CLOCK_CONFIG_OK && memcmp(original, check, 30) == 0) {
+				if (error) snprintf(error, error_size, "%s Preferences unchanged.", failure);
+				return 0;
 			}
-		}
-		if (access != CLOCK_CONFIG_OK) {
-			/* A failed transfer or close can still change NVRAM. Verify the rollback. */
-			restored = clockConfigAccess(1, original, "restore", NULL, 0) == CLOCK_CONFIG_OK &&
-			           clockConfigAccess(0, check, "restore verification", NULL, 0) == CLOCK_CONFIG_OK &&
+			/* Check the original bytes even if the restore reports a close error. */
+			clockConfigAccess(1, original, "restore", NULL, 0);
+			restored = clockConfigAccess(0, check, "restore verification", NULL, 0) == CLOCK_CONFIG_OK &&
 			           memcmp(original, check, 30) == 0;
 			if (error) snprintf(error, error_size, "%s %s", failure,
 			                    restored ? "Original preferences restored." : "Preference restore could not verify.");

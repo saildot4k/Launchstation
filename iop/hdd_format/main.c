@@ -24,11 +24,14 @@ static SifRpcServerData_t server;
 static HddFormatPacket packet __attribute__((aligned(64)));
 static unsigned int capacity, write_limit;
 static int active, installing;
+static volatile unsigned int raw_trace;
+static HddRawTraceBind bind_raw_trace;
 
 /* Installation I/O uses the existing HDD driver's devctl semaphore, sharing
  * its serialization with PFS requests. FAT source reads and PFS/raw transfers
  * are issued sequentially by the same EE worker, with audio/FTP stopped. */
-static int transfer(HddFormatPacket *p, unsigned int lba, unsigned int count, int dir)
+static int transfer(HddFormatPacket *p, unsigned int lba, unsigned int count, int dir,
+                    volatile unsigned int *trace)
 {
     unsigned char *arg = p->data - sizeof(hddAtaTransfer_t);
     if (!installing)
@@ -36,6 +39,7 @@ static int transfer(HddFormatPacket *p, unsigned int lba, unsigned int count, in
     /* Borrow the last two reserved header words; keep the DMA payload aligned
      * and avoid allocating another 32 KiB buffer on the IOP. */
     memcpy(arg, &lba, 4); memcpy(arg + 4, &count, 4);
+    hddRawTraceMark(trace, HDD_RAW_HDD_DEVCTL);
     return iomanX_devctl("hdd0:", dir == ATA_DIR_READ ? HDIOC_READSECTOR : HDIOC_WRITESECTOR,
                          arg, sizeof(hddAtaTransfer_t) + (dir == ATA_DIR_WRITE ? count * 512 : 0),
                          dir == ATA_DIR_READ ? p->data : NULL, dir == ATA_DIR_READ ? count * 512 : 0);
@@ -56,7 +60,7 @@ static int installBoundary(HddFormatPacket *p)
     unsigned int sum = 0, apa, recovery, exfat, length;
     unsigned char *h = p->data;
     if (capacity < 262144 + 2048 + 65536 + 1) return -EINVAL;
-    if (transfer(p, 0, 2, ATA_DIR_READ) < 0) return -EIO;
+    if (transfer(p, 0, 2, ATA_DIR_READ, NULL) < 0) return -EIO;
     for (unsigned int i = 4; i < 1024; i += 4) sum += get32(h + i);
     if (sum != get32(h) || get32(h + 4) != 0x00415041) return -EINVAL;
     if (!p->write_limit) {
@@ -77,6 +81,8 @@ static void *command(int cmd, void *data, int size)
 {
     HddFormatPacket *p = data;
     unsigned int lba = p->lba, count = p->count, n;
+    unsigned int request;
+    volatile unsigned int *trace = NULL;
     int ret = -EINVAL;
     if (size < 64) { p->result = -EINVAL; return p; }
     p->timeout.stage = 0;
@@ -118,29 +124,45 @@ static void *command(int cmd, void *data, int size)
         }
 #endif
         active = 1;
+        if (installing) {
+            iop_library_t library = {.version = 0x0101, .name = HDD_RAW_TRACE_LIBRARY};
+            void **exports = QueryLibraryEntryTable(&library);
+            bind_raw_trace = exports ? (HddRawTraceBind)exports[4] : NULL;
+            raw_trace = HDD_RAW_TRACE_SIGNATURE;
+            p->trace_address = (unsigned int)(uintptr_t)&raw_trace;
+        }
         p->result = 0;
         return p;
     }
     if (!active) { p->result = -EPERM; return p; }
+    request = p->trace_request & ~HDD_RAW_TRACE_STAGE_MASK;
+    if (installing && request) {
+        trace = &raw_trace;
+        *trace = request | HDD_RAW_RPC_RECEIVED;
+        if (bind_raw_trace) bind_raw_trace(trace);
+    }
     if (cmd == HF_FLUSH || cmd == HF_FINISH) {
+        hddRawTraceMark(trace, HDD_RAW_HDD_DEVCTL);
         ret = flushDrive();
         if (cmd == HF_FINISH) { active = 0; installing = 0; }
     } else if (count && lba < capacity && count <= capacity - lba &&
                (cmd == HF_READ || (lba < write_limit && count <= write_limit - lba))) {
         if ((cmd == HF_READ || cmd == HF_WRITE) && count <= HDD_FORMAT_CHUNK &&
             (cmd != HF_WRITE || size >= (int)(64 + count * 512))) {
-            ret = transfer(p, lba, count, cmd == HF_READ ? ATA_DIR_READ : ATA_DIR_WRITE);
+            ret = transfer(p, lba, count, cmd == HF_READ ? ATA_DIR_READ : ATA_DIR_WRITE, trace);
         } else if (cmd == HF_ZERO && count <= 2048) {
             memset(p->data, 0, sizeof(p->data));
             ret = 0;
             while (count) {
                 n = count > HDD_FORMAT_CHUNK ? HDD_FORMAT_CHUNK : count;
-                ret = transfer(p, lba, n, ATA_DIR_WRITE);
+                ret = transfer(p, lba, n, ATA_DIR_WRITE, trace);
                 if (ret < 0) break;
                 lba += n; count -= n;
             }
         }
     }
+    hddRawTraceMark(trace, HDD_RAW_DEVCTL_RETURN);
+    if (trace && bind_raw_trace) bind_raw_trace(NULL);
     if (ret == ATA_RES_ERR_TIMEOUT) {
         iop_library_t library = {.version = 0x0101, .name = HDD_ATA_DIAG_LIBRARY};
         void **exports = QueryLibraryEntryTable(&library);
@@ -150,6 +172,7 @@ static void *command(int cmd, void *data, int size)
         }
     }
     p->result = ret;
+    hddRawTraceMark(trace, HDD_RAW_REPLY_READY);
     return p;
 }
 

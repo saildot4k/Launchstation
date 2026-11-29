@@ -113,7 +113,7 @@ targets:
       - IOMANX_OLD_NAME_COMPATIBILITY=0
       - IOMANX_OLD_NAME_ADDDELDRV=0
     cflags: [-Wall]
-    headers: [atad, bdm, cdvd, dev9, intrman, iomanx, stdio, sysclib, sysmem, threadman]
+    headers: [atad, bdm, cdvd, dev9, intrman, iomanx, loadcore, stdio, sysclib, sysmem, threadman]
 
   # Physical memory cards share the vendored MCMAN sources with VMCMAN,
   # compiled without BUILDING_VMCMAN so PS1 rediscovery reaches real SIO2.

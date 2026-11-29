@@ -23,13 +23,18 @@ code = r'''
 typedef struct { unsigned short version; char name[8]; } iop_library_t;
 static unsigned reported_timeouts;
 static int trace_driver=1;
+static volatile unsigned int raw_trace, *bound_trace;
+static void bind_trace(volatile unsigned int *word) { bound_trace=word; }
+static HddRawTraceBind bind_raw_trace;
 static void take_timeout(HddAtaTimeout *t) {
     *t=(HddAtaTimeout){HDD_ATA_WAIT_DMA_COMPLETE,0x25,0x80,0,0x02,0x01,0x03};
     reported_timeouts++;
 }
 static void *QueryLibraryEntryTable(iop_library_t *lib) {
     static void *exports[5];
-    assert(lib->version==0x0101&&!strcmp(lib->name,HDD_ATA_DIAG_LIBRARY));
+    assert(lib->version==0x0101);
+    if(!strcmp(lib->name,HDD_RAW_TRACE_LIBRARY)) { exports[4]=bind_trace; return exports; }
+    assert(!strcmp(lib->name,HDD_ATA_DIAG_LIBRARY));
     exports[4]=take_timeout;
     return trace_driver?exports:NULL;
 }
@@ -54,6 +59,7 @@ static int ata_device_sector_io(int unit,void*p,unsigned lba,unsigned n,int dir)
 static int ata_device_flush_cache(int unit){assert(!unit);if(installing)assert(synchronized);flushes++;return disk_error?-1:0;}
 static int iomanX_devctl(const char*dev,int op,void*arg,unsigned size,void*out,unsigned outsize){
     hddAtaTransfer_t *t=arg;int ret;assert(!strcmp(dev,"hdd0:")&&!synchronized);synchronized=1;
+    if(bound_trace)assert((*bound_trace & HDD_RAW_TRACE_STAGE_MASK)==HDD_RAW_HDD_DEVCTL);
     if(op==HDIOC_FLUSH){assert(!arg&&!size&&!out&&!outsize);ret=ata_device_flush_cache(0);}
     else if(op==HDIOC_READSECTOR){assert(size==8&&out&&outsize==t->size*512);ret=ata_device_sector_io(0,out,t->lba,t->size,ATA_DIR_READ);}
     else {assert(op==HDIOC_WRITESECTOR&&size==8+t->size*512&&!out&&!outsize);ret=ata_device_sector_io(0,t->data,t->lba,t->size,ATA_DIR_WRITE);}
@@ -79,7 +85,10 @@ static int request(int op,unsigned lba,unsigned n){packet.lba=lba;packet.count=n
 int main(void){
     unsigned limit;
     setup(1);limit=packet.write_limit;assert(!request(HF_INSTALL_BEGIN,0,0)&&active&&!detached&&write_limit==limit);
+    assert(packet.trace_address==(unsigned)(uintptr_t)&raw_trace&&raw_trace==HDD_RAW_TRACE_SIGNATURE);
+    packet.trace_request=HDD_RAW_TRACE_REQUEST_STEP;
     assert(!request(HF_READ,info.total_sectors-1,1)&&!detached); /* archive/recovery tail reads */
+    assert(raw_trace==(HDD_RAW_TRACE_REQUEST_STEP | HDD_RAW_REPLY_READY)&&!bound_trace);
     assert(!request(HF_WRITE,8192,1)&&writes==1);
     assert(!request(HF_ZERO,limit-64,64)&&writes==2);
     assert(request(HF_WRITE,limit-1,2)==-EINVAL&&writes==2);
@@ -121,9 +130,24 @@ trace = r'''
 static HddFormatPacket packet;
 static int client, fail, lines, observed;
 static char log_lines[8][128];
+static unsigned int iop_trace;
+#define SUB_VIRT_MEM ((uintptr_t)&iop_trace-4u)
+static const volatile unsigned int *raw_trace_word;
+static volatile unsigned int raw_trace_request;
+static unsigned int raw_trace_sequence;
+const char *hddFormatRawStage(void);
 static int SifCallRpc(int *c,int cmd,int mode,void *send,unsigned n,void *receive,unsigned m,void *callback,void *arg){
     assert(c==&client&&!mode&&send==&packet&&receive==&packet&&n>=64&&m>=64&&!callback&&!arg);
     assert(!packet.timeout.stage);
+    if(cmd==HF_INSTALL_BEGIN) {
+        assert(!packet.trace_request);
+        packet.trace_address=4;
+        iop_trace=HDD_RAW_TRACE_SIGNATURE;
+    } else {
+        assert(packet.trace_request&&strstr(hddFormatRawStage(),"No formatter stage"));
+        iop_trace=packet.trace_request | HDD_RAW_DEV9_DMA_ENTER;
+        assert(!strcmp(hddFormatRawStage(),"Entered DEV9 DMA"));
+    }
     if(fail==2)return HDD_INSTALL_ATA_TIMEOUT;
     packet.result=fail?HDD_INSTALL_ATA_TIMEOUT:0;
     if(fail==1)
@@ -152,6 +176,7 @@ int main(void){
     assert(strstr(log_lines[2],"IRQ status=0x0020 mask=0x0001 DMA FIFO=0x0003"));
     assert(strstr(log_lines[3],"Prior raw write LBA=4620048 sectors=16 rc=0"));
     lines=0;fail=2;assert(call(HF_READ,4466144,8,64,64+8*512)==HDD_INSTALL_ATA_TIMEOUT&&!lines);
+    assert(!hddFormatRawStage());
     puts("PASS: returned ATA timeouts log hardware state and the prior raw operation without using stale RPC data");
 }
 '''

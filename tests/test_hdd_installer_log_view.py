@@ -50,8 +50,10 @@ static int scrollbar_visible,scrollbar_total,scrollbar_calls;
 static float overall_pixels,current_pixels;
 static int overall_tracks,current_tracks;
 static jmp_buf fault_done;
-static int fault_frames,watchdog,pad_updates,file_seen,raw_seen,restart_seen;
+static int fault_frames,watchdog,pad_updates,file_seen,raw_seen,restart_seen,stage_seen;
 static const char *fault_line;
+static const char *debug_fault_stage;
+const char *hddFormatRawStage(void){return watchdog?"Entered DEV9 DMA":NULL;}
 typedef uint32_t u32;
 typedef uint16_t u16;
 #define PAD_UP 0x0010
@@ -71,7 +73,7 @@ static int padRead(int port,int slot,struct padButtonStatus *pad){
 int hddInstallRecoveryResetRequested(void){return watchdog;}
 void hddInstallLog(const char *fmt,...){fault_line=fmt;snapshot.next++;}
 static int DC(int r,int g,int b,int a){assert(!r&&!g&&!b&&a==255);return 0;}
-static void dashGfxBeginFrame(void){assert(debug_fault);drawn=0;file_seen=raw_seen=restart_seen=0;}
+static void dashGfxBeginFrame(void){assert(debug_fault);drawn=0;file_seen=raw_seen=restart_seen=stage_seen=0;}
 void hddInstallLogSnapshot(HddInstallLogSnapshot *out){*out=snapshot;}
 int hddInstallLogRead(unsigned n,char out[HDD_INSTALL_LOG_COLS]){assert(n>=snapshot.first&&n<snapshot.next);if(!drawn)first_drawn=n;drawn++;snprintf(out,HDD_INSTALL_LOG_COLS,"row %u",n);return 1;}
 static void dashRenderScene(void){assert(!debug_fault);}
@@ -84,6 +86,7 @@ static float dashTextFit(float x,float y,float w,const char*s,float scale,int co
   if(y==38)assert(strstr(s,watchdog?"RPC timeout":"ATA timeout"));
   file_seen|=!strcmp(s,snapshot.status);
   raw_seen|=!strcmp(s,snapshot.io);
+  stage_seen|=!strcmp(s,"Last IOP stage: Entered DEV9 DMA");
   restart_seen|=strstr(s,"Restart the console to resume")!=NULL;
  }
  return x+w;
@@ -117,7 +120,7 @@ static void dashGfxPresent(void){
  assert(!clipped);
  if(debug_fault){
   unsigned tail=snapshot.next-debug_rows;
-  assert(file_seen&&raw_seen&&restart_seen);
+  assert(file_seen&&raw_seen&&restart_seen&&stage_seen==watchdog);
   assert(first_drawn==tail-(pad_updates&&(fault_frames==1||fault_frames==2)));
   if(++fault_frames==4)longjmp(fault_done,1);
  }
@@ -153,7 +156,7 @@ int main(void){
  for(watchdog=0;watchdog<=1;watchdog++){
   pad_updates=!watchdog;fault_frames=debug_fault=0;debug_top=0;
   if(!setjmp(fault_done))debugShowFault();
-  assert(fault_frames==4&&strstr(fault_line,watchdog?"RPC timed out":"ATA timeout"));
+  assert(fault_frames==4&&strstr(fault_line,watchdog?"Last IOP stage":"ATA timeout"));
  }
  puts("PASS: installer fault opens at the latest line with file and raw I/O, including with a frozen controller; fresh wired buttons scroll");
 }

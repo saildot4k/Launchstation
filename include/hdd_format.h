@@ -41,6 +41,7 @@ int hddApaCanAllocate(HddFsReadSector read, void *context, uint32_t sectors, uin
 int hddCheckAllocation(uint32_t sectors);
 int hddGetApaCapacity(uint32_t *sectors);
 int hddFormatLoad(void);
+const char *hddFormatRawStage(void);
 int hddFormatDisk(const HddFormatPlan *plan, int *started);
 /* The installer can restart the raw session while retaining its EE state. */
 typedef int (*HddInstallPopulate)(void *, const HddFormatIo *);

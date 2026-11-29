@@ -30,6 +30,9 @@
 #include "hdd.h"
 #include "hdd_fio.h"
 #include "hdd_blkio.h"
+#if defined(_IOP) && defined(APA_USE_ATAD)
+#include "../../include/hdd_format_rpc.h"
+#endif
 
 hdd_file_slot_t *hddFileSlots;
 int fioSema;
@@ -1082,7 +1085,19 @@ int hddDevctl(iomanX_iop_file_t *f, const char *devname, int cmd, void *arg,
         return -ENODEV;
 #endif
 
+#if defined(_IOP) && defined(APA_USE_ATAD)
+    volatile unsigned int *trace = NULL;
+    if (cmd == HDIOC_READSECTOR || cmd == HDIOC_WRITESECTOR || cmd == HDIOC_FLUSH) {
+        iop_library_t library = {.version = 0x0101, .name = HDD_RAW_TRACE_LIBRARY};
+        void **exports = QueryLibraryEntryTable(&library);
+        if (exports) trace = ((HddRawTraceGet)exports[5])();
+    }
+    hddRawTraceMark(trace, HDD_RAW_HDD_LOCK_WAIT);
+#endif
     WaitSema(fioSema);
+#if defined(_IOP) && defined(APA_USE_ATAD)
+    hddRawTraceMark(trace, HDD_RAW_HDD_LOCKED);
+#endif
     switch (cmd) {
         // Command set 1 ('H')
         case HDIOC_DEV9OFF:
