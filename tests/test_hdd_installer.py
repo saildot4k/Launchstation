@@ -272,6 +272,37 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
     for payload in (valid[:-8], bytes(damaged), valid + b'junk', tar([('../escape', '0', b'x')]),
                     tar([('/absolute', '0', b'x')]), tar([('escape', '1', '../target')])):
         assert extract(payload, discard) < 0
+    raw = gzip.decompress(tar([('multi', '0', bytes(range(256)) * 128)]))
+    for split in (513, 32768 - 23):
+        first = gzip.compress(raw[:split], compresslevel=0, mtime=0)
+        if split != 513:
+            assert len(first) == 32768
+        second = gzip.compress(raw[split:], mtime=0)
+        assert extract(first + second, discard) == 0
+        second_crc = bytearray(second)
+        second_crc[-8] ^= 1
+        assert extract(first + second_crc, discard) == -errno.EINVAL
+    empty = gzip.compress(b'', mtime=0)
+    assert extract(empty + valid + empty, discard) == 0
+    assert extract(valid + gzip.compress(b'nonzero tar padding', mtime=0), discard) == -errno.EINVAL
+
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode='w', format=tarfile.PAX_FORMAT,
+                      pax_headers={'mtime': '123.75', 'uid': '400', 'gid': '500'}) as archive:
+        for name, overrides in [('global', {}), ('local', {'mtime': '-1.5', 'uid': '600'}), ('next', {})]:
+            entry = tarfile.TarInfo(name)
+            entry.pax_headers = overrides
+            archive.addfile(entry)
+    metadata = []
+    def remember_metadata(_, e):
+        entry = e.contents
+        metadata.append((entry.name, entry.uid, entry.gid, entry.mtime))
+        return 0
+    pax_sink = Sink(None, BEGIN(remember_metadata), noop[1], noop[2])
+    assert extract(gzip.compress(out.getvalue(), mtime=0), pax_sink) == 0
+    assert metadata == [(b'global', 400, 500, 123), (b'local', 600, 500, 0xFFFFFFFE),
+                        (b'next', 400, 500, 123)]
+    print('PASS: gzip member boundaries and checksums, global PAX ownership and signed PAX timestamps')
     disk = Disk(d / 'fail.img', 64); disk.fail = True; fs = c.c_void_p()
     assert lib.installExt2Create(c.byref(fs), c.byref(disk.io), 0, disk.size // 512, 1) < 0 and not fs.value
     disk.close()

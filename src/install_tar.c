@@ -29,10 +29,11 @@ static int fill(Reader *r)
     if (r->count > 2048u * 1024 * 1024 - r->expanded) return -EFBIG;
     r->expanded += r->count;
     if (ret == Z_STREAM_END) {
-        r->ended = 1;
-        if (r->z.avail_in || r->offset != r->size) return -EINVAL;
-    } else if (ret != Z_OK || (!r->count && !r->z.avail_in && r->offset == r->size)) return -EINVAL;
-    return 1;
+        if (!r->z.avail_in && r->offset == r->size) r->ended = 1;
+        /* Reset the member state without discarding any buffered input. */
+        else if (inflateReset(&r->z) != Z_OK) return -EIO;
+    } else if (ret != Z_OK) return ret == Z_MEM_ERROR ? -ENOMEM : -EINVAL;
+    return r->count || !r->ended;
 }
 static int take(Reader *r, void *data, unsigned size)
 {
@@ -92,20 +93,41 @@ static int path(char *name)
     }
     return 0;
 }
-static int decimal(const char *s, unsigned n, uint32_t *out)
+static int decimal(const char *s, unsigned n, uint32_t *out, int timestamp)
 {
-    uint64_t v = 0;
-    unsigned i = 0;
+    uint64_t value = 0;
+    unsigned i = 0, first;
+    int negative;
     if (!n) return -EINVAL;
+    negative = timestamp && s[0] == '-';
+    first = i = negative;
     while (i < n && s[i] >= '0' && s[i] <= '9') {
-        v = v * 10 + s[i++] - '0'; if (v > UINT32_MAX) return -EOVERFLOW;
+        value = value * 10 + s[i++] - '0';
+        if (value > UINT32_MAX) return -EOVERFLOW;
     }
-    /* PAX timestamps may include fractional seconds. */
-    if (i < n && s[i] == '.') { i++; while (i < n && s[i] >= '0' && s[i] <= '9') i++; }
+    if (i == first) return -EINVAL;
+    if (timestamp && i < n && s[i] == '.') {
+        int fraction = 0;
+        first = ++i;
+        while (i < n && s[i] >= '0' && s[i] <= '9') {
+            fraction |= s[i++] != '0';
+        }
+        if (i == first) return -EINVAL;
+        /* ext2 stores whole seconds. Floor negative fractional times. */
+        if (negative && fraction) value++;
+    }
     if (i != n) return -EINVAL;
-    *out = (uint32_t)v; return 0;
+    if (negative && value > (uint64_t)INT32_MAX + 1) return -EOVERFLOW;
+    *out = negative ? 0u - (uint32_t)value : (uint32_t)value;
+    return 0;
 }
-static int pax(InstallTarEntry *e, const char *text, unsigned size, int global)
+enum { PAX_UID, PAX_GID, PAX_MTIME, PAX_METADATA_FIELDS };
+typedef struct {
+    uint32_t value[PAX_METADATA_FIELDS];
+    unsigned present;
+} PaxMetadata;
+
+static int pax(InstallTarEntry *e, PaxMetadata *global, const char *text, unsigned size)
 {
     unsigned at = 0;
     while (at < size) {
@@ -122,12 +144,26 @@ static int pax(InstallTarEntry *e, const char *text, unsigned size, int global)
         if (eq == end) return -EINVAL;
 #define KEY(s) (eq - start == sizeof(s) - 1 && !memcmp(text + start, s, sizeof(s) - 1))
         if (KEY("path") || KEY("linkpath")) {
-            char *dst = KEY("path") ? e->name : e->link;
             if (global || end - eq - 1 >= INSTALL_TAR_PATH || memchr(text + eq + 1, 0, end - eq - 1)) return -EINVAL;
+            char *dst = KEY("path") ? e->name : e->link;
             memcpy(dst, text + eq + 1, end - eq - 1); dst[end - eq - 1] = 0;
-        } else if (KEY("size") || KEY("uid") || KEY("gid") || KEY("mtime")) {
-            uint32_t *dst = KEY("size") ? &e->size : KEY("uid") ? &e->uid : KEY("gid") ? &e->gid : &e->mtime;
-            if (global || decimal(text + eq + 1, end - eq - 1, dst) < 0) return -EINVAL;
+        } else if (KEY("size")) {
+            if (global || decimal(text + eq + 1, end - eq - 1, &e->size, 0) < 0) return -EINVAL;
+        } else if (KEY("uid") || KEY("gid") || KEY("mtime")) {
+            unsigned field = KEY("uid") ? PAX_UID : KEY("gid") ? PAX_GID : PAX_MTIME;
+            unsigned length = end - eq - 1;
+            uint32_t value = 0;
+            if (length) {
+                int ret = decimal(text + eq + 1, length, &value, field == PAX_MTIME);
+                if (ret < 0) return ret;
+            }
+            if (global) {
+                global->value[field] = value;
+                if (length) global->present |= 1u << field;
+                else global->present &= ~(1u << field);
+            } else if (field == PAX_UID) e->uid = value;
+            else if (field == PAX_GID) e->gid = value;
+            else e->mtime = value;
         } else if ((eq - start >= 10 && !memcmp(text + start, "GNU.sparse", 10)) || KEY("SCHILY.filetype")) return -ENOTSUP;
 #undef KEY
         at += len;
@@ -140,13 +176,15 @@ int installTarGzip(const InstallArchiveIo *io, uint32_t bytes, const InstallTarS
     InstallTarEntry *e;
     unsigned char header[512], buffer[32768];
     char *extra, longname[INSTALL_TAR_PATH] = "", longlink[INSTALL_TAR_PATH] = "";
+    PaxMetadata global = {0};
     unsigned paxsize = 0, entries = 0;
     int ret = -EINVAL, initialized = 0;
     if (!io || !io->read || !sink || !sink->begin || !sink->data || !sink->end || !bytes || bytes > INSTALL_TAR_MAX_COMPRESSED) return -EINVAL;
     r = calloc(1, sizeof(*r)); e = calloc(1, sizeof(*e)); extra = malloc(8193);
     if (!r || !e || !extra) { ret = -ENOMEM; goto done; }
     r->io = io; r->size = bytes;
-    if (inflateInit2(&r->z, 15 + 16) != Z_OK) { ret = -ENOMEM; goto done; }
+    ret = inflateInit2(&r->z, 15 + 16);
+    if (ret != Z_OK) { ret = ret == Z_MEM_ERROR ? -ENOMEM : -EIO; goto done; }
     initialized = 1;
     for (;;) {
         uint32_t checksum, sum = 0, remaining;
@@ -185,7 +223,7 @@ int installTarGzip(const InstallArchiveIo *io, uint32_t bytes, const InstallTarS
             ret = take(r, buffer, e->size); if (ret < 0) goto done;
             buffer[e->size] = 0;
             if (e->type == 'x') { memcpy(extra, buffer, e->size + 1); paxsize = e->size; }
-            else if (e->type == 'g') { ret = pax(e, (char *)buffer, e->size, 1); if (ret < 0) goto done; }
+            else if (e->type == 'g') { ret = pax(NULL, &global, (char *)buffer, e->size); if (ret < 0) goto done; }
             else {
                 unsigned n = strlen((char *)buffer);
                 if (n + 1 < e->size || n >= INSTALL_TAR_PATH) { ret = -EINVAL; goto done; }
@@ -196,7 +234,10 @@ int installTarGzip(const InstallArchiveIo *io, uint32_t bytes, const InstallTarS
         }
         if (*longname) { strcpy(e->name, longname); *longname = 0; }
         if (*longlink) { strcpy(e->link, longlink); *longlink = 0; }
-        if (paxsize) { ret = pax(e, extra, paxsize, 0); paxsize = 0; if (ret < 0) goto done; }
+        if (global.present & (1u << PAX_UID)) e->uid = global.value[PAX_UID];
+        if (global.present & (1u << PAX_GID)) e->gid = global.value[PAX_GID];
+        if (global.present & (1u << PAX_MTIME)) e->mtime = global.value[PAX_MTIME];
+        if (paxsize) { ret = pax(e, NULL, extra, paxsize); paxsize = 0; if (ret < 0) goto done; }
         if (path(e->name) < 0 || (e->type == '1' && path(e->link) < 0) ||
             !strchr("0123456", e->type) || (e->type != '0' && e->size) || e->size > 256u * 1024 * 1024) { ret = -EINVAL; goto done; }
         ret = sink->begin(sink->context, e); if (ret < 0) goto done;
