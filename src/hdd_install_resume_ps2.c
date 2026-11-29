@@ -28,7 +28,12 @@ int hddInstallResumeSave(HddInstall *in)
     if (size < 0) { free(bytes); return size; }
     /* Data and unmounted PFS volumes must precede the durable checkpoint. */
     ret = journalPath(path, sizeof(path), in, next & 1);
-    if (ret >= 0) ret = flush(in);
+    int trace = in->applied && !in->populated && !in->committed;
+    if (ret >= 0) {
+        if (trace) hddInstallLog("Flushing HDD before writing resume checkpoint");
+        ret = flush(in);
+    }
+    if (ret >= 0 && trace) hddInstallLog("Writing resume checkpoint %s", path);
     fd = ret < 0 ? ret : genOpen(path, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_TRUNC);
     if (fd < 0) ret = fd;
     else {
@@ -40,7 +45,10 @@ int hddInstallResumeSave(HddInstall *in)
         }
         if (!hddInstallRecoveryFault()) { int closed = genClose(fd); if (ret >= 0) ret = closed; }
         else ret = HDD_INSTALL_ATA_TIMEOUT;
-        if (ret >= 0) ret = flush(in);
+        if (ret >= 0) {
+            if (trace) hddInstallLog("Flushing HDD after writing resume checkpoint");
+            ret = flush(in);
+        }
     }
     free(bytes);
     if (ret >= 0) current_sequence = next;

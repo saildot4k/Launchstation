@@ -283,6 +283,7 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
         memcmp(&expected, plan, sizeof(expected))) return -EINVAL;
     if (!mbr && !populate && plan->kind != HDD_FORMAT_APA_JAIL) return 0;
     if (mbr) {
+        hddInstallLog("Opening staged OSDMenu MBR %s", mbr);
         buffer = malloc(32768); verify = malloc(32768);
         if (!buffer || !verify) { ret = -ENOMEM; goto done; }
         fd = openInstallMbr(mbr, &bytes);

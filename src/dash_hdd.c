@@ -434,8 +434,14 @@ static void hddJobRun(void *arg)
 			if (j->ret >= 0 && !j->installer->applied) j->ret = hddInstallApply(j->installer);
 			if (j->ret >= 0) j->installer->applied = 1;
 			if (j->ret >= 0) j->ret = hddInstallMountStage(j->installer);
-			if (j->ret >= 0 && (!j->installer->committed || j->installer->owned)) j->ret = hddInstallFindStage(j->installer);
-			if (j->ret >= 0 && !j->installer->committed) j->ret = hddInstallResumeSave(j->installer);
+			if (j->ret >= 0 && (!j->installer->committed || j->installer->owned)) {
+				hddInstallLog("Checking %s/owner.bin before finishing installation", j->installer->stage);
+				j->ret = hddInstallFindStage(j->installer);
+			}
+			if (j->ret >= 0 && !j->installer->committed) {
+				hddInstallLog("Saving resume checkpoint before finishing installation");
+				j->ret = hddInstallResumeSave(j->installer);
+			}
 			if (j->ret >= 0) {
 				char mbr[sizeof(j->installer->stage) + sizeof("/OSDMBR.XLF")];
 				const char *payload = NULL;
