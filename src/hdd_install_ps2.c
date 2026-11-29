@@ -1448,7 +1448,6 @@ int hddInstallApply(HddInstall *in)
         const char *dirs[] = {"pfs0:/osdmenu", "pfs0:/osd100", "pfs1:/osdmenu"};
         for (unsigned i = 0; i < 3; i++) { ret = makeDirectory(dirs[i], 0); if (ret < 0) goto failed; }
         ret = copyAsset(in, HI_HOSD, "pfs0:/osdmenu/hosdmenu.elf");
-        if (ret >= 0) ret = copyAsset(in, HI_VERSION, "pfs0:/osdmenu/version.txt");
         if (ret >= 0 && !(in->flags & HDD_INSTALL_PSBBN)) ret = osdResources(in, "pfs0:/osd100");
         if (ret < 0) goto failed;
         if (!(in->flags & HDD_INSTALL_PSBBN)) {

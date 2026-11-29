@@ -9,7 +9,7 @@
 static const char *const paths[HDD_INSTALL_ASSETS] = {
     "scripts/assets/osdmenu/OSDMBR.XLF", "scripts/assets/osdmenu/hosdmenu.elf",
     "games/APPS/APP_WLE-R3Z.psu", "games/APPS/SYS_R3CONFIGURATOR.psu",
-    NULL, "scripts/assets/osdmenu/version.txt", NULL, NULL, "icons/art/APP_WLER3Z.png", "icons/art/SYS_R3CONFIG.png",
+    NULL, NULL, NULL, NULL, "icons/art/APP_WLER3Z.png", "icons/art/SYS_R3CONFIG.png",
     NULL, "scripts/assets/kernel/ps2-linux-ntsc", "scripts/assets/kernel/ps2-linux-vga",
     NULL, "scripts/assets/kernel/vmlinux_jpn"
 };
@@ -24,7 +24,7 @@ const char *hddInstallAssetPath(unsigned asset) { return asset < HDD_INSTALL_ASS
 const char *hddInstallAssetName(unsigned asset) { return asset < HDD_INSTALL_ASSETS ? names[asset] : NULL; }
 int hddInstallNeedsAsset(unsigned flags, unsigned asset)
 {
-    if (asset >= HDD_INSTALL_ASSETS) return 0;
+    if (asset >= HDD_INSTALL_ASSETS || asset == HI_LEGACY_VERSION) return 0;
     if (asset == HI_CHANNELS || asset == HI_KERNEL_JPN) return 0;
     if (asset >= HI_PS2LINUX) return !!(flags & HDD_INSTALL_PS2LINUX);
     if (asset == HI_EXTRAS && (flags & HDD_INSTALL_PSBBN)) return 0;
