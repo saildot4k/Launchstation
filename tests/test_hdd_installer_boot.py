@@ -253,7 +253,11 @@ int sceCdReadConfig(void *, uint32_t *);
 int sceCdWriteConfig(const void *, uint32_t *);
 int sceCdCloseConfig(uint32_t *);
 """)
-    for name, body, sources in [("boot", code, [root / "src/hdd_install_boot.c"]), ("job", job_code, []), ("manual", manual, [])]:
+    for name, body, sources in (
+        ("boot", code, [root / "src/hdd_install_boot.c"]),
+        ("job", job_code, [root / "src/hdd_install_recovery.c"]),
+        ("manual", manual, []),
+    ):
         (p / f"{name}.c").write_text(body)
         subprocess.run(["gcc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", str(p),
                         "-I", str(root / "include"), str(p / f"{name}.c"),
