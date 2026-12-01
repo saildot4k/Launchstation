@@ -91,11 +91,14 @@ void hddInstallRelease(HddInstall *in){in->ca_data=NULL;in->ca_size=0;releases++
 static int ensureDashboardIpNetworkReady(void){assert(snapshot_ready&&source_reads);source_ready=0;return ready;}
 static const char *dashboardIpNetworkError(void){return "offline";}
 static void dashModalMessage(int icon,const char *title,const char *body,const char *detail){assert(icon==DI_WARNING&&title&&body&&!detail);modal_errors++;}
+static int elapsed_paused;
+void hddInstallLogPauseElapsed(int paused){assert(paused!=elapsed_paused);elapsed_paused=paused;}
 static int dashWorkerSubmit(const char *s,int flags,void(*run)(void*),void(*done)(void*),void *arg){
- assert(s&&flags==1&&run&&!done);if(worker_error)return -1;run(arg);worker_runs++;return 1;
+ assert(s&&flags==1&&run&&!done&&!elapsed_paused);if(worker_error)return -1;run(arg);worker_runs++;return 1;
 }
 int dashHddInstallAwait(int id,const char *title,int show_fault_log){assert(id==1&&title&&!show_fault_log);return 1;}
 static int dashModalSelect(const char *title,const char *const *items,int count,int initial){
+ assert(elapsed_paused);
  if(!strcmp(title,"Choice 7 of 7: Download temp location")){
   assert(count==2&&initial==0&&!strcmp(items[0],"hdd0:__common:pfs:/tmp")&&!strcmp(items[1],"ata0:/tmp"));
   return temp_choice;
@@ -103,7 +106,7 @@ static int dashModalSelect(const char *title,const char *const *items,int count,
  assert(!strcmp(title,"Choice 6 of 7: PSBBN language")&&count==4&&initial==0&&!strcmp(items[0],"English")&&!strcmp(items[3],"New language"));
  return cancel_choice?-1:3;
 }
-void hddInstallOverall(uint64_t a,uint64_t b){assert(a==1&&b==1);}
+void hddInstallOverall(uint64_t a,uint64_t b){assert(a==1&&b==1&&!elapsed_paused);}
 '''
 a = ui.index('typedef struct {\n    HddInstall *install;')
 code += ui[a:ui.index('#endif', a)]
@@ -130,8 +133,8 @@ int main(void){
  fail_request=0;requests=0;
  assert(dashHddInstallPrepare(&in)==1&&source_reads==1&&!source_ready&&worker_runs==1&&!strcmp(in.language.code,"zzz")&&in.ca_data&&!in.stage_on_ata);
  temp_choice=1;assert(dashHddInstallPrepare(&in)==1&&in.stage_on_ata);
- temp_choice=-1;assert(dashHddInstallPrepare(&in)==-ECANCELED&&!in.ca_data&&!modal_errors);temp_choice=0;
- cancel_choice=1;assert(dashHddInstallPrepare(&in)==-ECANCELED&&!in.ca_data&&!modal_errors);cancel_choice=0;
+ temp_choice=-1;assert(dashHddInstallPrepare(&in)==-ECANCELED&&!in.ca_data&&!modal_errors&&!elapsed_paused);temp_choice=0;
+ cancel_choice=1;assert(dashHddInstallPrepare(&in)==-ECANCELED&&!in.ca_data&&!modal_errors&&!elapsed_paused);cancel_choice=0;
  worker_error=1;assert(dashHddInstallPrepare(&in)==0&&!in.ca_data&&modal_errors==1);worker_error=0;
  ready=0;assert(dashHddInstallPrepare(&in)==0&&!in.ca_data&&modal_errors==2);ready=1;
  strcpy(in.language.code,"jpn");

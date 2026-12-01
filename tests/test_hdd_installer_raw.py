@@ -89,10 +89,17 @@ int main(void){
     packet.trace_request=HDD_RAW_TRACE_REQUEST_STEP;
     assert(!request(HF_READ,info.total_sectors-1,1)&&!detached); /* archive/recovery tail reads */
     assert(raw_trace==(HDD_RAW_TRACE_REQUEST_STEP | HDD_RAW_REPLY_READY)&&!bound_trace);
-    assert(!request(HF_WRITE,8192,1)&&writes==1);
-    assert(!request(HF_ZERO,limit-64,64)&&writes==2);
-    assert(request(HF_WRITE,limit-1,2)==-EINVAL&&writes==2);
-    assert(request(HF_ZERO,limit,1)==-EINVAL&&writes==2);
+    assert(sizeof(packet.data)==64*1024);
+    memset(packet.data,0x5a,sizeof(packet.data));
+    assert(!request(HF_WRITE,limit-128,128)&&writes==1);
+    command(HF_WRITE,&packet,sizeof(packet)-1);
+    assert(packet.result==-EINVAL&&writes==1);
+    assert(!request(HF_READ,limit-128,128)&&packet.data[sizeof(packet.data)-1]==0);
+    assert(request(HF_READ,8192,129)==-EINVAL&&reads==3);
+    assert(request(HF_WRITE,8192,129)==-EINVAL&&writes==1);
+    assert(request(HF_WRITE,limit-127,128)==-EINVAL&&writes==1);
+    assert(!request(HF_ZERO,limit-129,129)&&writes==3);
+    assert(request(HF_ZERO,limit,1)==-EINVAL&&writes==3);
     assert(!request(HF_FINISH,0,0)&&!active&&!detached&&disconnects==0);
     assert(request(HF_WRITE,8192,1)==-EPERM);
     setup(1);packet.write_limit++;assert(request(HF_INSTALL_BEGIN,0,0)<0&&!active&&!detached&&!writes);
@@ -121,6 +128,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-raw-') as directory:
 ee = (root / 'src/hdd_format_ps2.c').read_text()
 trace = r'''
 #include <assert.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -130,15 +138,27 @@ trace = r'''
 static HddFormatPacket packet;
 static int client, fail, lines, observed;
 static char log_lines[8][128];
-static unsigned int iop_trace;
-#define SUB_VIRT_MEM ((uintptr_t)&iop_trace-4u)
-static const volatile unsigned int *raw_trace_word;
+static unsigned int iop_trace, smem_reads;
+static unsigned int smem_read(void *address, void *buffer, unsigned int size) {
+    assert((uintptr_t)address == 4 && size == sizeof(iop_trace));
+    memcpy(buffer, &iop_trace, size);
+    smem_reads++;
+    return size;
+}
+static volatile unsigned int raw_trace_address;
 static volatile unsigned int raw_trace_request;
 static unsigned int raw_trace_sequence;
 const char *hddFormatRawStage(void);
 static int SifCallRpc(int *c,int cmd,int mode,void *send,unsigned n,void *receive,unsigned m,void *callback,void *arg){
     assert(c==&client&&!mode&&send==&packet&&receive==&packet&&n>=64&&m>=64&&!callback&&!arg);
     assert(!packet.timeout.stage);
+    if(cmd==HF_WRITE) {
+        assert(n==64+packet.count*512&&m==64);
+        if(packet.count==128) assert(packet.data[0]==0x5a&&packet.data[65535]==0x5a);
+    } else if(cmd==HF_READ) {
+        assert(n==64&&m==64+packet.count*512);
+        if(!fail&&packet.count==128) memset(packet.data,0xa5,65536);
+    }
     if(cmd==HF_INSTALL_BEGIN) {
         assert(!packet.trace_request);
         packet.trace_address=4;
@@ -165,11 +185,11 @@ static void hddInstallRawTrace(int cmd,uint32_t lba,unsigned count,int pending,i
 }
 '''
 trace += ee[ee.index('static const char *rawCommandName('):ee.index('int hddFormatLoad(')]
-trace += ee[ee.index('static int call('):ee.index('static int readDisk(')]
+trace += ee[ee.index('static int call('):ee.index('static int zeroDisk(')]
 trace += r'''
 int main(void){
-    assert(!call(HF_INSTALL_BEGIN,0,0,64,64));
-    assert(!call(HF_WRITE,4620048,16,64+16*512,64)&&!lines);
+    assert(!call(HF_INSTALL_BEGIN,0,0,64,64) && smem_reads == 1);
+    assert(!call(HF_WRITE,4620048,16,64+16*512,64) && !lines && smem_reads == 3);
     fail=1;assert(call(HF_READ,4466144,8,64,64+8*512)==HDD_INSTALL_ATA_TIMEOUT);
     assert(lines==4&&strstr(log_lines[0],"raw read LBA=4466144 sectors=8"));
     assert(strstr(log_lines[1],"DMA completion")&&strstr(log_lines[1],"status=0x80 error=0x40"));
@@ -177,7 +197,13 @@ int main(void){
     assert(strstr(log_lines[3],"Prior raw write LBA=4620048 sectors=16 rc=0"));
     lines=0;fail=2;assert(call(HF_READ,4466144,8,64,64+8*512)==HDD_INSTALL_ATA_TIMEOUT&&!lines);
     assert(!hddFormatRawStage());
-    puts("PASS: returned ATA timeouts log hardware state and the prior raw operation without using stale RPC data");
+    fail=0;
+    static unsigned char data[64*1024];
+    memset(data,0x5a,sizeof(data));
+    assert(!writeDisk(NULL,8192,128,data));
+    assert(!readDisk(NULL,8192,128,data)&&data[0]==0xa5&&data[65535]==0xa5);
+    assert(writeDisk(NULL,8192,129,data)==-EINVAL&&readDisk(NULL,8192,129,data)==-EINVAL);
+    puts("PASS: full 64 KiB EE read/write transfers and ATA timeout diagnostics without stale RPC data");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='hdd-installer-raw-trace-') as directory:

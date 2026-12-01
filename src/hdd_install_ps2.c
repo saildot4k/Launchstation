@@ -1164,10 +1164,7 @@ int hddInstallPfsPartition(HddInstall *in, unsigned mb, const char *name)
         int ret = fileXioGetStat(path, &st);
         if (ret >= 0) {
             const int zone = 8192;
-            /* Older journals may own an existing 128 MiB launcher. Keep
-             * its extent intact; all newly created launchers use 8 MiB. */
-            int legacy_launcher = mb == HDD_INSTALL_APP_MB && st.size == 128u * 2048;
-            if (st.mode != 0x100 || (st.size != mb * 2048u && !legacy_launcher) || st.attr || st.private_0 ||
+            if (st.mode != 0x100 || !hddInstallPfsSizeMatches(mb, st.size) || st.attr || st.private_0 ||
                 in->apa_sectors < st.size || st.private_5 < 2048 || st.private_5 > in->apa_sectors - st.size) return -EINVAL;
             /* Apply has not completed. This new install owns this volume,
              * and an earlier timeout may have interrupted its PFS format. */
@@ -1448,7 +1445,6 @@ int hddInstallApply(HddInstall *in)
         const char *dirs[] = {"pfs0:/osdmenu", "pfs0:/osd100", "pfs1:/osdmenu"};
         for (unsigned i = 0; i < 3; i++) { ret = makeDirectory(dirs[i], 0); if (ret < 0) goto failed; }
         ret = copyAsset(in, HI_HOSD, "pfs0:/osdmenu/hosdmenu.elf");
-        if (ret >= 0) ret = copyAsset(in, HI_VERSION, "pfs0:/osdmenu/version.txt");
         if (ret >= 0 && !(in->flags & HDD_INSTALL_PSBBN)) ret = osdResources(in, "pfs0:/osd100");
         if (ret < 0) goto failed;
         if (!(in->flags & HDD_INSTALL_PSBBN)) {

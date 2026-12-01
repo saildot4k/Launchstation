@@ -28,7 +28,12 @@ int hddInstallResumeSave(HddInstall *in)
     if (size < 0) { free(bytes); return size; }
     /* Data and unmounted PFS volumes must precede the durable checkpoint. */
     ret = journalPath(path, sizeof(path), in, next & 1);
-    if (ret >= 0) ret = flush(in);
+    int trace = in->applied && !in->populated && !in->committed;
+    if (ret >= 0) {
+        if (trace) hddInstallLog("Flushing HDD before writing resume checkpoint");
+        ret = flush(in);
+    }
+    if (ret >= 0 && trace) hddInstallLog("Writing resume checkpoint %s", path);
     fd = ret < 0 ? ret : genOpen(path, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_TRUNC);
     if (fd < 0) ret = fd;
     else {
@@ -40,7 +45,10 @@ int hddInstallResumeSave(HddInstall *in)
         }
         if (!hddInstallRecoveryFault()) { int closed = genClose(fd); if (ret >= 0) ret = closed; }
         else ret = HDD_INSTALL_ATA_TIMEOUT;
-        if (ret >= 0) ret = flush(in);
+        if (ret >= 0) {
+            if (trace) hddInstallLog("Flushing HDD after writing resume checkpoint");
+            ret = flush(in);
+        }
     }
     free(bytes);
     if (ret >= 0) current_sequence = next;
@@ -99,10 +107,11 @@ static int verifyDisk(HddInstall *in, const HddFormatPlan *plan)
         }
         static const char *const pfs[] = {"__contents", "PP.APP_WLE-R3Z", "PP.SYS_R3CONFIGURATOR", "PP.LAUNCHER"};
         for (unsigned i = 0; i < 4; i++) {
-            char path[64]; iox_stat_t st; unsigned mb = i ? 128 : in->contents_mb;
+            char path[64]; iox_stat_t st; unsigned mb = i ? HDD_INSTALL_APP_MB : in->contents_mb;
             snprintf(path, sizeof(path), "hdd0:%s", pfs[i]);
-            if (fileXioGetStat(path, &st) < 0 || st.mode != 0x100 || st.attr || st.private_0 || st.size != mb * 2048u ||
-                st.size > limit || st.private_5 < 2048 || st.private_5 > limit - st.size) return -EINVAL;
+            if (fileXioGetStat(path, &st) < 0 || st.mode != 0x100 || st.attr || st.private_0 ||
+                !hddInstallPfsSizeMatches(mb, st.size) || st.size > limit ||
+                st.private_5 < 2048 || st.private_5 > limit - st.size) return -EINVAL;
         }
     }
     return 0;

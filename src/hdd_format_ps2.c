@@ -16,7 +16,7 @@ static SifRpcClientData_t client __attribute__((aligned(64)));
 static HddFormatPacket packet __attribute__((aligned(64)));
 static unsigned generation;
 static int loaded;
-static const volatile unsigned int *raw_trace_word;
+static volatile unsigned int raw_trace_address;
 static volatile unsigned int raw_trace_request;
 static unsigned int raw_trace_sequence;
 
@@ -37,10 +37,10 @@ const char *hddFormatRawStage(void)
         "HDD driver returned", "RPC reply ready"
     };
     unsigned int request = raw_trace_request, word, stage;
-    const volatile unsigned int *trace = raw_trace_word;
-    if (!request || !trace) return NULL;
-    /* Read the IOP RAM window directly, even if the RPC thread is stuck. */
-    word = *trace;
+    unsigned int address = raw_trace_address;
+    if (!request || !address) return NULL;
+    /* The SDK reads IOP RAM in kernel mode without waiting for an RPC. */
+    smem_read((void *)(uintptr_t)address, &word, sizeof(word));
     if (request != raw_trace_request) return NULL;
     stage = word & HDD_RAW_TRACE_STAGE_MASK;
     if ((word & ~HDD_RAW_TRACE_STAGE_MASK) != request ||
@@ -55,7 +55,7 @@ int hddFormatLoad(void)
     unsigned gen = getIopResetGeneration();
     if (!loaded || generation != gen) {
         raw_trace_request = 0;
-        raw_trace_word = NULL;
+        raw_trace_address = 0;
         memset(&client, 0, sizeof(client));
         /* The previous IOP cannot access this packet after boot is acknowledged. */
         memset(&packet, 0, sizeof(packet));
@@ -78,11 +78,11 @@ static int call(int command, uint32_t lba, unsigned count, unsigned send, unsign
     int rpc, ret;
     if (command == HF_BEGIN || command == HF_INSTALL_BEGIN) {
         previous.command = 0;
-        raw_trace_word = NULL;
+        raw_trace_address = 0;
     }
     packet.lba = lba; packet.count = count; packet.timeout.stage = 0;
     packet.trace_address = 0;
-    if (raw_trace_word) {
+    if (raw_trace_address) {
         raw_trace_sequence += HDD_RAW_TRACE_REQUEST_STEP;
         if (!raw_trace_sequence) raw_trace_sequence = HDD_RAW_TRACE_REQUEST_STEP;
         raw_trace_request = raw_trace_sequence;
@@ -95,10 +95,11 @@ static int call(int command, uint32_t lba, unsigned count, unsigned send, unsign
     if (ret >= 0 && command == HF_INSTALL_BEGIN) {
         unsigned int address = packet.trace_address;
         if (address && !(address & 3) && address < 0x200000u) {
-            const volatile unsigned int *word = (const volatile unsigned int *)((uintptr_t)SUB_VIRT_MEM + address);
-            if (*word == HDD_RAW_TRACE_SIGNATURE) raw_trace_word = word;
+            unsigned int word;
+            smem_read((void *)(uintptr_t)address, &word, sizeof(word));
+            if (word == HDD_RAW_TRACE_SIGNATURE) raw_trace_address = address;
         }
-    } else if (command == HF_FINISH) raw_trace_word = NULL;
+    } else if (command == HF_FINISH) raw_trace_address = 0;
     if (ret == HDD_INSTALL_ATA_TIMEOUT && rpc >= 0) {
         static const char *const stages[] = {
             "unknown", "bus busy", "device busy", "DMA data", "DMA completion", "non-data completion"
@@ -283,6 +284,7 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
         memcmp(&expected, plan, sizeof(expected))) return -EINVAL;
     if (!mbr && !populate && plan->kind != HDD_FORMAT_APA_JAIL) return 0;
     if (mbr) {
+        hddInstallLog("Opening staged OSDMenu MBR %s", mbr);
         buffer = malloc(32768); verify = malloc(32768);
         if (!buffer || !verify) { ret = -ENOMEM; goto done; }
         fd = openInstallMbr(mbr, &bytes);

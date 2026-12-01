@@ -28,7 +28,7 @@ PSX/DESR internal-drive formatting remains unavailable.
 
 Formatting preserves the HDD and ATA driver ABIs. The HDD driver also enables
 its existing 8 MiB allocation mode while retaining the OSD access policy. The small, separately
-loaded `iop/hdd_format` service provides checked raw transfers in 32 KiB chunks.
+loaded `iop/hdd_format` service provides checked raw transfers of up to 64 KiB.
 Before writing, Launchstation stops audio, checks VMC/PFS unmount results,
 refuses an active FTP server, and detaches the ATA0 BDM root and its mounted
 volumes. The normal runtime IOP reset reloads controllers and the storage stack
@@ -357,8 +357,8 @@ stop the operation, preserving the existing staging/error behavior. Metadata
 requests and updater downloads outside this scope retain their close behavior.
 
 The ext2 writer supplies complete, zero-padded data blocks and initializes
-pointer blocks separately. Adjacent file-data blocks are batched into up to
-32 KiB per raw RPC, without a preliminary zero write. Pending data must be
+pointer blocks separately. Each raw RPC can write up to sixteen adjacent
+4 KiB file-data blocks (64 KiB). Pending data must be
 written successfully before publishing the completed inode or marking the
 filesystem clean. Raw I/O errors propagate through the installation failure path.
 

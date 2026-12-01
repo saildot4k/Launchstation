@@ -92,6 +92,24 @@ int main(int argc,char**argv){
  hddInstallLogFlush(&in);
  hddInstallLogStop();
  puts("PASS: timestamped wrapped lines, live progress/idle time, bounded history, short writes, disk-error recovery and no file I/O under the log lock");
+
+ now=0;hddInstallLogStart();
+ hddInstallLogPauseElapsed(1);
+ now=5000;hddInstallLogSnapshot(&snapshot);assert(!snapshot.elapsed&&snapshot.idle==5000);
+ hddInstallLogPauseElapsed(0);
+ now=7000;hddInstallLogPauseElapsed(1);
+ now=10000;hddInstallLogPauseElapsed(1);
+ now=14000;hddInstallLog("selection confirmed");hddInstallLogSnapshot(&snapshot);
+ assert(snapshot.elapsed==2000&&hddInstallLogRead(snapshot.next-1,line)&&strstr(line,"14.000"));
+ hddInstallLogPauseElapsed(0);
+ now=14700;hddInstallLogSnapshot(&snapshot);assert(snapshot.elapsed==2700);
+ hddInstallLogPauseElapsed(1);
+ now=22000;hddInstallLogStop();
+ now=30000;hddInstallLogPauseElapsed(0);hddInstallLogSnapshot(&snapshot);assert(snapshot.elapsed==2700);
+ hddInstallLogStart();
+ now=30500;hddInstallLogSnapshot(&snapshot);assert(snapshot.elapsed==500);
+ hddInstallLogStop();
+ puts("PASS: prompt time is excluded from elapsed time while diagnostic timestamps retain wall time");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='hdd-log-') as directory:

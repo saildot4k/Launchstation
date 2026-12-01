@@ -50,7 +50,7 @@ typedef struct {unsigned mode;} iox_stat_t;
 static const char *work;
 static unsigned mounted,unmounted,created,finished,config_writes,entries,archive_opens,slots=4;
 static HddInstall settings;
-static unsigned destinations,linux1,linux4;
+static unsigned destinations,linux1,linux4,archive_seeks;
 static int scenario, pauses;
 int DIntr(void){return 1;}
 int EIntr(void){return 1;}
@@ -58,7 +58,7 @@ int DelayThread(int usec){
  assert(usec==1000&&hddInstallCancelState()==HDD_INSTALL_PAUSED);
  pauses++;hddInstallCancelRespond(1);return 0;
 }
-static unsigned archive_offset, archive_log_lines, archive_log_flushes, raw_flushes;
+static unsigned archive_offset, archive_log_lines, archive_log_flushes, raw_flushes, full_archive_reads;
 static int archive_fd=-1;
 struct InstallExt2 {unsigned entries, route;};
 int installExt2Create(InstallExt2 **out,const HddFormatIo *io,uint32_t a,uint32_t b,uint32_t serial){
@@ -123,11 +123,16 @@ static int genOpen(const char *p,int flags){
  return fd;
 }
 static int genRead(int fd,void *p,unsigned n){
+ if(fd==archive_fd){
+  assert(n<=128*1024);
+  if(n==128*1024){assert(!((uintptr_t)p&63)&&!(archive_offset%(128*1024)));full_archive_reads++;}
+  if(n>4093)n=4093;
+ }
  int r=read(fd,p,n);if(r>0&&fd==archive_fd)archive_offset+=r;return r<0?-errno:r;
 }
 static int genWrite(int fd,void *p,unsigned n){int r=write(fd,p,n);return r<0?-errno:r;}
 static int64_t genLseek(int fd,int offset,int whence){
- if(fd==archive_fd)assert(whence==SEEK_SET&&offset>=0&&(unsigned)offset==archive_offset);
+ if(fd==archive_fd){archive_seeks++;assert(whence==SEEK_SET&&offset>=0&&(unsigned)offset==archive_offset);}
  return lseek(fd,offset,whence);
 }
 static int genClose(int fd){
@@ -159,7 +164,7 @@ a = source.index('typedef struct PendingPfsFile {')
 code += source[a:source.index('} Payload;', a) + len('} Payload;')]
 for sig in ('static int routePath(', 'static int mkdirParents(', 'static int stagePfsFile(',
             'static int mountTargets(', 'static int unmountTargets(', 'static int finishPfsFiles(',
-            'static int begin(', 'static int data(',
+            'static int checkRequiredEntry(', 'static int begin(', 'static int data(',
             'static int end(', 'static int readArchive(', 'static int archives(', 'static int verifyRequired(', 'int hddInstallPsbbnPayload('):
     code += function(sig)
 code += r'''
@@ -173,7 +178,7 @@ static int rawRead(void *ctx,uint32_t lba,unsigned n,void *p){
 }
 static int rawFlush(void *ctx){assert(ctx);raw_flushes++;return 0;}
 int main(int argc,char **argv){
- assert(argc==3);work=argv[1];scenario=atoi(argv[2]);int linux=scenario==5||scenario==6;
+ assert(argc==3);work=argv[1];scenario=atoi(argv[2]);int linux=scenario==5||scenario==6||scenario==19;
  settings.flags=7|(linux?HDD_INSTALL_PS2LINUX:0);settings.jail=1;
  settings.stage_on_ata=scenario==14;slots=settings.stage_on_ata?0:4;
  strcpy(settings.stage,settings.stage_on_ata?"ata0:/tmp":"pfs2:/tmp");
@@ -193,6 +198,7 @@ int main(int argc,char **argv){
  }
  if(scenario==13||scenario==14){
   assert(!ret&&finished==created&&config_writes==1&&archive_opens==2&&entries>6000&&settings.populated);
+  assert(full_archive_reads==settings.sizes[HI_SYSTEM]/(128*1024)&&full_archive_reads>1);
  }
  else if(scenario==0||scenario==5){assert(!ret&&finished==created&&config_writes==1&&archive_opens==(linux?3u:2u)&&destinations>=6&&linux1==2&&linux4==2);}
  else{
@@ -206,9 +212,11 @@ int main(int argc,char **argv){
   if(scenario==9)assert(strstr(settings.error,"while processing __linux.1/etc/httpd/conf/httpd.conf"));
   if(scenario==15)assert(archive_opens==1&&strstr(settings.error,"Reading or validating system.tar.gz"));
   if(scenario==16)assert(ret==-EIO&&strstr(settings.error,"while processing __linux.1/bulk/first95"));
+  if(scenario==18)assert(ret==-EINVAL&&!settings.populated&&strstr(settings.error,"language.tar.gz __system/p2lboot/vmlinux"));
+  if(scenario==19)assert(ret==-EINVAL&&!settings.populated&&strstr(settings.error,"PS2Linux.tar.gz bin/sh"));
  }
  assert(mounted==3&&unmounted==mounted&&(entries>0||scenario>=11)&&slots==(settings.stage_on_ata?0u:4u));
- assert(archive_fd<0&&raw_flushes==(ret==0));
+ assert(archive_fd<0&&!archive_seeks&&raw_flushes==(ret==0));
  assert(archive_log_flushes==archive_log_lines&&archive_log_flushes==2*archive_opens+destinations);
  puts("PASS: single-pass extraction checks CRCs, required boot files, protected paths and capacity before clean/boot commit");
 }
@@ -245,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-streaming-') as directory
     required = ['__system/p2lboot/osdboot.elf', '__system/p2lboot/vmlinux', '__linux.1/sbin/init',
                 '__linux.1/bin/sh', '__linux.1/etc/fstab', '__linux.4/bn/script/utility/sysconf.xml']
     required += ['__system/osd100/' + name for name in ('OSDSYS_A.XLF', 'FNTOSD', 'ICOIMAGE', 'JISUCS', 'SKBIMAGE', 'SNDIMAGE', 'TEXIMAGE')]
-    for scenario in range(18):
+    for scenario in range(20):
         work = d / str(scenario)
         work.mkdir()
         for i in range(4): (work / f'pfs{i}').mkdir()
@@ -264,7 +272,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-streaming-') as directory
             kernel.parent.mkdir()
             (kernel.parent / 'keep').write_bytes(b'existing contents')
             entries.append(('__system/p2lboot', None))
-        if scenario >= 13:
+        if 13 <= scenario <= 17:
             rng = random.Random(0)
             entries.extend((f'__linux.1/bulk/first{i}', rng.randbytes(96)) for i in range(1995))
             entries.extend((f'__linux.4/bulk/independent{i}', rng.randbytes(96)) for i in range(1998))
@@ -283,14 +291,19 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-streaming-') as directory
         language = [('__linux.4/translation', b'localized')]
         if scenario == 10:
             language.extend((('__system/p2lboot/vmlinux', b'bad overlay'), ('__contents/unpublished', b'new file')))
-        if scenario >= 7:
+        if 7 <= scenario <= 17:
             language.append(('__linux.1/etc/httpd/conf/httpd.conf', b'httpd fixture'))
+        if scenario == 18:
+            language.append(('__system/p2lboot/vmlinux', b''))
         archive(stage / 'language.tar.gz', language, bad_padding=scenario == 7)
         if scenario in (2, 10):
             p = stage / 'language.tar.gz'
             corrupted = bytearray(p.read_bytes()); corrupted[-8] ^= 1; p.write_bytes(corrupted)
-        if scenario in (5, 6):
-            archive(stage / 'PS2Linux.tar.gz', [('sbin/init', b'init')] + ([] if scenario == 6 else [('bin/sh', b'shell')]))
+        if scenario in (5, 6, 19):
+            linux_entries = [('sbin/init', b'init')]
+            if scenario != 6:
+                linux_entries.append(('bin/sh', b'' if scenario == 19 else b'shell'))
+            archive(stage / 'PS2Linux.tar.gz', linux_entries)
         subprocess.run([str(d / 'test'), str(work), str(scenario)], check=True)
         if scenario in (0, 5):
             assert (work / 'pfs3/fixture').read_bytes() == b'last entry wins'
@@ -307,6 +320,9 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-streaming-') as directory
         if scenario in (13, 14):
             assert (work / 'pfs3/fixture').read_bytes() == b'contents data'
             assert kernel.read_bytes() == b'fixture'
+        if scenario == 18:
+            assert kernel.read_bytes() == b'fixture'
         assert not list(work.rglob('.LSINST-*'))
     print('PASS: large archives stream once from PFS and ATA staging, with logs saved at archive and destination boundaries')
     print('PASS: archive and ext2 write failures preserve existing PFS files without publishing partial files')
+    print('PASS: required files survive invalid overlays and archive reads handle short reads without seeking')

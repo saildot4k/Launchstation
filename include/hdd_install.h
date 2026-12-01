@@ -29,7 +29,8 @@ typedef struct {
 typedef struct { char code[4], name[48]; } HddInstallLanguage;
 
 enum { HDD_INSTALL_HOSD = 1, HDD_INSTALL_APPS = 2, HDD_INSTALL_PSBBN = 4, HDD_INSTALL_PS2LINUX = 8 };
-enum { HI_MBR, HI_HOSD, HI_WLE, HI_R3CONFIG, HI_EXTRAS, HI_VERSION, HI_SYSTEM, HI_LANGUAGE, HI_WLE_ART, HI_R3_ART,
+/* The retired HOSDMenu version asset keeps its slot in existing journals. */
+enum { HI_MBR, HI_HOSD, HI_WLE, HI_R3CONFIG, HI_EXTRAS, HI_LEGACY_VERSION, HI_SYSTEM, HI_LANGUAGE, HI_WLE_ART, HI_R3_ART,
        HI_PS2LINUX, HI_KERNEL_NTSC, HI_KERNEL_VGA, HI_CHANNELS, HI_KERNEL_JPN };
 
 typedef struct {
@@ -60,6 +61,12 @@ typedef struct {
     unsigned resumed;
     int stage_on_ata; /* Recovered from the checkpoint's directory on resume. */
 } HddInstall;
+
+static inline int hddInstallPfsSizeMatches(unsigned mb, uint32_t sectors)
+{
+    /* Older installs used 128 MiB for launcher partitions. */
+    return sectors == mb * 2048u || (mb == HDD_INSTALL_APP_MB && sectors == 128u * 2048);
+}
 
 unsigned hddInstallPartitionMb(const HddInstall *install, unsigned index);
 /* Minimum additional APA allocation in MiB beyond the standard system partitions,
@@ -149,6 +156,8 @@ typedef struct {
 } HddInstallLogSnapshot;
 void hddInstallLogStart(void);
 void hddInstallLogStop(void);
+/* Exclude time spent in a prompt from the displayed elapsed time. */
+void hddInstallLogPauseElapsed(int paused);
 int hddInstallLogEnabled(void);
 void hddInstallLog(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void hddInstallLogResult(int result);

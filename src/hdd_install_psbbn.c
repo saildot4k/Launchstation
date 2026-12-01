@@ -99,7 +99,7 @@ typedef struct {
     char archive_path[MAX_PATH];
     unsigned entries, required, archive, linux_required;
     uint64_t archive_done, archive_total;
-    uint32_t file_done, file_size;
+    uint32_t input_offset, file_done, file_size;
     uint32_t blocks[HDD_INSTALL_LINUX_PARTITIONS + 3], inodes[HDD_INSTALL_LINUX_PARTITIONS + 3];
     char current[INSTALL_TAR_PATH];
 } Payload;
@@ -193,6 +193,39 @@ static int finishPfsFiles(Payload *p, int result)
     }
     return result;
 }
+static int checkRequiredEntry(Payload *p, const InstallTarEntry *entry, const char *relative)
+{
+    int regular = entry->type == '0' && entry->size;
+    int symlink = entry->type == '2' && *entry->link;
+    if (p->archive == HI_PS2LINUX) {
+        if (!strcmp(entry->name, "sbin/init")) {
+            if (!regular) goto invalid;
+            p->linux_required |= 1;
+        }
+        if (!strcmp(entry->name, "bin/sh")) {
+            if (!regular && !symlink) goto invalid;
+            p->linux_required |= 2;
+        }
+        return 0;
+    }
+    for (unsigned i = 0; i < REQUIRED_PATHS; i++) {
+        if (strcmp(entry->name, required_paths[i])) continue;
+        if (!regular && !(i == 3 && symlink)) goto invalid;
+        p->required |= 1u << i;
+    }
+    if (p->route == HDD_INSTALL_LINUX_PARTITIONS && !strncmp(relative, "osd100/", 7)) {
+        for (unsigned i = 0; i < REQUIRED_OSD; i++) {
+            if (strcmp(relative + 7, hddInstallOsdFiles[i])) continue;
+            if (!regular) goto invalid;
+            p->required |= 1u << (i + REQUIRED_PATHS);
+        }
+    }
+    return 0;
+invalid:
+    snprintf(p->in->error, sizeof(p->in->error), "A required archive entry is invalid (%.60s %.130s).",
+             hddInstallAssetName(p->archive), entry->name);
+    return -EINVAL;
+}
 static int begin(void *context, const InstallTarEntry *entry)
 {
     Payload *p = context;
@@ -221,15 +254,9 @@ static int begin(void *context, const InstallTarEntry *entry)
         memmove(e.link, link, strlen(link) + 1);
     }
     if (r >= HDD_INSTALL_LINUX_PARTITIONS && ((entry->type != '0' && entry->type != '5') || strchr(relative, ':') || strchr(relative, '\\'))) return -EINVAL;
+    ret = checkRequiredEntry(p, entry, relative);
+    if (ret < 0) return ret;
     {
-        if (p->archive == HI_PS2LINUX) {
-            if (!strcmp(entry->name, "sbin/init") && entry->type == '0' && entry->size) p->linux_required |= 1;
-            if (!strcmp(entry->name, "bin/sh") && (entry->type == '0' || entry->type == '2')) p->linux_required |= 2;
-        }
-        for (unsigned i = 0; i < REQUIRED_PATHS; i++) if (!strcmp(entry->name, required_paths[i]) &&
-            ((entry->type == '0' && entry->size) || (i == 3 && entry->type == '2' && *entry->link))) p->required |= 1u << i;
-        for (unsigned i = 0; i < REQUIRED_OSD; i++) if (r == HDD_INSTALL_LINUX_PARTITIONS && !strncmp(relative, "osd100/", 7) &&
-            !strcmp(relative + 7, hddInstallOsdFiles[i]) && entry->type == '0' && entry->size) p->required |= 1u << (i + REQUIRED_PATHS);
         /* These are installed separately from the commit-pinned repository,
          * and configs are generated from this install's actual paths. */
         if (entry->type != '5' && (r == HDD_INSTALL_LINUX_PARTITIONS || r == HDD_INSTALL_LINUX_PARTITIONS + 1) && !strncmp(relative, "osdmenu/", 8)) return -EINVAL;
@@ -301,11 +328,17 @@ static int readArchive(void *context, uint32_t offset, void *bytes, unsigned siz
 {
     Payload *p = context;
     unsigned done = 0;
-    if (genLseek(p->input, offset, SEEK_SET) != offset) return -EIO;
+    if (p->input_offset != offset) {
+        int64_t position = genLseek(p->input, offset, SEEK_SET);
+        if (position < 0) return position;
+        if (position != offset) return -EIO;
+        p->input_offset = offset;
+    }
     while (done < size) {
         int n = genRead(p->input, (unsigned char *)bytes + done, size - done);
         if (n <= 0 || (unsigned)n > size - done) return n < 0 ? n : -EIO;
         done += n;
+        p->input_offset += n;
     }
     if (p->archive_total) {
         uint64_t completed = p->archive_done + offset + size;
@@ -329,6 +362,7 @@ static int archives(Payload *p)
         if (snprintf(p->archive_path, sizeof(p->archive_path), "%s/%s", p->in->stage, name) >= (int)sizeof(p->archive_path))
             return -ENAMETOOLONG;
         p->archive = i; p->route = -1; p->current[0] = 0; p->entry_finished = 0;
+        p->input_offset = 0;
         p->input = genOpen(p->archive_path, FIO_O_RDONLY);
         if (p->input < 0) {
             snprintf(p->in->error, sizeof(p->in->error), "Could not open %s (error %d).", name, p->input);

@@ -64,7 +64,28 @@ static int fileXioDevctl(const char *dev,int cmd,void *arg,unsigned n,void *out,
  unsigned char *p=out;memset(p,0,512);memcpy(p+3,"EXFAT   ",8);
  put32(p+64,actual.exfat_start);put32(p+72,actual.exfat_sectors);put32(p+100,actual.serial+wrong_serial);return 0;
 }
-static int fileXioGetStat(const char *path,iox_stat_t*st){(void)path;(void)st;return -ENOENT;}
+static const HddInstall *disk_layout;
+static unsigned launcher_mb;
+static int fileXioGetStat(const char *path, iox_stat_t *st) {
+ const char *const linux[] = {"__linux.1", "__linux.2", "__linux.4", "__linux.5", "__linux.6",
+     "__linux.7", "__linux.9", "__linux.8", "__linux.3", "__linux.10"};
+ assert(!strncmp(path, "hdd0:", 5));
+ if (!disk_layout) return -ENOENT;
+ const char *name = path + 5;
+ for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
+  if (strcmp(name, linux[i])) continue;
+  *st = (iox_stat_t){.mode = i == 1 ? 0x82 : 0x83, .private_5 = disk_layout->linux[i].start,
+                    .size = disk_layout->linux[i].sectors};
+  return 0;
+ }
+ if (!strcmp(name, "__contents"))
+  *st = (iox_stat_t){.mode = 0x100, .private_5 = 2048, .size = disk_layout->contents_mb * 2048};
+ else if (!strcmp(name, "PP.APP_WLE-R3Z") || !strcmp(name, "PP.SYS_R3CONFIGURATOR") || !strcmp(name, "PP.LAUNCHER"))
+  *st = (iox_stat_t){.mode = 0x100, .private_5 = 2048, .size = launcher_mb * 2048};
+ else
+  return -ENOENT;
+ return 0;
+}
 int hddGetApaCapacity(uint32_t *limit){*limit=actual.kind==HDD_FORMAT_APA_JAIL?actual.apa_sectors:actual.sectors;return 0;}
 int hddInstallFindStage(HddInstall *in){assert(!strcmp(in->stage,expected_stage));return in->owned&&!wrong_owner?0:-ENOENT;}
 int hddInstallLoadCa(HddInstall *in){assert(mounted==!in->stage_on_ata&&!strncmp(in->ca_path,expected_stage,strlen(expected_stage)));assert(strstr(in->ca_path,"/INSTALL_CA.PEM"));in->ca_data=malloc(2);in->ca_size=2;return 0;}
@@ -141,6 +162,47 @@ int main(int argc,char **argv){
   hddInstallRelease(&loaded);
   assert(!hddInstallResumeRemove(&in)&&synced==sync_count&&flushes==flush_count+3);
   assert(!available(1)&&hddInstallResumeLoad(&loaded,&plan,&sequence)==-ENOENT);
+ }
+ /* Applied PSBBN journals must resume on both current and legacy launchers. */
+ {
+  HddInstall in = {0}, loaded = {0};
+  HddFormatPlan plan;
+  unsigned sequence;
+  original(&in, 1);
+  in.flags = HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_PSBBN;
+  in.music_mb = in.contents_mb = 1024;
+  in.ready = in.manifest_ready = 1;
+  memset(in.commit, 'a', 40);
+  strcpy(in.language.code, "eng");
+  strcpy(in.language.name, "English");
+  strcpy(in.archive_item, "fixture");
+  for (unsigned i = 0, start = 4096; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
+   unsigned mb = hddInstallPartitionMb(&in, i);
+   if (!mb) continue;
+   in.linux[i].start = start;
+   in.linux[i].sectors = mb * 2048;
+   start += in.linux[i].sectors;
+  }
+  mounted = 1;
+  hddInstallResumeBegin(&in, &actual, 108);
+  assert(!hddInstallResumeSave(&in));
+  in.applied = 1;
+  assert(!hddInstallResumeSave(&in));
+  hddInstallResumeEnd();
+  mounted = 0;
+  disk_layout = &in;
+
+  const unsigned sizes[] = {HDD_INSTALL_APP_MB, 128, 16};
+  for (unsigned i = 0; i < sizeof(sizes) / sizeof(*sizes); i++) {
+   launcher_mb = sizes[i];
+   assert(!hddInstallResumeLoad(&loaded, &plan, &sequence));
+   assert(loaded.applied == (i < 2) && sequence == (i < 2 ? 110u : 109u));
+   hddInstallRelease(&loaded);
+  }
+  disk_layout = NULL;
+  mounted = 1;
+  assert(!hddInstallResumeRemove(&in));
+  mounted = 0;
  }
  HddInstall in={0},out={0};HddFormatPlan p;unsigned seq;
  unsigned char buffer[HDD_INSTALL_RESUME_MAX],copy[HDD_INSTALL_RESUME_MAX];

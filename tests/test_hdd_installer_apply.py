@@ -275,7 +275,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
     assets = [('OSDMBR.XLF', b'\x01\x00\x00\x04' + bytes(508)), ('hosdmenu.elf', b'ELF fixture'),
               ('APP_WLE-R3Z.psu', psu('APP_WLE-R3Z','WLE-R3Z.ELF')),
               ('SYS_R3CONFIGURATOR.psu', psu('SYS_R3CONFIGURATOR','r3configurator.elf')),
-              ('extras.zip', extra.getvalue()), ('version.txt', b'fixture'),
+              ('extras.zip', extra.getvalue()), None,  # Retired asset slot.
               ('system.tar.gz', b'preflight fixture'), ('language.tar.gz', b'preflight fixture'),
               ('APP_WLER3Z.png', b'jacket fixture'), ('SYS_R3CONFIG.png', b'jacket fixture'), ('PS2Linux.tar.gz', b'linux preflight fixture'), ('ps2-linux-ntsc', b'new NTSC kernel'), ('ps2-linux-vga', b'new VGA kernel')]
     elf = bytearray(120); elf[:6] = b'\x7fELF\x01\x01'; elf[18] = 8
@@ -302,7 +302,10 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
         if flags & 8: (work / '__system/p2lboot').mkdir()
         (stage / 'owner.bin').write_bytes(bytes(20))
         manifest = []
-        for i, (name, data) in enumerate(assets):
+        for i, asset in enumerate(assets):
+            if asset is None:
+                continue
+            name, data = asset
             (stage / name).write_bytes(data)
             prefix = b'' if i in (4,6,7,10) else b'blob ' + str(len(data)).encode() + b'\0'
             manifest.append(f'{i} {len(data)} {hashlib.sha1(prefix+data).hexdigest()}\n')
@@ -380,6 +383,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
             else:
                 bios.touch()
         subprocess.run([str(d / 'test'),str(work),str(flags),failure,str(launcher),str(ata)],check=True,timeout=20)
+        assert not (work / '__system/osdmenu/version.txt').exists()
         if failure == 'partial-output':
             assert (osd / 'OSDSYS_A.XLF').read_bytes() == b'old osd'
             assert (work / '__system/kernel').read_bytes() == b'old kernel'
