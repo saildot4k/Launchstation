@@ -4,11 +4,14 @@
 #include <string.h>
 #include <zlib.h>
 
+#define INPUT_SIZE (128u * 1024)
+#define INPUT_ALIGNMENT 64u
+
 typedef struct {
     const InstallArchiveIo *io;
     uint32_t size, offset, expanded;
     z_stream z;
-    unsigned char input[32768], output[32768];
+    unsigned char input[INPUT_SIZE + INPUT_ALIGNMENT - 1], output[32768];
     unsigned pos, count;
     int ended;
 } Reader;
@@ -17,11 +20,14 @@ static int fill(Reader *r)
     int ret;
     if (r->ended) return 0;
     if (!r->z.avail_in && r->offset < r->size) {
+        /* FileXio can DMA a full, aligned read without copying the ends. */
+        uintptr_t address = (uintptr_t)r->input + INPUT_ALIGNMENT - 1;
+        unsigned char *input = (unsigned char *)(address & ~(uintptr_t)(INPUT_ALIGNMENT - 1));
         unsigned n = r->size - r->offset;
-        if (n > sizeof(r->input)) n = sizeof(r->input);
-        ret = r->io->read(r->io->context, r->offset, r->input, n);
+        if (n > INPUT_SIZE) n = INPUT_SIZE;
+        ret = r->io->read(r->io->context, r->offset, input, n);
         if (ret < 0) return ret;
-        r->offset += n; r->z.next_in = r->input; r->z.avail_in = n;
+        r->offset += n; r->z.next_in = input; r->z.avail_in = n;
     }
     r->z.next_out = r->output; r->z.avail_out = sizeof(r->output);
     ret = inflate(&r->z, Z_NO_FLUSH);

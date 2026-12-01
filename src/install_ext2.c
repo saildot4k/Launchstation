@@ -2,6 +2,7 @@
  * Fixed 4 KiB blocks, 128-byte inodes, revision 1 with no optional features.
  * This is an installer sink, not a general filesystem driver. */
 #include "install_ext2.h"
+#include "hdd_format_rpc.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,16 +13,23 @@
 #define META 260u
 #define CACHE 32
 #define BLOOM 65536u
-#define DATA_BATCH 8u /* 32 KiB, within the existing 64-sector raw RPC. */
+#define DATA_BATCH (HDD_FORMAT_CHUNK / (BS / 512u))
 static uint16_t r16(const unsigned char *p) { return p[0] | (uint16_t)p[1] << 8; }
 static uint32_t r32(const unsigned char *p) { return r16(p) | (uint32_t)r16(p + 2) << 16; }
 static void w16(unsigned char *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
 static void w32(unsigned char *p, uint32_t v) { w16(p, v); w16(p + 2, v >> 16); }
+typedef struct {
+    uint32_t block;
+    int dirty;
+    unsigned char data[BS];
+} IndirectBlock;
+
 struct InstallExt2 {
     HddFormatIo io;
     uint32_t start, blocks, groups, serial, freeblocks, freeinodes;
     unsigned char *gdt, *bloom;
     unsigned char bb[BS], ib[BS], it[BS], file[BS], inode[128];
+    IndirectBlock indirect[2];
     unsigned char pending[DATA_BATCH * BS];
     uint32_t pending_block;
     unsigned pending_count;
@@ -146,9 +154,46 @@ static int release(InstallExt2 *f, int inode, uint32_t value)
     if (inode) { f->ibdirty = 1; f->freeinodes++; } else { f->bbdirty = 1; f->freeblocks++; }
     return 0;
 }
+static int flushIndirect(InstallExt2 *f, IndirectBlock *entry)
+{
+    if (!entry->dirty) return 0;
+    int ret = flushData(f);
+    if (ret >= 0) ret = writeBlock(f, entry->block, entry->data);
+    if (ret < 0) { f->write_error = ret; return ret; }
+    entry->dirty = 0;
+    return 0;
+}
+
+static int loadIndirect(InstallExt2 *f, IndirectBlock *entry, uint32_t block, int initialize)
+{
+    if (entry->block != block) {
+        int ret = flushIndirect(f, entry);
+        if (ret < 0) return ret;
+        if (!initialize) {
+            ret = readBlock(f, block, entry->data);
+            if (ret < 0) return ret;
+        }
+        entry->block = block;
+    }
+    if (initialize) {
+        memset(entry->data, 0, BS);
+        entry->dirty = 1;
+    }
+    return 0;
+}
+
+static int newIndirect(InstallExt2 *f, IndirectBlock *entry, uint32_t block)
+{
+    if (entry) return loadIndirect(f, entry, block, 1);
+    unsigned char zero[BS] = {0};
+    return writeBlock(f, block, zero);
+}
+
 static int mapped(InstallExt2 *f, unsigned char *ino, uint32_t index, int create, uint32_t *block)
 {
-    unsigned char indirect[BS];
+    /* Only the unlinked file being written can defer pointer block writes. */
+    IndirectBlock *cache = ino == f->inode ? f->indirect : NULL;
+    unsigned char scratch[BS];
     unsigned levels, slot;
     uint32_t b, offsets[2];
     int ret;
@@ -158,21 +203,30 @@ static int mapped(InstallExt2 *f, unsigned char *ino, uint32_t index, int create
     b = r32(ino + 40 + slot * 4);
     if (!b && create) {
         ret = alloc(f, 0, &b); if (ret < 0) return ret;
-        if (levels) { memset(indirect, 0, BS); ret = writeBlock(f, b, indirect); if (ret < 0) return ret; }
+        if (levels) {
+            ret = newIndirect(f, cache, b);
+            if (ret < 0) return ret;
+        }
         w32(ino + 40 + slot * 4, b); w32(ino + 28, r32(ino + 28) + 8);
     }
     for (unsigned level = 0; b && level < levels; level++) {
-        uint32_t next;
-        ret = readBlock(f, b, indirect); if (ret < 0) return ret;
-        next = r32(indirect + offsets[level] * 4);
+        IndirectBlock *entry = cache ? &cache[level] : NULL;
+        unsigned char *indirect = entry ? entry->data : scratch;
+        ret = entry ? loadIndirect(f, entry, b, 0) : readBlock(f, b, indirect);
+        if (ret < 0) return ret;
+        uint32_t next = r32(indirect + offsets[level] * 4);
         if (!next && create) {
             ret = alloc(f, 0, &next); if (ret < 0) return ret;
             if (level + 1 < levels) {
-                unsigned char zero[BS] = {0};
-                ret = writeBlock(f, next, zero); if (ret < 0) return ret;
+                ret = newIndirect(f, cache ? &cache[level + 1] : NULL, next);
+                if (ret < 0) return ret;
             }
             w32(indirect + offsets[level] * 4, next);
-            ret = writeBlock(f, b, indirect); if (ret < 0) return ret;
+            if (entry) entry->dirty = 1;
+            else {
+                ret = writeBlock(f, b, indirect);
+                if (ret < 0) return ret;
+            }
             w32(ino + 28, r32(ino + 28) + 8);
         }
         b = next;
@@ -409,14 +463,16 @@ int installExt2Data(InstallExt2 *f, const void *data, unsigned size)
 {
     const unsigned char *p = data;
     if (!f || !f->active || size > f->size - f->position) return -EINVAL;
+    if (f->write_error) return f->write_error;
     while (size) {
         unsigned offset = f->position % BS, n = BS - offset;
         uint32_t b; int ret;
         if (n > size) n = size;
         memcpy(f->file + offset, p, n); p += n; size -= n; f->position += n;
         if (offset + n == BS || f->position == f->size) {
-            ret = mapped(f, f->inode, (f->position - 1) / BS, 1, &b); if (ret < 0) return ret;
-            ret = queueData(f, b); if (ret < 0) return ret;
+            ret = mapped(f, f->inode, (f->position - 1) / BS, 1, &b);
+            if (ret >= 0) ret = queueData(f, b);
+            if (ret < 0) { f->write_error = ret; return ret; }
             memset(f->file, 0, BS);
         }
     }
@@ -428,6 +484,12 @@ int installExt2End(InstallExt2 *f)
     if (!f || !f->active) return 0;
     if (f->position != f->size) return -EINVAL;
     ret = flushData(f); if (ret < 0) return ret;
+    /* Write the data and indirect blocks before exposing the new inode. */
+    for (unsigned i = 2; i > 0; i--) {
+        ret = flushIndirect(f, &f->indirect[i - 1]);
+        if (ret < 0) return ret;
+        f->indirect[i - 1].block = 0;
+    }
     ret = getInode(f, f->ino, f->inode, 1); if (ret < 0) return ret;
     ret = flushInodes(f); if (ret < 0) return ret;
     ret = linkEntry(f, f->file_path, f->file_dir, f->ino, f->previous_ino);
