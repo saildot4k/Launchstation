@@ -49,14 +49,18 @@ class Disk:
         self.size = mib * 1024 * 1024
         os.ftruncate(self.fd, self.size)
         self.fail = False
+        self.fail_write = None
+        self.reads = 0
         self.writes = None
         def read(_, lba, n, target):
+            self.reads += 1
             if self.fail or (lba + n) * 512 > self.size: return -errno.EIO
             data = os.pread(self.fd, n * 512, lba * 512)
             if len(data) != n * 512: return -errno.EIO
             c.memmove(target, data, len(data)); return 0
         def write(_, lba, n, data):
             if self.fail or (lba + n) * 512 > self.size: return -errno.EIO
+            if self.fail_write and self.fail_write(lba, n): return -errno.EIO
             payload = c.string_at(data, n * 512)
             if self.writes is not None: self.writes.append((lba, n, payload))
             return 0 if os.pwrite(self.fd, payload, lba * 512) == n * 512 else -errno.EIO
@@ -167,28 +171,65 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
     lib.installExt2Free(fs); disk.close()
     if shutil.which('e2fsck'):
         subprocess.run(['e2fsck', '-fn', str(d / 'batches.img')], check=True, capture_output=True)
-    disk = Disk(d / 'batch-failure.img', 128); fs = c.c_void_p()
+    # Cross both indirection boundaries and evict the first doubly indirect
+    # leaf. Odd-sized chunks exercise the writer independently of tar batching.
+    image = d / 'indirect.img'
+    disk = Disk(image, 128); fs = c.c_void_p()
     assert lib.installExt2Create(c.byref(fs), c.byref(disk.io), 0, disk.size // 512, 1) == 0
-    e = Entry(name=b'payload', type=b'0', size=3, mode=0o644)
+    size = (12 + 2 * 1024) * 4096 + 137
+    content = (bytes(range(251)) * ((size + 250) // 251))[:size]
+    e = Entry(name=b'large', type=b'0', size=size, mode=0o644)
     assert lib.installExt2Begin(fs, c.byref(e)) == 0
-    assert lib.installExt2Data(fs, b'old', e.size) == 0
+    reads_before = disk.reads
+    disk.writes = []
+    for offset in range(0, size, 73017):
+        chunk = content[offset:offset + 73017]
+        assert lib.installExt2Data(fs, chunk, len(chunk)) == 0
     assert lib.installExt2End(fs) == 0
-    root_inode = os.pread(disk.fd, 128, 4 * 4096 + 128)
-    root_dir = int.from_bytes(root_inode[40:44], 'little') * 4096
-    original_entries = os.pread(disk.fd, 4096, root_dir)
-    assert b'payload' in original_entries
-    e.size = 32768
-    assert lib.installExt2Begin(fs, c.byref(e)) == 0
-    assert lib.installExt2Data(fs, b'Z' * e.size, e.size) == 0
-    disk.fail = True
-    assert lib.installExt2End(fs) == -errno.EIO and lib.installExt2Finish(fs) < 0
-    assert os.pread(disk.fd, 2, 1024 + 58) == b'\x02\x00'  # Never marked clean.
-    assert os.pread(disk.fd, 4096, root_dir) == original_entries
+    assert disk.reads - reads_before <= 4
+    assert len(disk.writes) <= (size + 32767) // 32768 + 12
+    assert lib.installExt2Finish(fs) == 0
     lib.installExt2Free(fs); disk.close()
+    if shutil.which('e2fsck'):
+        subprocess.run(['e2fsck', '-fn', str(image)], check=True, capture_output=True)
     if shutil.which('debugfs'):
-        original = subprocess.run(['debugfs', '-R', 'cat payload', str(d / 'batch-failure.img')], check=True, capture_output=True)
-        assert original.stdout == b'old'
-    print('PASS: 32 KiB ext2 batches, zero-padded tails and failed replacements preserve directory entries')
+        extracted = subprocess.run(['debugfs', '-R', 'cat large', str(image)], check=True, capture_output=True)
+        assert extracted.stdout == content
+
+    for fail_map in (False, True):
+        image = d / ('indirect-failure.img' if fail_map else 'batch-failure.img')
+        disk = Disk(image, 128); fs = c.c_void_p()
+        assert lib.installExt2Create(c.byref(fs), c.byref(disk.io), 0, disk.size // 512, 1) == 0
+        e = Entry(name=b'payload', type=b'0', size=3, mode=0o644)
+        assert lib.installExt2Begin(fs, c.byref(e)) == 0
+        assert lib.installExt2Data(fs, b'old', e.size) == 0
+        assert lib.installExt2End(fs) == 0
+        root_inode = os.pread(disk.fd, 128, 4 * 4096 + 128)
+        root_dir = int.from_bytes(root_inode[40:44], 'little') * 4096
+        original_entries = os.pread(disk.fd, 4096, root_dir)
+        assert b'payload' in original_entries
+        e.size = 15 * 4096 if fail_map else 32768
+        assert lib.installExt2Begin(fs, c.byref(e)) == 0
+        assert lib.installExt2Data(fs, b'Z' * e.size, e.size) == 0
+        disk.writes = []
+        if fail_map:
+            # Let the last three payload blocks reach disk before failing
+            # the single-block write of the indirect map.
+            disk.fail_write = lambda _, n: n == 8
+        else:
+            disk.fail = True
+        assert lib.installExt2End(fs) == -errno.EIO
+        assert [n for _, n, _ in disk.writes] == ([24] if fail_map else [])
+        disk.fail = False
+        disk.fail_write = None
+        assert lib.installExt2End(fs) == -errno.EIO and lib.installExt2Finish(fs) < 0
+        assert os.pread(disk.fd, 2, 1024 + 58) == b'\x02\x00'  # Never marked clean.
+        assert os.pread(disk.fd, 4096, root_dir) == original_entries
+        lib.installExt2Free(fs); disk.close()
+        if shutil.which('debugfs'):
+            original = subprocess.run(['debugfs', '-R', 'cat payload', str(image)], check=True, capture_output=True)
+            assert original.stdout == b'old'
+    print('PASS: 32 KiB ext2 batches, bounded indirect block I/O, exact file bytes and failed replacements preserve directory entries')
 
     # Both archive formats: exact payload, CRC failures, traversal and truncated input.
     out = io.BytesIO()
