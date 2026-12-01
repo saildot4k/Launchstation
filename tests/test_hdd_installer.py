@@ -315,11 +315,16 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
     for payload in (valid[:-8], bytes(damaged), valid + b'junk', tar([('../escape', '0', b'x')]),
                     tar([('/absolute', '0', b'x')]), tar([('escape', '1', '../target')])):
         assert extract(payload, discard) < 0
-    raw = gzip.decompress(tar([('multi', '0', bytes(range(256)) * 128)]))
-    for split in (513, 32768 - 23):
+    raw = gzip.decompress(tar([('multi', '0', bytes(range(256)) * 768)]))
+    input_size = 128 * 1024
+    for split in (513, input_size - 100, input_size + 513):
         first = gzip.compress(raw[:split], compresslevel=0, mtime=0)
-        if split != 513:
-            assert len(first) == 32768
+        if split == input_size - 100:
+            # End a gzip member exactly where the reader refills.
+            comment_size = input_size - len(first)
+            assert comment_size > 0
+            first = first[:3] + b'\x10' + first[4:10] + b'x' * (comment_size - 1) + b'\0' + first[10:]
+            assert len(first) == input_size
         second = gzip.compress(raw[split:], mtime=0)
         assert extract(first + second, discard) == 0
         second_crc = bytearray(second)
