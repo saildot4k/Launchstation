@@ -37,7 +37,7 @@ static int transfer(HddFormatPacket *p, unsigned int lba, unsigned int count, in
     if (!installing)
         return ata_device_sector_io(0, p->data, lba, count, dir) ? -EIO : 0;
     /* Borrow the last two reserved header words; keep the DMA payload aligned
-     * and avoid allocating another 32 KiB buffer on the IOP. */
+     * and reuse the RPC buffer for ATA DMA. */
     memcpy(arg, &lba, 4); memcpy(arg + 4, &count, 4);
     hddRawTraceMark(trace, HDD_RAW_HDD_DEVCTL);
     return iomanX_devctl("hdd0:", dir == ATA_DIR_READ ? HDIOC_READSECTOR : HDIOC_WRITESECTOR,

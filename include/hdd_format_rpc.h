@@ -6,7 +6,7 @@
 
 /* Private formatter service; no changes to the APA/ATA driver ABI. */
 #define HDD_FORMAT_RPC 0x4c53464d
-#define HDD_FORMAT_CHUNK 64
+#define HDD_FORMAT_CHUNK 128u /* 64 KiB of 512-byte sectors. */
 enum { HF_BEGIN = 1, HF_READ, HF_WRITE, HF_ZERO, HF_FLUSH, HF_FINISH, HF_INSTALL_BEGIN };
 /* Optional driver diagnostic carried in the existing RPC header. */
 #define HDD_ATA_DIAG_LIBRARY "lsatdbg"
