@@ -138,13 +138,17 @@ int dashHddInstallPrepare(HddInstall *in)
             labels[i] = choices.languages[i].name;
             if (!strcmp(choices.languages[i].code, "eng")) initial = i;
         }
+        hddInstallLogPauseElapsed(1);
         selected = dashModalSelect(dashHddInstallChoiceTitle(in, HDD_CHOICE_LANGUAGE, "PSBBN language", title, sizeof(title)), labels, choices.count, initial);
+        hddInstallLogPauseElapsed(0);
         if (selected < 0) { hddInstallRelease(in); return -ECANCELED; }
         in->language = choices.languages[selected];
         hddInstallLog("PSBBN language: %s (%s); repository %.7s", in->language.name, in->language.code, in->commit);
         static const char *const temp_locations[] = {HDD_INSTALL_PFS_TEMP, HDD_INSTALL_ATA_TEMP};
+        hddInstallLogPauseElapsed(1);
         selected = dashModalSelect(dashHddInstallChoiceTitle(in, HDD_CHOICE_TEMP, "Download temp location", title, sizeof(title)),
                                    temp_locations, 2, 0);
+        hddInstallLogPauseElapsed(0);
         if (selected < 0) { hddInstallRelease(in); return -ECANCELED; }
         in->stage_on_ata = selected == 1;
     }

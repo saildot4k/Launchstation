@@ -156,6 +156,8 @@ typedef struct {
 } HddInstallLogSnapshot;
 void hddInstallLogStart(void);
 void hddInstallLogStop(void);
+/* Exclude time spent in a prompt from the displayed elapsed time. */
+void hddInstallLogPauseElapsed(int paused);
 int hddInstallLogEnabled(void);
 void hddInstallLog(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void hddInstallLogResult(int result);
