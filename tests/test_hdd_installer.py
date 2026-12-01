@@ -150,7 +150,9 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
     disk = Disk(d / 'batches.img', 128); fs = c.c_void_p()
     assert lib.installExt2Create(c.byref(fs), c.byref(disk.io), 0, disk.size // 512, 1) == 0
     disk.writes = []
-    e = Entry(name=b'payload', type=b'0', size=32768 + 17, mode=0o644)
+    batch_bytes = 64 * 1024
+    direct_bytes = 12 * 4096
+    e = Entry(name=b'payload', type=b'0', size=direct_bytes + batch_bytes + 17, mode=0o644)
     assert lib.installExt2Begin(fs, c.byref(e)) == 0
     assert lib.installExt2Data(fs, b'Z' * e.size, e.size) == 0
     assert lib.installExt2Sync(fs) == -errno.EINVAL
@@ -160,8 +162,8 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
     writes_after_sync = len(disk.writes)
     assert lib.installExt2Sync(fs) == 0 and len(disk.writes) == writes_after_sync
     payload_writes = [w for w in disk.writes if w[2].startswith(b'Z' * 512)]
-    # One complete 32 KiB batch, followed by a zero-padded final block.
-    assert [(n, len(data)) for _, n, data in payload_writes] == [(64, 32768)]
+    # The indirect map splits the first twelve data blocks from the next run.
+    assert [(n, len(data)) for _, n, data in payload_writes] == [(96, direct_bytes), (128, batch_bytes)]
     tail = [w for w in disk.writes if w[2].startswith(b'Z' * 17 + b'\0')]
     assert len(tail) == 1 and tail[0][1] == 8 and tail[0][2] == b'Z' * 17 + bytes(4096 - 17)
     for lba, sectors, _ in payload_writes + tail:
@@ -187,7 +189,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
         assert lib.installExt2Data(fs, chunk, len(chunk)) == 0
     assert lib.installExt2End(fs) == 0
     assert disk.reads - reads_before <= 4
-    assert len(disk.writes) <= (size + 32767) // 32768 + 12
+    assert len(disk.writes) <= (size + batch_bytes - 1) // batch_bytes + 12
     assert lib.installExt2Finish(fs) == 0
     lib.installExt2Free(fs); disk.close()
     if shutil.which('e2fsck'):
@@ -229,7 +231,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
         if shutil.which('debugfs'):
             original = subprocess.run(['debugfs', '-R', 'cat payload', str(image)], check=True, capture_output=True)
             assert original.stdout == b'old'
-    print('PASS: 32 KiB ext2 batches, bounded indirect block I/O, exact file bytes and failed replacements preserve directory entries')
+    print('PASS: 64 KiB ext2 batches, bounded indirect block I/O, exact file bytes and failed replacements preserve directory entries')
 
     # Both archive formats: exact payload, CRC failures, traversal and truncated input.
     out = io.BytesIO()
@@ -313,11 +315,16 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
     for payload in (valid[:-8], bytes(damaged), valid + b'junk', tar([('../escape', '0', b'x')]),
                     tar([('/absolute', '0', b'x')]), tar([('escape', '1', '../target')])):
         assert extract(payload, discard) < 0
-    raw = gzip.decompress(tar([('multi', '0', bytes(range(256)) * 128)]))
-    for split in (513, 32768 - 23):
+    raw = gzip.decompress(tar([('multi', '0', bytes(range(256)) * 768)]))
+    input_size = 128 * 1024
+    for split in (513, input_size - 100, input_size + 513):
         first = gzip.compress(raw[:split], compresslevel=0, mtime=0)
-        if split != 513:
-            assert len(first) == 32768
+        if split == input_size - 100:
+            # End a gzip member exactly where the reader refills.
+            comment_size = input_size - len(first)
+            assert comment_size > 0
+            first = first[:3] + b'\x10' + first[4:10] + b'x' * (comment_size - 1) + b'\0' + first[10:]
+            assert len(first) == input_size
         second = gzip.compress(raw[split:], mtime=0)
         assert extract(first + second, discard) == 0
         second_crc = bytearray(second)

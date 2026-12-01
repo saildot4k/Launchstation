@@ -2,6 +2,7 @@
  * Fixed 4 KiB blocks, 128-byte inodes, revision 1 with no optional features.
  * This is an installer sink, not a general filesystem driver. */
 #include "install_ext2.h"
+#include "hdd_format_rpc.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +13,7 @@
 #define META 260u
 #define CACHE 32
 #define BLOOM 65536u
-#define DATA_BATCH 8u /* 32 KiB, within the existing 64-sector raw RPC. */
+#define DATA_BATCH (HDD_FORMAT_CHUNK / (BS / 512u))
 static uint16_t r16(const unsigned char *p) { return p[0] | (uint16_t)p[1] << 8; }
 static uint32_t r32(const unsigned char *p) { return r16(p) | (uint32_t)r16(p + 2) << 16; }
 static void w16(unsigned char *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }

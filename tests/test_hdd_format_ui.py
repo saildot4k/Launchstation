@@ -34,6 +34,8 @@ typedef struct { HddFormatPlan format_plan; HddInstall *installer; int format_st
 #define HDIOC_MAXSECTOR 7
 static int console_is_PSX, ftp, selected, reserve, total;
 static int confirms, cancel_confirm, loaded, load_error, jobs, started, job_error, queue_error;
+static int elapsed_paused;
+void hddInstallLogPauseElapsed(int paused) { assert(paused != elapsed_paused); elapsed_paused = paused; }
 static unsigned install_flags;
 static int temp_on_ata;
 static int downloads, installed, download_error, install_error, cache_kept;
@@ -63,7 +65,7 @@ static void dashModalMessage(int icon, const char *title, const char *body, cons
     assert(icon == DI_WARNING); if(detail) cache_kept++; messages++;
 }
 static int dashModalConfirm(const char *title, const char *body, const char *button, int danger) {
-    assert(title && body && button && danger == 1);
+    assert(title && body && button && danger == 1 && elapsed_paused);
     confirms++;
     assert(confirms == 2 && strstr(body,"Every partition") && !strcmp(button,"Format"));
     assert(!strcmp(title,"Are you sure?"));
@@ -75,7 +77,7 @@ static const char *reviewValue(const DashTableRow *rows,int count,const char *la
 }
 static int dashModalConfirmTable(const char *title,const DashTableRow *rows,int count,const char *button,int danger) {
     assert(strstr(title,"Review HDD format") && count>2 && count<=18 && !strcmp(button,"Continue") && danger==1);
-    assert(!strcmp(title,"Review HDD format"));
+    assert(!strcmp(title,"Review HDD format") && elapsed_paused);
     assert(!strcmp(rows[0].label,"Format")&&!strcmp(rows[1].label,"Drive Capacity"));
     if(selected!=HDD_FORMAT_EXFAT)assert(!strcmp(rows[2].label,"APA total space"));
     assert(!confirms);confirms++;
@@ -91,7 +93,7 @@ static int dashModalConfirmTable(const char *title,const DashTableRow *rows,int 
     return confirms!=cancel_confirm;
 }
 void dashHddInstallDebugBegin(HddInstall *in,const HddFormatPlan *p) { (void)in;(void)p; }
-void dashHddInstallDebugEnd(HddInstall *in,int ret) { (void)in;(void)ret; }
+void dashHddInstallDebugEnd(HddInstall *in,int ret) { (void)in;(void)ret; assert(!elapsed_paused); }
 void hddInstallLog(const char *format,...) { (void)format; }
 void hddInstallPhase(unsigned phase) { assert(phase==HDD_INSTALL_PHASE_FORMAT||phase==HDD_INSTALL_PHASE_DOWNLOAD); }
 int dashHddInstallChoose(HddInstall *in, int jail) { in->jail = jail; in->flags = install_flags; return 1; }
@@ -104,7 +106,7 @@ void hddInstallRelease(HddInstall *in) { (void)in; }
 void hddInstallCleanup(HddInstall *in) { in->stage[0] = 0; }
 static HddJob *jobNew(int operation) { HddJob *j = calloc(1, sizeof(HddJob)); j->op = operation; return j; }
 static void hddJobFree(HddJob *j) { freed++; free(j); }
-int hddFormatLoad(void) { assert(confirms == 2); loaded++; return load_error; }
+int hddFormatLoad(void) { assert(confirms == 2 && !elapsed_paused); loaded++; return load_error; }
 static void dashSoundShutdown(void) { assert(loaded); stopped++; }
 static int runJob(HddJob *j, const char *title, int cancelable) {
     assert(title && cancelable == 0);

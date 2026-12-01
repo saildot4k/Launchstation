@@ -10,10 +10,11 @@ static struct {
     char lines[HDD_INSTALL_LOG_ROWS][HDD_INSTALL_LOG_COLS];
     unsigned next, saved;
     u64 started, changed, stopped, io_started;
+    u64 paused_at, excluded;
     unsigned io_lba, io_count;
     int io_command, io_pending, io_result;
     char status[192], path[1024];
-    int done, total, disk_error, active;
+    int done, total, disk_error, active, elapsed_paused;
     unsigned phase, overall;
 } log_state;
 static int log_sema = -1;
@@ -38,6 +39,18 @@ void hddInstallLogStart(void)
     hddInstallLog("PSBBN DP installation started");
 }
 void hddInstallLogStop(void) { lock(); log_state.stopped = Timer(); log_state.active = 0; unlock(); }
+void hddInstallLogPauseElapsed(int paused)
+{
+    paused = !!paused;
+    lock();
+    if (log_state.active && paused != log_state.elapsed_paused) {
+        u64 now = Timer();
+        if (paused) log_state.paused_at = now;
+        else log_state.excluded += now - log_state.paused_at;
+        log_state.elapsed_paused = paused;
+    }
+    unlock();
+}
 void hddInstallLog(const char *format, ...)
 {
     char text[sizeof(log_state.path) + 128];
@@ -130,11 +143,13 @@ void hddInstallRawTrace(int command, uint32_t lba, unsigned count, int pending, 
 }
 void hddInstallLogSnapshot(HddInstallLogSnapshot *out)
 {
-    u64 now = Timer();
     lock();
+    u64 now = Timer();
+    u64 elapsed_end = log_state.active ? now : log_state.stopped;
+    if (log_state.elapsed_paused) elapsed_end = log_state.paused_at;
     out->next = log_state.next;
     out->first = out->next > HDD_INSTALL_LOG_ROWS ? out->next - HDD_INSTALL_LOG_ROWS : 0;
-    out->elapsed = (log_state.active ? now : log_state.stopped) - log_state.started;
+    out->elapsed = elapsed_end - log_state.started - log_state.excluded;
     out->idle = now - log_state.changed;
     out->io[0] = 0;
     if (log_state.io_command) {

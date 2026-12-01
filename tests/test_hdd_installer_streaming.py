@@ -58,7 +58,7 @@ int DelayThread(int usec){
  assert(usec==1000&&hddInstallCancelState()==HDD_INSTALL_PAUSED);
  pauses++;hddInstallCancelRespond(1);return 0;
 }
-static unsigned archive_offset, archive_log_lines, archive_log_flushes, raw_flushes;
+static unsigned archive_offset, archive_log_lines, archive_log_flushes, raw_flushes, full_archive_reads;
 static int archive_fd=-1;
 struct InstallExt2 {unsigned entries, route;};
 int installExt2Create(InstallExt2 **out,const HddFormatIo *io,uint32_t a,uint32_t b,uint32_t serial){
@@ -123,7 +123,11 @@ static int genOpen(const char *p,int flags){
  return fd;
 }
 static int genRead(int fd,void *p,unsigned n){
- if(fd==archive_fd&&n>4093)n=4093;
+ if(fd==archive_fd){
+  assert(n<=128*1024);
+  if(n==128*1024){assert(!((uintptr_t)p&63)&&!(archive_offset%(128*1024)));full_archive_reads++;}
+  if(n>4093)n=4093;
+ }
  int r=read(fd,p,n);if(r>0&&fd==archive_fd)archive_offset+=r;return r<0?-errno:r;
 }
 static int genWrite(int fd,void *p,unsigned n){int r=write(fd,p,n);return r<0?-errno:r;}
@@ -194,6 +198,7 @@ int main(int argc,char **argv){
  }
  if(scenario==13||scenario==14){
   assert(!ret&&finished==created&&config_writes==1&&archive_opens==2&&entries>6000&&settings.populated);
+  assert(full_archive_reads==settings.sizes[HI_SYSTEM]/(128*1024)&&full_archive_reads>1);
  }
  else if(scenario==0||scenario==5){assert(!ret&&finished==created&&config_writes==1&&archive_opens==(linux?3u:2u)&&destinations>=6&&linux1==2&&linux4==2);}
  else{
