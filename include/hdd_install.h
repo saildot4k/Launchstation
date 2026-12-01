@@ -62,6 +62,12 @@ typedef struct {
     int stage_on_ata; /* Recovered from the checkpoint's directory on resume. */
 } HddInstall;
 
+static inline int hddInstallPfsSizeMatches(unsigned mb, uint32_t sectors)
+{
+    /* Older installs used 128 MiB for launcher partitions. */
+    return sectors == mb * 2048u || (mb == HDD_INSTALL_APP_MB && sectors == 128u * 2048);
+}
+
 unsigned hddInstallPartitionMb(const HddInstall *install, unsigned index);
 /* Minimum additional APA allocation in MiB beyond the standard system partitions,
  * including allocator alignment, apps and explicitly reserved free space. */

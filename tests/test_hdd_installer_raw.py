@@ -130,9 +130,14 @@ trace = r'''
 static HddFormatPacket packet;
 static int client, fail, lines, observed;
 static char log_lines[8][128];
-static unsigned int iop_trace;
-#define SUB_VIRT_MEM ((uintptr_t)&iop_trace-4u)
-static const volatile unsigned int *raw_trace_word;
+static unsigned int iop_trace, smem_reads;
+static unsigned int smem_read(void *address, void *buffer, unsigned int size) {
+    assert((uintptr_t)address == 4 && size == sizeof(iop_trace));
+    memcpy(buffer, &iop_trace, size);
+    smem_reads++;
+    return size;
+}
+static volatile unsigned int raw_trace_address;
 static volatile unsigned int raw_trace_request;
 static unsigned int raw_trace_sequence;
 const char *hddFormatRawStage(void);
@@ -168,8 +173,8 @@ trace += ee[ee.index('static const char *rawCommandName('):ee.index('int hddForm
 trace += ee[ee.index('static int call('):ee.index('static int readDisk(')]
 trace += r'''
 int main(void){
-    assert(!call(HF_INSTALL_BEGIN,0,0,64,64));
-    assert(!call(HF_WRITE,4620048,16,64+16*512,64)&&!lines);
+    assert(!call(HF_INSTALL_BEGIN,0,0,64,64) && smem_reads == 1);
+    assert(!call(HF_WRITE,4620048,16,64+16*512,64) && !lines && smem_reads == 3);
     fail=1;assert(call(HF_READ,4466144,8,64,64+8*512)==HDD_INSTALL_ATA_TIMEOUT);
     assert(lines==4&&strstr(log_lines[0],"raw read LBA=4466144 sectors=8"));
     assert(strstr(log_lines[1],"DMA completion")&&strstr(log_lines[1],"status=0x80 error=0x40"));
