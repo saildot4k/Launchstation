@@ -10,7 +10,7 @@ static const char *debug_fault_stage;
 const char *dashHddInstallChoiceTitle(const HddInstall *in, unsigned choice, const char *title, char *out, size_t size)
 {
     if (!(in->flags & HDD_INSTALL_PSBBN)) return title;
-    snprintf(out, size, "Choice %u of %u: %s", choice, (unsigned)HDD_CHOICE_TEMP, title);
+    snprintf(out, size, "Choice %u of %u: %s", choice, (unsigned)HDD_CHOICE_COUNT, title);
     return out;
 }
 
@@ -144,13 +144,6 @@ int dashHddInstallPrepare(HddInstall *in)
         if (selected < 0) { hddInstallRelease(in); return -ECANCELED; }
         in->language = choices.languages[selected];
         hddInstallLog("PSBBN language: %s (%s); repository %.7s", in->language.name, in->language.code, in->commit);
-        static const char *const temp_locations[] = {HDD_INSTALL_PFS_TEMP, HDD_INSTALL_ATA_TEMP};
-        hddInstallLogPauseElapsed(1);
-        selected = dashModalSelect(dashHddInstallChoiceTitle(in, HDD_CHOICE_TEMP, "Download temp location", title, sizeof(title)),
-                                   temp_locations, 2, 0);
-        hddInstallLogPauseElapsed(0);
-        if (selected < 0) { hddInstallRelease(in); return -ECANCELED; }
-        in->stage_on_ata = selected == 1;
     }
     hddInstallOverall(1, 1);
     return 1;
@@ -172,6 +165,7 @@ int dashHddInstallPrepareStorage(HddInstall *in)
     }
     hddInstallLog("Loading HDD/PFS modules");
     if (!loadHddModules()) return -ENODEV;
+    if (!in->resumed) in->stage_on_ata = in->jail;
     if (in->stage_on_ata) {
         snprintf(in->stage, sizeof(in->stage), "%s", HDD_INSTALL_ATA_TEMP);
         hddInstallLog("Installer cache: %s", HDD_INSTALL_ATA_TEMP);

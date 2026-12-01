@@ -1113,7 +1113,7 @@ static void actFormat(void)
 		       install.flags & HDD_INSTALL_HOSD ? "MBR and HOSDMenu" : install.flags & HDD_INSTALL_APPS ? "WLE-R3Z and R3CONFIGURATOR" : "No software, format only");
 		if (install.flags & HDD_INSTALL_PSBBN) {
 			REVIEW("PSBBN language", "%s", install.language.name);
-			REVIEW("Download temp location", "%s", install.stage_on_ata ? HDD_INSTALL_ATA_TEMP : HDD_INSTALL_PFS_TEMP);
+			REVIEW("Download temp location", "%s", HDD_INSTALL_ATA_TEMP);
 			REVIEW("Default game launcher", "%s", hddInstallGameName(install.game_launcher));
 			REVIEW("Music", "%u MiB", install.music_mb);
 			REVIEW("Contents", "%u MiB", install.contents_mb);

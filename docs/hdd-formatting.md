@@ -184,21 +184,19 @@ reload. No test opens a physical disk. PS2 hardware validation is still needed.
 Native HTTPS builds offer software installation as part of formatting. All
 application binaries, icons and system resources are downloaded; none are
 bundled in Launchstation. A working network connection is required. Launchstation
-uses its embedded HTTPS CA bundle unless `WLE-UPDATE-CA.PEM` is beside the ELF. After the two erase confirmations the HDD is
-formatted, then installer files are downloaded to `hdd0:__common:pfs:/tmp`
-for APA-Jail (mounted as `pfs2:/tmp`). Pure APA uses
-`hdd0:__common:pfs:/PSBBN_DP_TEMP` on the same temporary PFS mount.
-Archives stream from this cache directly into their final filesystems; no
-second uncompressed archive copy is staged. Metadata is fetched first, then
-free PFS zones are checked against the remaining downloads plus 4 MiB for
-metadata, logs and journals. Completed cached downloads are excluded. This
-test keeps the standard `__common` size: selections that do not fit report
-the required/free space instead of switching to exFAT or filling the partition.
-The `__contents` extraction target uses `pfs3:` so that the `__common` cache,
-log and checkpoints remain mounted on `pfs2:` throughout extraction.
-Installed APA-Jail apps and launcher runtimes still go to their configured
-`ata0:` destinations. Both filesystems still share the existing ATA backend;
-this change removes exFAT staging I/O, not the resident BDM/ATA modules.
+uses its embedded HTTPS CA bundle unless `WLE-UPDATE-CA.PEM` is beside the ELF.
+After the two erase confirmations, the installer formats the HDD. APA-Jail
+downloads installer files to `ata0:/tmp` automatically.
+Pure APA downloads to `hdd0:__common:pfs:/PSBBN_DP_TEMP`, mounted on `pfs2:`.
+The installer streams archives directly from the cache into their final
+filesystems. For PFS staging, it fetches metadata first and checks available
+space against the remaining downloads plus 4 MiB for metadata, logs and
+journals. Completed cached downloads are excluded from this check. If the
+downloads exceed the available space, the installer reports the required and
+available space. The `__contents` extraction target uses `pfs3:`, which keeps
+the cache mounted on `pfs2:` when resuming an older APA-Jail install staged in
+`__common`. Installed APA-Jail apps and launcher runtimes go to their configured
+`ata0:` destinations.
 No USB or MMCE download folder is needed. The CA bundle is held in EE memory
 before erasing and written to the new temporary folder, so it also works when
 the original CA file was on the formatted HDD. Use the matching release CA
@@ -260,7 +258,8 @@ to the lesser of 16 GiB and the driver's single-extent limit. The limits keep
 the PS2 Linux mapping to one validated APA extent per filesystem. Oversized
 combinations return to the size choices before any erase confirmation.
 The review is a borderless two-column table containing the format, capacity,
-software, language, default launcher, media/Linux sizes and future reserve.
+software, language, download location, default launcher, media/Linux sizes
+and future reserve.
 It uses 24-pixel rows and scrolls with Up/Down or Left/Right for a visible page
 when the current video mode cannot fit every row. The separate final erase
 confirmation remains.
@@ -462,9 +461,9 @@ an archive or switching destinations. Current file and raw I/O progress appear
 in the live view. Certificate contents, credentials, request headers and response
 bodies are excluded from the log.
 
-After the temporary folder exists, checkpoints append diagnostics to
-`hdd0:__common:pfs:/tmp/INSTALLER.LOG` for APA-Jail. Successful installs remove downloaded
-payloads but retain this log and its ownership marker. Failed installs retain
+For new APA-Jail installs, checkpoints append diagnostics to
+`ata0:/tmp/INSTALLER.LOG` after the temporary folder is created. Successful
+installs remove downloaded payloads and keep the log and its ownership marker. Failed installs retain
 the entire temporary folder. If the drive cannot write the log, the GUI reports
 the write error and keeps the latest 256 display lines in RAM. Before a log
 file can be created, diagnostics are available in the GUI only.
@@ -486,8 +485,8 @@ success-only completion rule.
 
 ### IOP preparation before PSBBN extraction
 
-After successful downloads/cache checks, the worker saves its checkpoint/log,
-unmounts `__common` staging and flushes the HDD. Before queueing the local
+After successful downloads/cache checks, the worker saves its checkpoint
+and log, unmounts staging if it uses `__common`, and flushes the HDD. Before queueing the local
 PSBBN installation job, the UI performs one normal IOP reboot and reloads the
 core/controller, HDD/PFS/ATA and raw-install services. It does not reload the
 download network stack; optional UDP debug networking is suppressed during
@@ -569,11 +568,11 @@ launcher and space choices. This action cannot format the drive. Cancellation
 and failed validation preserve the cache.
 
 Two alternating `RESUME0.BIN` / `RESUME1.BIN` files live in the owned
-staging folder in `__common`: `tmp` for APA-Jail, or `PSBBN_DP_TEMP` for
-pure APA. Resume detection, saved certificates and timeout retries all use
-these same PFS paths. Older ATA staging folders are not migrated or resumed
-by this test build; their contents are left alone.
-They contain a versioned little-endian record of the layout, owner, pinned
+staging folder. New APA-Jail installs use `ata0:/tmp` and pure APA installs use
+`hdd0:__common:pfs:/PSBBN_DP_TEMP`. Older APA-Jail installs staged in
+`hdd0:__common:pfs:/tmp` can resume there. Resume detection, saved certificates
+and timeout retries use the staging folder associated with the checkpoint.
+The journal files contain a versioned little-endian record of the layout, owner, pinned
 repository revision, selected software, metadata and completed operations.
 Records are bounded to 64 KiB and checked with CRC32. If a checkpoint write is
 interrupted, the previous valid record remains available. Completed payloads

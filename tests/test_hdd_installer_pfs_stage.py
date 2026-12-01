@@ -62,12 +62,13 @@ int main(void){
  char longpath[256];memset(longpath,'a',sizeof(longpath));memcpy(longpath,"scripts/assets/neutrino/",24);longpath[255]=0;
  assert(launcherStageName(longpath,name)==-ENAMETOOLONG);
  HddInstall in={.flags=7,.jail=1};
- assert(!dashHddInstallPrepareStorage(&in)&&!strcmp(in.stage,"pfs2:/tmp"));
+ assert(!dashHddInstallPrepareStorage(&in)&&in.stage_on_ata&&!strcmp(in.stage,"ata0:/tmp"));
+ assert(strstr(last_log,"ata0:/tmp"));
+ in.resumed=1;assert(!dashHddInstallPrepareStorage(&in)&&in.stage_on_ata&&!strcmp(in.stage,"ata0:/tmp"));
+ in.stage_on_ata=0;assert(!dashHddInstallPrepareStorage(&in)&&!in.stage_on_ata&&!strcmp(in.stage,"pfs2:/tmp"));
  assert(strstr(last_log,"hdd0:__common:pfs:/tmp"));
- in.jail=0;assert(!dashHddInstallPrepareStorage(&in)&&!strcmp(in.stage,"pfs2:/PSBBN_DP_TEMP"));
- in.jail=1;in.stage_on_ata=1;
- assert(!dashHddInstallPrepareStorage(&in)&&!strcmp(in.stage,"ata0:/tmp")&&strstr(last_log,"ata0:/tmp"));
- in.stage_on_ata=0;assert(!dashHddInstallPrepareStorage(&in));
+ HddInstall apa={.flags=HDD_INSTALL_HOSD|HDD_INSTALL_APPS};
+ assert(!dashHddInstallPrepareStorage(&apa)&&!apa.stage_on_ata&&!strcmp(apa.stage,"pfs2:/PSBBN_DP_TEMP"));
  network=0;assert(dashHddInstallPrepareStorage(&in)==-EIO&&strstr(in.error,"network failed"));network=1;
  hdd=0;assert(dashHddInstallPrepareStorage(&in)==-ENODEV);hdd=1;
  in.sizes[HI_SYSTEM]=300u*1024*1024;

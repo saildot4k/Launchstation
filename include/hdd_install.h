@@ -59,7 +59,7 @@ typedef struct {
     unsigned applied, populated, committed;
     unsigned apa_sectors;
     unsigned resumed;
-    int stage_on_ata; /* Recovered from the checkpoint's directory on resume. */
+    int stage_on_ata; /* APA-Jail default for new installs, checkpoint location on resume. */
 } HddInstall;
 
 static inline int hddInstallPfsSizeMatches(unsigned mb, uint32_t sectors)
@@ -74,7 +74,8 @@ unsigned hddInstallPartitionMb(const HddInstall *install, unsigned index);
 int hddInstallRequiredMb(const HddInstall *install, unsigned base_mb);
 int dashHddInstallConfigure(HddInstall *install, unsigned max_extent_mb);
 enum { HDD_CHOICE_LAUNCHER = 1, HDD_CHOICE_MUSIC, HDD_CHOICE_CONTENTS,
-       HDD_CHOICE_LINUX, HDD_CHOICE_RESERVE, HDD_CHOICE_LANGUAGE, HDD_CHOICE_TEMP };
+       HDD_CHOICE_LINUX, HDD_CHOICE_RESERVE, HDD_CHOICE_LANGUAGE,
+       HDD_CHOICE_COUNT = HDD_CHOICE_LANGUAGE };
 const char *dashHddInstallChoiceTitle(const HddInstall *install, unsigned choice, const char *title, char *out, size_t size);
 
 const char *hddInstallAssetPath(unsigned asset);
