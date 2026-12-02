@@ -23,7 +23,7 @@
 /* Keep legacy values for existing installation journals. */
 enum { HDD_GAME_OPL, HDD_GAME_NEUTRINO, HDD_GAME_RIPTOPL, HDD_GAME_RIPTOPL_NEUTRINO };
 typedef struct {
-    char path[192], hash[41];
+    char path[192], hash[41]; /* hash is reserved by the v1 journal. */
     uint32_t size;
 } HddInstallFile;
 typedef struct { char code[4], name[48]; } HddInstallLanguage;
@@ -41,7 +41,7 @@ typedef struct {
     char ca_path[1024];
     char error[256];
     uint32_t sizes[HDD_INSTALL_ASSETS];
-    char hashes[HDD_INSTALL_ASSETS][41];
+    char hashes[HDD_INSTALL_ASSETS][41]; /* Reserved by the v1 journal. */
     char archives[2][128];
     struct { uint32_t start, sectors; } linux[HDD_INSTALL_LINUX_PARTITIONS];
     unsigned char owner[20];
@@ -85,18 +85,19 @@ int hddInstallSelectedAsset(const HddInstall *install, unsigned asset);
 /* Read upstream language choices as data; never execute downloaded scripts. */
 int hddInstallLanguages(const char *script, const char *english, HddInstallLanguage *languages, unsigned capacity);
 int hddInstallArchiveItem(const char *script, char item[96]);
+int hddInstallLinuxArchiveItem(const char *script, char item[96]);
 int hddInstallLanguageChoices(HddInstall *install, HddInstallLanguage *languages, unsigned capacity);
 int hddInstallHex(const char *text, unsigned length);
 /* Strict, bounded JSON readers for authenticated upstream manifests. */
 int hddInstallCommit(const char *json, char commit[41]);
 int hddInstallAssetMetadata(const char *json, const char *name,
-                             char hash[41], uint32_t *size);
+                             uint32_t *size);
 int hddInstallArchiveMetadata(const char *json, const char *prefix,
-                              char name[128], char hash[41], uint32_t *size);
-int hddInstallDependencyMetadata(const char *json, char hash[41], uint32_t *size);
-int hddInstallLinuxMetadata(const char *json, char hash[41], uint32_t *size);
+                              char name[128], uint32_t *size);
+int hddInstallDependencyMetadata(const char *json, uint32_t *size);
+int hddInstallLinuxMetadata(const char *json, uint32_t *size);
 /* Bounded directory metadata; callback receives leaf names, never remote URLs. */
-int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, const char *, uint32_t, int), void *context);
+int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, uint32_t, int), void *context);
 const char *hddInstallGameName(unsigned launcher);
 const char *hddInstallGameElf(unsigned launcher);
 int hddInstallGameShortcut(const HddInstall *install, char *text, size_t capacity);

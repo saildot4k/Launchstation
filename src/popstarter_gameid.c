@@ -138,7 +138,7 @@ static int lineStartsWithBootKey(const char *line)
 	return (*p == '=' || *p == ' ' || *p == '\t');
 }
 
-static int parseSystemCnfBootGameID(const char *cnf, char *gameID, size_t gameID_len)
+int parsePs1DiscCnf(const char *cnf, char *gameID, size_t gameID_len)
 {
 	char boot_path[MAX_PATH];
 	const char *line;
@@ -203,7 +203,7 @@ static int buildVcdSystemCnfGameID(const char *path, char *gameID, size_t gameID
 
 	ret = 0;
 	if (readVcdSystemCnf(fd, cnf, sizeof(cnf)))
-		ret = parseSystemCnfBootGameID(cnf, gameID, gameID_len);
+		ret = parsePs1DiscCnf(cnf, gameID, gameID_len);
 	genClose(fd);
 
 	return ret;
@@ -247,7 +247,7 @@ int buildPs1ImageGameID(const PS1_IMAGE_READER *image, const char *fallback,
 		return 0;
 	gameID[0] = '\0';
 	if (readPs1SystemCnf(image, cnf, sizeof(cnf)) &&
-	    parseSystemCnfBootGameID(cnf, gameID, gameID_len))
+	    parsePs1DiscCnf(cnf, gameID, gameID_len))
 		return 1;
 	/* Require a real ISO filesystem before using timestamp/name fallbacks. */
 	if (!readPs1IsoPrimaryVolumeDescriptor(image, pvd))

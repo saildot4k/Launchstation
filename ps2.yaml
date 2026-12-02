@@ -348,6 +348,10 @@ targets:
       - src/hdd_filesystem.c
       - src/hdd_app.c
       - src/dash_hdd_app.c
+      - src/dash_cdvd_rip.c
+      - src/cdvd_rip_layout.c
+      - src/cdvd_hdl_install.c
+      - src/dash_game_mini.c
       - src/hdd_apa_boundary.c
       - src/hdd_format.c
       - src/hdd_format_recovery.c

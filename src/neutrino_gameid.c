@@ -169,7 +169,7 @@ static int parseIsoBootPath(const char *value, const char *end, char *gameID)
 	return 1;
 }
 
-static int parseIsoGameID(const char *cnf, char *gameID)
+int parseNeutrinoSystemCnf(const char *cnf, char *gameID)
 {
 	const char *line, *end, *value;
 
@@ -212,7 +212,7 @@ int prepareNeutrinoGameID(const char *iso_path, char *gameID, size_t gameID_len)
 	fd = openPathForRead(iso_path, NULL, 0);
 	if (fd < 0)
 		return 0;
-	result = readIsoSystemCnf(fd, cnf, sizeof(cnf)) && parseIsoGameID(cnf, gameID);
+	result = readIsoSystemCnf(fd, cnf, sizeof(cnf)) && parseNeutrinoSystemCnf(cnf, gameID);
 	genClose(fd);
 	return result;
 }

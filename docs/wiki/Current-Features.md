@@ -6,7 +6,7 @@ This guide reflects the four visible tabs implemented in `src/dash_main.c` and t
 | --- | --- | --- |
 | **Home** | Continue, pins, recents, favorites, nested Applications library and Last folder | `src/dash_home.c`, `src/dash_apps.c` |
 | **Files** | Direct persistent File Browser, remembered folder and selection across tabs; device roots | `src/dash_browser.c` |
-| **Tools** | Individual built-in utilities, USB unit diagnostics, Text Editor, HDD Manager, exploit installer, PS2Link/FTP | `src/dash_tools.c` |
+| **Tools** | Individual built-in utilities, CDVD Ripper, USB unit diagnostics, Text Editor, HDD Manager, exploit installer, PS2Link/FTP | `src/dash_tools.c` |
 | **Settings** | Appearance, app library folders, sound, input, launching, devices and backup/Drive options | `src/dash_settings.c` |
 
 **Navigation:** L1/R1 switches tabs. SELECT changes Grid/List/Carousel in Home's Applications library. The separate Apps and Devices internal screen constants are compatibility details, not extra visible top-level tabs.
@@ -26,6 +26,12 @@ The upstream R3Z four-mode layout is now available in the **classic** browser's 
 ## Files and app roots
 
 Default app scanning: `mc:/APPS`, `mc:/BOOT`, `mass:/APPS`, `mass:/BOOT`, each one subfolder deep. Adjust under Settings → Home & applications → Application library → Application folders. Other paths can still be browsed/launched from Files.
+
+**Tools → CDVD Ripper** reads PS2 game discs to ISO or an internal HDLoader partition and PS1 game discs to BIN/CUE or POPStarter VCD. ISO destinations exclude memory cards and USB. PS2 CDs with audio are saved as 2048-byte data sectors. PS1 track positions come from the disc table of contents.
+
+For a PS1 VCD, choose **ata0:/POPS/ (exFAT HDD)** to rip directly to the internal drive. Launchstation creates the `POPS` folder if needed. To play these VCDs in POPStarter, download `usbd.irx` and `usbhdfsd.irx` and copy both files to `mc0:/POPSTARTER/` or `mc1:/POPSTARTER/`. [ATA Assault releases](https://github.com/saildot4k/ATA-Assault/releases)
+
+When the HOSDMenu or PSBBN DP executable is present, **Create game mini partitions** accepts multiple images and writes an 8 MiB `PP.*` launcher for each game. Place PS2 ISOs in `ata0:/CD` or `ata0:/DVD`, POPStarter VCDs in `hdd0:/__.POPS`, and Ember BIN/CUE pairs in `ata0:/Ember/games/<Game>/` before selecting them.
 
 For storage, do not equate `Not checked` with physically absent. Lazy drivers start when selected. Logical USB mount numbers can change. Use Tools → USB unit diagnostics deliberately; a manual fileXio probe can block in an IOP RPC.
 

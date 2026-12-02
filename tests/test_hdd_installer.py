@@ -107,8 +107,8 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
                     '-lz', '-o', str(libpath)], check=True)
     lib = c.CDLL(str(libpath))
     lib.hddInstallCommit.argtypes = [c.c_char_p, c.c_void_p]
-    lib.hddInstallAssetMetadata.argtypes = [c.c_char_p, c.c_char_p, c.c_void_p, c.c_void_p]
-    lib.hddInstallArchiveMetadata.argtypes = [c.c_char_p, c.c_char_p, c.c_void_p, c.c_void_p, c.c_void_p]
+    lib.hddInstallAssetMetadata.argtypes = [c.c_char_p, c.c_char_p, c.c_void_p]
+    lib.hddInstallArchiveMetadata.argtypes = [c.c_char_p, c.c_char_p, c.c_void_p, c.c_void_p]
     lib.hddInstallConfig.argtypes = [c.POINTER(Install), c.c_int, c.c_void_p, c.c_size_t]
     lib.installZipExtract.argtypes = [c.POINTER(ArchiveIo), c.c_uint32, c.c_char_p, c.c_uint32, c.c_void_p]
     lib.installTarGzip.argtypes = [c.POINTER(ArchiveIo), c.c_uint32, c.POINTER(Sink)]
@@ -124,16 +124,16 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
     assert hashbuf.value == sha.encode()
     for bad in (b'{}', b'{"object":{"sha":"a","type":"commit"}}', b'{"object":{"sha":"x"},', b'[]', b'"\\'):
         assert lib.hddInstallCommit(bad, hashbuf) == 0
-    meta = [{'name': 'target', 'type': 'file', 'sha': sha, 'size': 200}]
-    assert lib.hddInstallAssetMetadata(json.dumps(meta).encode(), b'target', hashbuf, c.byref(size)) == 1
+    meta = [{'name': 'target', 'type': 'file', 'size': 200}]
+    assert lib.hddInstallAssetMetadata(json.dumps(meta).encode(), b'target', c.byref(size)) == 1
     assert size.value == 200
-    assert lib.hddInstallAssetMetadata(json.dumps(meta * 2).encode(), b'target', hashbuf, c.byref(size)) == 0
-    assert lib.hddInstallAssetMetadata(json.dumps([{'name':'target','nested':meta[0]}]).encode(), b'target', hashbuf, c.byref(size)) == 0
-    files = [{'name': 'pack-v' + v + '.tar.gz', 'sha1': sha, 'size': '140000000'} for v in ('4.9.9', '4.10.1', '4.10.0')]
-    assert lib.hddInstallArchiveMetadata(json.dumps({'files': files}).encode(), b'pack-v', namebuf, hashbuf, c.byref(size)) == 1
+    assert lib.hddInstallAssetMetadata(json.dumps(meta * 2).encode(), b'target', c.byref(size)) == 0
+    assert lib.hddInstallAssetMetadata(json.dumps([{'name':'target','nested':meta[0]}]).encode(), b'target', c.byref(size)) == 0
+    files = [{'name': 'pack-v' + v + '.tar.gz', 'size': '140000000'} for v in ('4.9.9', '4.10.1', '4.10.0')]
+    assert lib.hddInstallArchiveMetadata(json.dumps({'files': files}).encode(), b'pack-v', namebuf, c.byref(size)) == 1
     assert namebuf.value == b'pack-v4.10.1.tar.gz' and size.value == 140000000
-    files[1]['sha1'] = 'bad'
-    assert lib.hddInstallArchiveMetadata(json.dumps({'files': files}).encode(), b'pack-v', namebuf, hashbuf, c.byref(size)) == 0
+    files[1]['size'] = 'bad'
+    assert lib.hddInstallArchiveMetadata(json.dumps({'files': files}).encode(), b'pack-v', namebuf, c.byref(size)) == 0
     for jail, flags in ((0, 1), (0, 3), (1, 7)):
         config = c.create_string_buffer(4096); settings = Install(flags=flags, jail=jail, commit=sha.encode())
         assert lib.hddInstallConfig(c.byref(settings), 1, config, len(config)) > 0

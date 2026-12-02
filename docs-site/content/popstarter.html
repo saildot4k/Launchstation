@@ -7,6 +7,7 @@ mx4sio:/POPS/POPSTARTER.ELF
 ata0:/POPS/POPSTARTER.ELF
 hdd0:__common:pfs:/POPS/POPSTARTER.ELF
 hdd0:__system:pfs:/launcher/POPSTARTER.ELF</code></pre>
+<h2 id="ata">VCDs on an internal exFAT HDD</h2><p>In <b>Tools &rarr; CDVD Ripper</b>, choose <b>VCD (POPStarter)</b> and <code>ata0:/POPS/</code> to rip a PS1 disc to the internal drive. Launchstation creates the folder if needed. To play these VCDs in POPStarter, download <code>usbd.irx</code> and <code>usbhdfsd.irx</code> and copy both files to <code>mc0:/POPSTARTER/</code> or <code>mc1:/POPSTARTER/</code>. <a href="https://github.com/saildot4k/ATA-Assault/releases">ATA Assault releases</a></p>
 <h2 id="arguments">Device-aware argument construction</h2><p>Launchstation does not simply launch POPStarter with the browser filename. FAT-style POPS folders, <code>__.POPS</code>, partition-style VCDs and HDD/PFS browser paths are normalized into the argument form POPStarter expects.</p>
 <h2 id="validation">Validation</h2><p>The VCD path is checked before launch, and the integration contains the existing VCD ISO/PVD and SYSTEM.CNF/GameID parsing helpers used by the POPStarter workflow.</p>
 <h2 id="external">External software</h2><p>POPStarter is maintained separately and is not distributed as part of Launchstation. Its own compatibility requirements still apply.</p>

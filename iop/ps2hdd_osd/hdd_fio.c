@@ -30,6 +30,7 @@
 #include "hdd.h"
 #include "hdd_fio.h"
 #include "hdd_blkio.h"
+#include "../../include/hdd_game_io.h"
 #if defined(_IOP) && defined(APA_USE_ATAD)
 #include "../../include/hdd_format_rpc.h"
 #endif
@@ -455,6 +456,11 @@ static int apaOpen(s32 device, hdd_file_slot_t *fileSlot, apa_params_t *params, 
         return rv;
     rv = -ENOENT;
 
+    if (clink != NULL && (mode & (FIO_O_CREAT | FIO_O_EXCL)) == (FIO_O_CREAT | FIO_O_EXCL)) {
+        apaCacheFree(clink);
+        return -EEXIST;
+    }
+
     if (clink == NULL && (mode & FIO_O_CREAT)) {
         if ((rv = hddCheckPartitionMax(device, params->size)) >= 0) {
             if ((clink = hddAddPartitionHere(device, params, emptyBlocks, sector, &rv)) != NULL) {
@@ -668,13 +674,32 @@ int hddWrite(iomanX_iop_file_t *f, void *buf, int size)
     if (strcmp(f->device->name, "bhdd") == 0)
         return -EACCES;
 #endif
-    return fioDataTransfer(f, buf, size, BLKIO_DIR_WRITE);
+    hdd_file_slot_t *slot = f->privdata;
+    if (!slot->hdl_extent)
+        return fioDataTransfer(f, buf, size, BLKIO_DIR_WRITE);
+
+    if (size <= 0 || (size & 511)) return -EINVAL;
+    WaitSema(fioSema);
+    const apa_sub_t *extent = &slot->parts[slot->hdl_extent - 1];
+    u32 sectors = size / 512;
+    int ret = -ENOSPC;
+    if (sectors <= extent->length - slot->hdl_sector) {
+        ret = blkIoDmaTransfer(f->unit, buf, extent->start + slot->hdl_sector, sectors, BLKIO_DIR_WRITE);
+        if (ret == 0) {
+            slot->hdl_sector += sectors;
+            ret = size;
+        } else ret = -EIO;
+    }
+    SignalSema(fioSema);
+    return ret;
 }
 
 int hddLseek(iomanX_iop_file_t *f, int post, int whence)
 {
     int rv = 0;
     hdd_file_slot_t *fileSlot;
+
+    if (((hdd_file_slot_t *)f->privdata)->hdl_extent) return -EINVAL;
 
     // test input( no seeking to end point less :P )
     if (whence == FIO_SEEK_END)
@@ -968,7 +993,7 @@ int hddIoctl2(iomanX_iop_file_t *f, int req, void *argp, unsigned int arglen,
             break;
 
         case HIOCFLUSH:
-            blkIoFlushCache(f->unit);
+            rv = blkIoFlushCache(f->unit);
             break;
 
         // cmd set 2
@@ -977,7 +1002,8 @@ int hddIoctl2(iomanX_iop_file_t *f, int req, void *argp, unsigned int arglen,
             break;
 
         case HIOCGETSIZE:
-            rv = fileSlot->parts[*(u32 *)argp].length;
+            rv = arglen == sizeof(u32) && *(u32 *)argp <= fileSlot->nsub ?
+                 fileSlot->parts[*(u32 *)argp].length : -EINVAL;
             break;
 
         case HIOCSETPARTERROR:
@@ -997,10 +1023,24 @@ int hddIoctl2(iomanX_iop_file_t *f, int req, void *argp, unsigned int arglen,
 #ifdef APA_SUPPORT_IOCTL_GETPARTSTART
         // Special HDD.IRX IOCTL2 command for supporting HDLFS
         case HIOCGETPARTSTART:
-            rv = fileSlot->parts[*(u32 *)argp].start;
+            rv = arglen == sizeof(u32) && *(u32 *)argp <= fileSlot->nsub ?
+                 fileSlot->parts[*(u32 *)argp].start : -EINVAL;
             break;
 #endif
 
+        case HDD_IOC_HDL_DATA:
+            rv = -EINVAL;
+            if (arglen == sizeof(u32) && fileSlot->type == APA_TYPE_HDL &&
+                (f->mode & FIO_O_WRONLY) && *(u32 *)argp <= fileSlot->nsub) {
+                u32 sub = *(u32 *)argp;
+                u32 start = sub ? 0x0800 : 0x2000;
+                if (fileSlot->parts[sub].length > start) {
+                    fileSlot->hdl_extent = sub + 1;
+                    fileSlot->hdl_sector = start;
+                    rv = 0;
+                }
+            }
+            break;
         default:
             rv = -EINVAL;
             break;

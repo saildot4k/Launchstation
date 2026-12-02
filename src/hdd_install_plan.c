@@ -88,6 +88,51 @@ int hddInstallArchiveItem(const char *script, char item[96])
     memcpy(item, p, n); item[n] = 0; return 1;
 }
 
+/* The optional Linux rootfs is named by Extras.sh's download command. */
+int hddInstallLinuxArchiveItem(const char *script, char item[96])
+{
+    static const char function[] = "download_linux() {";
+    static const char command[] = "if axel ";
+    static const char prefix[] = "https://archive.org/download/";
+    static const char asset[] = "/PS2Linux.tar.gz";
+    const char *line = script, *end;
+    size_t length = 0;
+    char found[96];
+
+    if (!line) return 0;
+    if (strncmp(line, function, sizeof(function) - 1)) {
+        line = strstr(line, "\ndownload_linux() {");
+        if (!line) return 0;
+        line++;
+    }
+    line = strchr(line, '\n');
+    if (!line || !(end = strstr(line, "\n}"))) return 0;
+    while (++line < end) {
+        const char *next = strchr(line, '\n');
+        while (*line == ' ' || *line == '\t') line++;
+        if (!strncmp(line, command, sizeof(command) - 1)) {
+            const char *p = strstr(line, prefix), *slash;
+            if (!p || p <= line || p >= next || !strchr(" \t\"'", p[-1])) return 0;
+            p += sizeof(prefix) - 1;
+            slash = strchr(p, '/');
+            if (!slash || slash >= next || strncmp(slash, asset, sizeof(asset) - 1) ||
+                !strchr(" \t\r\n\"'", slash[sizeof(asset) - 1])) return 0;
+            size_t n = slash - p;
+            if (!n || n >= sizeof(found) || p[0] == '.') return 0;
+            for (size_t i = 0; i < n; i++)
+                if (!isalnum((unsigned char)p[i]) && p[i] != '-' && p[i] != '_' && p[i] != '.') return 0;
+            if (length && (n != length || memcmp(found, p, n))) return 0;
+            memcpy(found, p, n);
+            length = n;
+        }
+        line = next;
+    }
+    if (!length) return 0;
+    memcpy(item, found, length);
+    item[length] = 0;
+    return 1;
+}
+
 unsigned hddInstallPartitionMb(const HddInstall *in, unsigned index)
 {
     static const unsigned fixed[] = {512, 128, 512, 512, 128, 256, 2048};
@@ -259,24 +304,24 @@ int hddInstallCommit(const char *json, char commit[41])
     return hash && end && string(end, type, sizeof(type)) && !strcmp(type, "commit") &&
         string(hash, commit, 41) && hddInstallHex(commit, 40);
 }
-int hddInstallAssetMetadata(const char *json, const char *name, char hash[41], uint32_t *size)
+int hddInstallAssetMetadata(const char *json, const char *name, uint32_t *size)
 {
     const char *p, *end;
     char found[128], type[16];
     int matches = 0;
-    if (!json || !name || !hash || !size || !(end = skip(json, 0)) || *space(end)) return 0;
+    if (!json || !name || !size || !(end = skip(json, 0)) || *space(end)) return 0;
     p = space(json);
     if (*p++ != '[') return 0;
     p = space(p);
     while (*p != ']') {
-        const char *n = field(p, "name"), *h, *v, *t;
+        const char *n = field(p, "name"), *v, *t;
         if (!n || !string(n, found, sizeof(found))) return 0;
         if (!strcmp(found, name)) {
             unsigned long count;
             char *stop;
-            h = field(p, "sha"); v = field(p, "size"); t = field(p, "type");
-            if (++matches > 1 || !h || !v || !t || !string(t, type, sizeof(type)) || strcmp(type, "file") ||
-                !string(h, hash, 41) || !hddInstallHex(hash, 40) || !isdigit((unsigned char)*v)) return 0;
+            v = field(p, "size"); t = field(p, "type");
+            if (++matches > 1 || !v || !t || !string(t, type, sizeof(type)) || strcmp(type, "file") ||
+                !isdigit((unsigned char)*v)) return 0;
             count = strtoul(v, &stop, 10);
             if (!count || count > 16u * 1024 * 1024 || (*stop != ',' && *stop != '}' && !isspace((unsigned char)*stop))) return 0;
             *size = (uint32_t)count;
@@ -291,7 +336,7 @@ int hddInstallAssetMetadata(const char *json, const char *name, char hash[41], u
     return matches == 1;
 }
 
-int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, const char *, uint32_t, int), void *context)
+int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, uint32_t, int), void *context)
 {
     const char *p, *end;
     unsigned count = 0;
@@ -300,20 +345,20 @@ int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, con
     if (*p++ != '[') return -EINVAL;
     p = space(p);
     while (*p != ']') {
-        char name[128], type[16], hash[41];
-        const char *n = field(p, "name"), *t = field(p, "type"), *h = field(p, "sha"), *v = field(p, "size");
+        char name[128], type[16];
+        const char *n = field(p, "name"), *t = field(p, "type"), *v = field(p, "size");
         char *stop;
         unsigned long bytes;
         int directory, ret;
-        if (++count > 1000 || !n || !t || !h || !v || !string(n, name, sizeof(name)) ||
-            !string(t, type, sizeof(type)) || !string(h, hash, sizeof(hash)) || !hddInstallHex(hash, 40) ||
+        if (++count > 1000 || !n || !t || !v || !string(n, name, sizeof(name)) ||
+            !string(t, type, sizeof(type)) ||
             !*name || !strcmp(name, ".") || !strcmp(name, "..") || !isdigit((unsigned char)*v)) return -EINVAL;
         for (const char *c = name; *c; c++) if ((unsigned char)*c < 32 || strchr("/\\:", *c)) return -EINVAL;
         directory = !strcmp(type, "dir");
         if (!directory && strcmp(type, "file")) return -EINVAL;
         bytes = strtoul(v, &stop, 10);
         if (bytes > 16u * 1024 * 1024 || (*stop != ',' && *stop != '}' && !isspace((unsigned char)*stop))) return -EINVAL;
-        ret = entry(context, name, hash, (uint32_t)bytes, directory);
+        ret = entry(context, name, (uint32_t)bytes, directory);
         if (ret < 0) return ret;
         p = skip(p, 0);
         if (!p) return -EINVAL;
@@ -434,11 +479,11 @@ int hddInstallConfig(const HddInstall *in, int mbr, char *out, size_t capacity)
 /* Archive.org metadata has a files array; choose the newest complete semantic
  * version, ignoring torrents/metadata and rejecting ambiguous duplicate names. */
 int hddInstallArchiveMetadata(const char *json, const char *prefix,
-                              char name[128], char hash[41], uint32_t *size)
+                              char name[128], uint32_t *size)
 {
     const char *p, *end;
     unsigned best[3] = {0}, matches = 0;
-    if (!json || !prefix || !name || !hash || !size || !(end = skip(json, 0)) || *space(end)) return 0;
+    if (!json || !prefix || !name || !size || !(end = skip(json, 0)) || *space(end)) return 0;
     p = field(json, "files");
     if (!p || *p++ != '[') return 0;
     p = space(p);
@@ -461,10 +506,9 @@ int hddInstallArchiveMetadata(const char *json, const char *prefix,
                 for (k = 0; k < 3; k++) if (ver[k] != best[k]) { newer = ver[k] > best[k]; equal = 0; break; }
                 if (matches && equal) return 0;
                 if (newer) {
-                    const char *h = field(p, "sha1"), *v = field(p, "size");
+                    const char *v = field(p, "size");
                     char count[24], *stop; unsigned long bytes;
-                    if (!h || !v || !string(h, hash, 41) || !hddInstallHex(hash, 40) ||
-                        !string(v, count, sizeof(count)) || !isdigit((unsigned char)count[0])) return 0;
+                    if (!v || !string(v, count, sizeof(count)) || !isdigit((unsigned char)count[0])) return 0;
                     bytes = strtoul(count, &stop, 10);
                     unsigned maximum = !strcmp(prefix, "channels-jpn-v") ? INSTALL_TAR_MAX_COMPRESSED : 256u * 1024 * 1024;
                     if (*stop || !bytes || bytes > maximum || strlen(candidate) >= 128) return 0;
@@ -481,11 +525,11 @@ int hddInstallArchiveMetadata(const char *json, const char *prefix,
 }
 
 /* Named dependencies use the same bounded Archive.org file metadata reader. */
-static int namedArchiveMetadata(const char *json, const char *wanted, uint32_t maximum, char hash[41], uint32_t *size)
+static int namedArchiveMetadata(const char *json, const char *wanted, uint32_t maximum, uint32_t *size)
 {
     const char *p, *end;
     unsigned matches = 0;
-    if (!json || !hash || !size || !(end = skip(json, 0)) || *space(end)) return 0;
+    if (!json || !size || !(end = skip(json, 0)) || *space(end)) return 0;
     p = field(json, "files");
     if (!p || *p++ != '[') return 0;
     p = space(p);
@@ -495,10 +539,9 @@ static int namedArchiveMetadata(const char *json, const char *wanted, uint32_t m
         if (!n || !string(n, name, sizeof(name))) return 0;
         if (!strcmp(name, wanted)) {
             char count[24], *stop;
-            const char *h = field(p, "sha1"), *v = field(p, "size");
+            const char *v = field(p, "size");
             unsigned long bytes;
-            if (++matches != 1 || !h || !v || !string(h, hash, 41) || !hddInstallHex(hash, 40) ||
-                !string(v, count, sizeof(count)) || !isdigit((unsigned char)count[0])) return 0;
+            if (++matches != 1 || !v || !string(v, count, sizeof(count)) || !isdigit((unsigned char)count[0])) return 0;
             bytes = strtoul(count, &stop, 10);
             if (*stop || !bytes || bytes > maximum) return 0;
             *size = bytes;
@@ -511,8 +554,8 @@ static int namedArchiveMetadata(const char *json, const char *wanted, uint32_t m
     return matches == 1;
 }
 
-int hddInstallLinuxMetadata(const char *json, char hash[41], uint32_t *size)
-{ return namedArchiveMetadata(json, "PS2Linux.tar.gz", 512u * 1024 * 1024 - 1, hash, size); }
+int hddInstallLinuxMetadata(const char *json, uint32_t *size)
+{ return namedArchiveMetadata(json, "PS2Linux.tar.gz", 512u * 1024 * 1024 - 1, size); }
 
-int hddInstallDependencyMetadata(const char *json, char hash[41], uint32_t *size)
-{ return namedArchiveMetadata(json, "dep.zip", 16u * 1024 * 1024, hash, size); }
+int hddInstallDependencyMetadata(const char *json, uint32_t *size)
+{ return namedArchiveMetadata(json, "dep.zip", 16u * 1024 * 1024, size); }
