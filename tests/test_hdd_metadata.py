@@ -7,6 +7,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 apa = (root / 'iop/ps2hdd_osd/apa.c').read_text()
 hdd = (root / 'iop/ps2hdd_osd/hdd.c').read_text()
+fio = (root / 'iop/ps2hdd_osd/hdd_fio.c').read_text()
 
 
 def function(source, signature):
@@ -28,6 +29,8 @@ code = r'''
 #include <string.h>
 #include "libapa.h"
 #include "hdd_blkio.h"
+typedef struct iomanX_iop_file iomanX_iop_file_t;
+#include "hdd.h"
 #define MB 2048u
 #define MINI (8*MB)
 #define BLOCKS 8192
@@ -58,7 +61,35 @@ for sig in ('int apaCheckSum(', 'void apaSaveError(', 'int apaReadHeader(', 'int
             'apa_cache_t *apaGetNextHeader(', 'apa_cache_t *apaFindPartition('):
     code += function(apa, sig)
 code += function(hdd, 'apa_cache_t *hddAddPartitionHere(')
+# Exercise the production HIOCGETSIZE handler with the argument layout
+# used by PFS on mount and by the EE HDLoader installer.
+start = fio.index('        case HIOCGETSIZE:')
+size_case = fio[start:fio.index('        case HIOCSETPARTERROR:', start)]
 code += r'''
+#define HIOCGETSIZE 0x6833
+static int partitionSize(const hdd_file_slot_t *fileSlot, int cmd, void *argp, unsigned arglen)
+{
+    int rv = -EINVAL;
+    switch (cmd) {
+''' + size_case + r'''
+    }
+    return rv;
+}
+static void checkPartitionSize(void)
+{
+    hdd_file_slot_t slot = {.nsub = 1, .parts = {{0, 256 * MB}, {256 * MB, 128 * MB}}};
+    u32 index = 0;
+    assert(partitionSize(&slot, HIOCGETSIZE, &index, 0) == 256 * MB);
+    index = 1;
+    assert(partitionSize(&slot, HIOCGETSIZE, &index, 0) == 128 * MB);
+    assert(partitionSize(&slot, HIOCGETSIZE, &index, sizeof(index)) == 128 * MB);
+    assert(partitionSize(&slot, HIOCGETSIZE, &index, 1) == -EINVAL);
+    assert(partitionSize(&slot, HIOCGETSIZE, NULL, 0) == -EINVAL);
+    assert(partitionSize(&slot, HIOCGETSIZE, NULL, sizeof(index)) == -EINVAL);
+    index = 2;
+    assert(partitionSize(&slot, HIOCGETSIZE, &index, 0) == -EINVAL);
+    assert(partitionSize(&slot, HIOCGETSIZE, &index, sizeof(index)) == -EINVAL);
+}
 static void restart(void){assert(!apaCacheDeinit()&&!apaCacheInit(20));}
 static apa_cache_t *find(const char*name,int*err){char id[32]={0};strcpy(id,name);*err=0;return apaFindPartition(0,id,err);}
 static apa_cache_t *add(const char*name,unsigned mb,int*err){
@@ -84,6 +115,7 @@ static u32 setup(void){
 }
 static apa_journal_t *journal(void){return (apa_journal_t*)(reserved+(APA_SECTOR_APAL)*512);}
 int main(void){
+    checkPartitionSize();
     int err=0;u32 tail=setup();
     fail_lba=tail;failures=1;
     apa_cache_t*c=add("+LSAPP.9c5459c3",8,&err);
@@ -113,7 +145,7 @@ int main(void){
     journal()->num=127;unsigned before=writes;
     assert(apaJournalRestore(0)==-EIO&&journal()->num==127&&writes==before);
     assert(!apaCacheDeinit());
-    puts("PASS: production 20-entry APA cache, 223 partitions, lost link writes, durable journal replay/retry, eviction protection, failed journal writes and lookup error propagation");
+    puts("PASS: PFS and HDL partition sizing, production 20-entry APA cache, 223 partitions, lost link writes, durable journal replay/retry, eviction protection, failed journal writes and lookup error propagation");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='apa-metadata-') as tmp:

@@ -32,12 +32,11 @@ static int readableElf(const char *path)
     return bytes == sizeof(ident) && !memcmp(ident, "\177ELF", sizeof(ident));
 }
 
-static void probeMenu(void *context)
+static int gameMenuInstalled(void)
 {
-    int *installed = context;
-    if (fileXioDevctl("hdd0:", HDIOC_STATUS, NULL, 0, NULL, 0) == 0)
-        *installed = readableElf(SYSTEM_PATH "osdmenu/hosdmenu.elf") ||
-                     readableElf(SYSTEM_PATH "p2lboot/osdboot.elf");
+    return fileXioDevctl("hdd0:", HDIOC_STATUS, NULL, 0, NULL, 0) == 0 &&
+           (readableElf(SYSTEM_PATH "osdmenu/hosdmenu.elf") ||
+            readableElf(SYSTEM_PATH "p2lboot/osdboot.elf"));
 }
 
 static int runMiniJob(const char *title, void (*work)(void *), void *context)
@@ -45,13 +44,6 @@ static int runMiniJob(const char *title, void (*work)(void *), void *context)
     int id = dashWorkerSubmit(title, 0, work, NULL, context);
     if (id <= 0) return 0;
     return dashWorkerAwait(id, title, 0);
-}
-
-int dashGameMiniAvailable(void)
-{
-    int installed = 0;
-    if (loadHddModules()) runMiniJob("Checking HDD menu software", probeMenu, &installed);
-    return installed;
 }
 
 static int safeConfigValue(const char *value)
@@ -231,10 +223,9 @@ static void installMini(void *context)
     GameMini *game = context;
     char final[40], settings[576];
     iox_stat_t stat;
-    int zone = 8192, installed = 0;
+    int zone = 8192;
 
-    probeMenu(&installed);
-    if (!installed) { game->result = -ENOENT; game->problem = "HOSDMenu or PSBBN DP was not found."; return; }
+    if (!gameMenuInstalled()) { game->result = -ENOENT; game->problem = "HOSDMenu or PSBBN DP was not found."; return; }
     game->result = prepareMini(game);
     if (game->result < 0) return;
 
@@ -277,12 +268,12 @@ static int isDuplicateBin(char **paths, int count, int index)
     return 0;
 }
 
-void dashGameMiniPicker(void)
+int dashGameMiniPicker(void)
 {
     char **paths = NULL, count_text[24], text[224];
-    int created = 0, failed = 0;
+    int created = 0, failed = 0, needs_refresh = 0;
     int count = dashPickFiles("Choose PS2 or PS1 images", "", "ISO VCD CUE BIN", &paths);
-    if (!count) return;
+    if (!count) return 0;
 
     snprintf(count_text, sizeof(count_text), "%d selected", count);
     DashTableRow rows[] = {
@@ -297,7 +288,13 @@ void dashGameMiniPicker(void)
             GameMini game = {.path = paths[i], .result = -EBUSY};
             if (isDuplicateBin(paths, count, i)) continue;
             if (!dashWorkerAwaitAll("Preparing HDD launcher")) break;
-            runMiniJob("Creating game launcher", installMini, &game);
+            const char *source = ataRelativePath(game.path) ? game.path : "hdd0:";
+            if (prepareTransferDeviceStacks(source, "hdd0:") < 0) {
+                game.result = -ENODEV;
+                game.problem = "The internal HDD could not be opened.";
+            } else {
+                runMiniJob("Creating game launcher", installMini, &game);
+            }
             if (game.result == 0) created++;
             else {
                 failed++;
@@ -305,7 +302,10 @@ void dashGameMiniPicker(void)
                          game.problem ? game.problem : "Could not create the mini partition.", game.result,
                          game.cleanup < 0 ? " The LS.GameMini partition could not be removed." : "");
                 dashModalMessage(DI_WARNING, "Game launcher skipped", text, paths[i]);
-                if (game.cleanup < 0) break;
+                if (game.cleanup < 0) {
+                    needs_refresh = 1;
+                    break;
+                }
             }
         }
         snprintf(text, sizeof(text), "%d created, %d failed, %d skipped.", created, failed, count - created - failed);
@@ -313,4 +313,5 @@ void dashGameMiniPicker(void)
     }
     for (int i = 0; i < count; i++) free(paths[i]);
     free(paths);
+    return created > 0 || needs_refresh;
 }

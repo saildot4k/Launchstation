@@ -1002,8 +1002,11 @@ int hddIoctl2(iomanX_iop_file_t *f, int req, void *argp, unsigned int arglen,
             break;
 
         case HIOCGETSIZE:
-            rv = arglen == sizeof(u32) && *(u32 *)argp <= fileSlot->nsub ?
-                 fileSlot->parts[*(u32 *)argp].length : -EINVAL;
+            /* PS2SDK PFS supplies the index pointer with a zero argument length. */
+            if (argp && (arglen == 0 || arglen == sizeof(u32)) && *(u32 *)argp <= fileSlot->nsub)
+                rv = fileSlot->parts[*(u32 *)argp].length;
+            else
+                rv = -EINVAL;
             break;
 
         case HIOCSETPARTERROR:

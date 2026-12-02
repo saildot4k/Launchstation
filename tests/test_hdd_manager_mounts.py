@@ -64,7 +64,7 @@ static unsigned fail_unmount;
 static int live_scans, scan_position, busy, submissions;
 static u64 now;
 static int driver_status, read_error, format_reads;
-static int hosd_stat_result, hosd_directory;
+static int hosd_stat_result, hosd_directory, dp_stat_result, dp_directory;
 static u32 driver_sectors;
 static unsigned char format_boot[512], format_mbr[512];
 static u32 format_volume_lba;
@@ -106,9 +106,13 @@ typedef Stat iox_stat_t;
 static int fileXioGetStat(const char *path, iox_stat_t *stat) {
     int slot = path[3] - '0';
     assert(slot >= 0 && slot < MOUNT_LIMIT && !strcmp(driver_mounts[slot], "hdd0:__system"));
-    assert(!strcmp(path + 4, ":/osdmenu/hosdmenu.elf") || !strcmp(path + 4, ":/p2lboot/osdboot.elf"));
-    stat->mode = hosd_directory ? 0x1000 : 0x2000;
-    return hosd_stat_result;
+    if (!strcmp(path + 4, ":/osdmenu/hosdmenu.elf")) {
+        stat->mode = hosd_directory ? 0x1000 : 0x2000;
+        return hosd_stat_result;
+    }
+    assert(!strcmp(path + 4, ":/p2lboot/osdboot.elf"));
+    stat->mode = dp_directory ? 0x1000 : 0x2000;
+    return dp_stat_result;
 }
 static int hddCheckPresent(void) { return driver_status < 3 ? 0 : -1; }
 static int hddCheckFormatted(void) { return driver_status == 0 ? 0 : -1; }
@@ -163,8 +167,11 @@ static int dashWorkerSubmit(const char *label, int flags, void (*run)(void *), v
     submissions++; busy = 1; return submissions;
 }
 '''
+start = source.index("enum { HDD_MENU_HOSDMENU")
+code += source[start:source.index(";", start) + 1] + "\n"
 for signature in ("static int pfsMakeRoom(", "static int pfsMountForInfo(",
-                  "static int hddReadFormatSector(", "static void scanRun(", "static void pfsRun(", "static void systemAppRun(",
+                  "static int hddReadFormatSector(", "static void scanRun(", "static void pfsRun(",
+                  "static int systemAppExists(", "static void systemAppsRun(",
                   "static HddJob *jobNew(", "static void hddJobFree(",
                   "static int findPart("):
     code += function(signature)
@@ -232,7 +239,8 @@ static void reset(void) {
     latestMount = -1;
     mounts = unmounts = busy = submissions = mount_error = zone_error = 0;
     fail_unmount = 0; zone_size = 8192; now = 100;
-    hosd_stat_result = hosd_directory = 0;
+    hosd_stat_result = hosd_directory = dp_directory = 0;
+    dp_stat_result = -ENOENT;
     driver_status = read_error = format_reads = 0; driver_sectors = 4096 * SECTORS_PER_MB;
     memset(format_boot, 0, sizeof(format_boot));
     memset(format_mbr, 0, sizeof(format_mbr)); format_volume_lba = 0;
@@ -253,22 +261,25 @@ static void preMount(int i, int part) {
     dashStrCopy(driver_mounts[i], mountedParty[i], sizeof(driver_mounts[i])); latestMount = i;
 }
 int main(void) {
-    HddJob hosd = {0};
-    strcpy(hosd.a, "osdmenu/hosdmenu.elf");
-    reset(); systemAppRun(&hosd); assert(hosd.ret == 1 && mountedCount() == 1 && mounts == 1);
-    hosd_stat_result = -ENOENT; systemAppRun(&hosd); assert(!hosd.ret && mounts == 1 && !unmounts);
-    hosd_stat_result = -EIO; systemAppRun(&hosd); assert(hosd.ret == -EIO && mounts == 1);
-    hosd_stat_result = 0; hosd_directory = 1; systemAppRun(&hosd); assert(!hosd.ret);
-    reset(); mount_error = -EINVAL; systemAppRun(&hosd); assert(hosd.ret == -EINVAL && !mountedCount());
+    HddJob apps = {0};
+    reset(); systemAppsRun(&apps);
+    assert(apps.ret == HDD_MENU_HOSDMENU && mountedCount() == 1 && mounts == 1);
+    dp_stat_result = 0; systemAppsRun(&apps);
+    assert(apps.ret == (HDD_MENU_HOSDMENU | HDD_MENU_PSBBN_DP) && mounts == 1);
+    hosd_stat_result = -ENOENT; systemAppsRun(&apps);
+    assert(apps.ret == HDD_MENU_PSBBN_DP && mounts == 1 && !unmounts);
+    hosd_stat_result = -EIO; systemAppsRun(&apps);
+    assert(apps.ret == HDD_MENU_PSBBN_DP && mounts == 1);
+    hosd_stat_result = 0; hosd_directory = dp_directory = 1; systemAppsRun(&apps);
+    assert(!apps.ret);
+    dp_directory = 0; dp_stat_result = -EIO; systemAppsRun(&apps);
+    assert(!apps.ret);
+    reset(); mount_error = -EINVAL; systemAppsRun(&apps);
+    assert(!apps.ret && !mountedCount());
     reset(); for (int i = 0; i < MOUNT_LIMIT; i++) preMount(i, i);
-    Party_vmcIndex[0] = 0; systemAppRun(&hosd);
-    assert(hosd.ret == 1 && mountedCount() == MOUNT_LIMIT && slotFor("hdd0:__system") == 1);
+    Party_vmcIndex[0] = 0; systemAppsRun(&apps);
+    assert(apps.ret == HDD_MENU_HOSDMENU && mountedCount() == MOUNT_LIMIT && slotFor("hdd0:__system") == 1);
     assert(slotFor("hdd0:+TEST0") == 0 && slotFor("hdd0:+TEST3") == 3);
-    strcpy(hosd.a, "p2lboot/osdboot.elf");
-    reset(); systemAppRun(&hosd); assert(hosd.ret == 1 && mountedCount() == 1);
-    hosd_stat_result = -ENOENT; systemAppRun(&hosd); assert(!hosd.ret && mounts == 1);
-    hosd_directory = 1; hosd_stat_result = 0; systemAppRun(&hosd); assert(!hosd.ret);
-    hosd_stat_result = -EIO; systemAppRun(&hosd); assert(hosd.ret == -EIO);
     puts("PASS: HOSDMenu/PSBBN DP ELF presence, missing file, directory/error refusal and shared retained mount policy");
     reset();
     for (int i = 0; i < 20; i++) {

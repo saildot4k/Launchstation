@@ -152,6 +152,18 @@ staged app/backup directories are retained when no valid journal survives.
 Failures identify the operation, error code and affected device/path instead
 of combining PSU validation, HDD detection and ownership into one message.
 
+## Create game mini partitions
+
+Open **HDD Manager → Options → Create game mini partitions...** just below
+**Install apps from PSU...** when that entry is available. The game option
+appears when either executable is present.
+
+- **HOSDMenu** uses `hdd0:__system:pfs:/osdmenu/hosdmenu.elf`.
+- **PSBBN DP** uses `hdd0:__system:pfs:/p2lboot/osdboot.elf`.
+
+Select PS2 ISOs, POPStarter VCDs, or Ember BIN/CUE images to create an 8 MiB
+APA launcher for each game.
+
 ## Recovery volume
 
 The A2 recovery partition contains a creation-time snapshot of the first

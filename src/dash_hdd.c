@@ -13,6 +13,7 @@
 //  loaded on the UI thread.
 //--------------------------------------------------------------
 #include "dash_internal.h"
+#include "cdvd_rip.h"
 #include "filer_size_cache.h"
 #include "filer_shared.h"
 #include "dash_sound.h"
@@ -86,7 +87,7 @@ enum {
 	HOP_INSTALL_SOFTWARE,
 	HOP_RESUME_LOOKUP,
 	HOP_RESUME_AVAILABLE,
-	HOP_SYSTEM_APP,
+	HOP_SYSTEM_APPS,
 	HOP_ENABLE_BOOT_FLAG,
 	HOP_READ_BOOT_FLAG
 };
@@ -306,17 +307,26 @@ static void pfsRun(HddJob *j)
 	j->ret = 0;
 }
 
-/* Use the shared retained mounts; no extra PFS slot or separate policy. */
-static void systemAppRun(HddJob *j)
+enum { HDD_MENU_HOSDMENU = 1, HDD_MENU_PSBBN_DP = 2 };
+
+static int systemAppExists(int slot, const char *relative_path)
 {
     iox_stat_t stat;
     char path[64];
+
+    snprintf(path, sizeof(path), "pfs%d:/%s", slot, relative_path);
+    return fileXioGetStat(path, &stat) >= 0 && FIO_S_ISREG(stat.mode);
+}
+
+/* Use the shared retained mount for both executables. */
+static void systemAppsRun(HddJob *j)
+{
     int slot = pfsMountForInfo("hdd0:__system");
 
-    if (slot < 0) { j->ret = slot; return; }
-    snprintf(path, sizeof(path), "pfs%d:/%s", slot, j->a);
-    int ret = fileXioGetStat(path, &stat);
-    j->ret = ret >= 0 ? !!FIO_S_ISREG(stat.mode) : ret == -ENOENT ? 0 : ret;
+    j->ret = 0;
+    if (slot < 0) return;
+    if (systemAppExists(slot, "osdmenu/hosdmenu.elf")) j->ret |= HDD_MENU_HOSDMENU;
+    if (systemAppExists(slot, "p2lboot/osdboot.elf")) j->ret |= HDD_MENU_PSBBN_DP;
 }
 
 static void releaseMounts(void)
@@ -396,8 +406,8 @@ static void hddJobRun(void *arg)
 			j->sources = (HddHeaderSourcePartition *)malloc(sizeof(HddHeaderSourcePartition) * MAX_PARTITIONS);
 			j->nsources = j->sources ? HddHeaderListSourcePartitions(j->b, j->sources, MAX_PARTITIONS, &j->invalid) : -ENOMEM;
 			break;
-		case HOP_SYSTEM_APP:
-			systemAppRun(j);
+		case HOP_SYSTEM_APPS:
+			systemAppsRun(j);
 			break;
 		case HOP_READ_BOOT_FLAG:
 			j->ret = hddReadBootFlag();
@@ -1566,17 +1576,15 @@ static int resumeAvailable(void)
 #endif
 }
 
-/* Check on opening Options so removing/replacing the ELF takes effect. */
-static int systemAppAvailable(const char *relative_path)
+/* Check each time Options opens so software changes take effect. */
+static int installedSystemApps(void)
 {
     if (!dashWorkerAwaitAll("Checking HDD software")) return 0;
-    HddJob *j = jobNew(HOP_SYSTEM_APP);
-    if (!j) return 0;
-    dashStrCopy(j->a, relative_path, sizeof(j->a));
-    if (!runJob(j, "Checking HDD software", 0)) return 0;
-    int available = j->ret > 0;
+    HddJob *j = jobNew(HOP_SYSTEM_APPS);
+    if (!j || !runJob(j, "Checking HDD software", 0)) return 0;
+    int installed = j->ret;
     hddJobFree(j);
-    return available;
+    return installed;
 }
 
 static int runBootFlagJob(int op, int *result)
@@ -1613,6 +1621,7 @@ static void partitionMenu(void)
 	int ids[14], n = 0, r, has_cnf = 0;
 	int system = (p == NULL || p->type == HP_SYSTEM);
 	int reserved = (p != NULL && !strncmp(p->name, "__", 2));
+	int installed = hm.formatted ? installedSystemApps() : 0;
 	enum {
 		A_CREATE,
 		A_REMOVE,
@@ -1625,6 +1634,7 @@ static void partitionMenu(void)
 		A_FORMAT,
 		A_RESUME,
 		A_INSTALL_APP,
+		A_CREATE_GAME_MINI,
 		A_VISIBILITY,
 		A_ENABLE_BOOT_FLAG
 	};
@@ -1638,14 +1648,16 @@ static void partitionMenu(void)
 	if (p != NULL) {
 		ADD(DI_CLOSE, "Remove partition...", reserved ? "system" : NULL, system || reserved, A_REMOVE);
 		ADD(DI_EDIT, "Rename partition...", NULL, system || reserved, A_RENAME);
-		if (p->type == HP_PFS && !reserved && systemAppAvailable("osdmenu/hosdmenu.elf"))
+		if (p->type == HP_PFS && !reserved && (installed & HDD_MENU_HOSDMENU))
 			ADD(partitionHidden(p->name) ? DI_SHOW : DI_HIDE, partitionHidden(p->name) ? "Show in HOSDMenu HDD Browser" : "Hide in HOSDMenu HDD Browser", NULL, 0, A_VISIBILITY);
 	}
 #if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
-	if (!console_is_PSX && hm.formatted && (hm.filesystem & (HDD_FS_EXFAT | HDD_FS_FAT32)) &&
-	    systemAppAvailable("p2lboot/osdboot.elf"))
+	if (!console_is_PSX && (hm.filesystem & (HDD_FS_EXFAT | HDD_FS_FAT32)) &&
+	    (installed & HDD_MENU_PSBBN_DP))
 		ADD(DI_ARCHIVE_EXTRACT, "Install apps from PSU...", "8 MiB launcher; Internet required", 0, A_INSTALL_APP);
 #endif
+	if (installed)
+		ADD(DI_CDVD_RIPPER, "Create game mini partitions...", "8 MiB launcher per game", 0, A_CREATE_GAME_MINI);
 	if (p != NULL) {
 		if (p->type == HP_HDL)
 			ADD(DI_DISC, "Rename game...", NULL, 0, A_RENAME_GAME);
@@ -1674,6 +1686,14 @@ static void partitionMenu(void)
 			dashHddInstallApp(NULL);
 			afterChange();
 			break;
+		case A_CREATE_GAME_MINI: {
+			int changed = dashGameMiniPicker();
+			/* Browsing other devices can reset the HDD stack. */
+			dashDevicesStartForPath("hdd0:");
+			if (changed)
+				afterChange();
+			break;
+		}
 		case A_CREATE:
 			actCreate();
 			break;

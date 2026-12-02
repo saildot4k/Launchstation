@@ -555,17 +555,13 @@ static void chooseRip(DiscRip *job)
 
 void dashCdvdRipper(void)
 {
-    static const char *const actions[] = {"Rip a game disc", "Create game mini partitions"};
-    while (dashWorkerAwaitAll("Finishing background storage work")) {
-        int selected = dashModalSelect("CDVD Ripper", actions, dashGameMiniAvailable() ? 2 : 1, 0);
-        if (selected < 0) return;
-        if (selected == 1) dashGameMiniPicker();
-        else {
-            DiscRip *job = memalign(64, sizeof(*job));
-            if (!job) { dashToast(DASH_TOAST_ERROR, "Out of memory"); return; }
-            memset(job, 0, sizeof(*job));
-            chooseRip(job);
-            free(job);
-        }
+    if (!dashWorkerAwaitAll("Finishing background storage work")) return;
+    DiscRip *job = memalign(64, sizeof(*job));
+    if (!job) {
+        dashToast(DASH_TOAST_ERROR, "Out of memory");
+        return;
     }
+    memset(job, 0, sizeof(*job));
+    chooseRip(job);
+    free(job);
 }

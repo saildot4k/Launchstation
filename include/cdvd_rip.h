@@ -36,7 +36,6 @@ int ripInstallHdl(const RipLayout *layout, int dvd, const char *title, const cha
                   const char *name, RipHdlCopy copy, void *context,
                   const volatile int *cancel, int *cleanup);
 void dashCdvdRipper(void);
-int dashGameMiniAvailable(void);
-void dashGameMiniPicker(void);
+int dashGameMiniPicker(void); /* Returns whether the partition list needs refreshing. */
 
 #endif
