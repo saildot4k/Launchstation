@@ -29,6 +29,7 @@ code = r'''
 #include <string.h>
 #include "libapa.h"
 #include "hdd_blkio.h"
+#include "hdd_partition_dates.h"
 typedef struct iomanX_iop_file iomanX_iop_file_t;
 #include "hdd.h"
 #define MB 2048u
@@ -61,6 +62,7 @@ for sig in ('int apaCheckSum(', 'void apaSaveError(', 'int apaReadHeader(', 'int
             'apa_cache_t *apaGetNextHeader(', 'apa_cache_t *apaFindPartition('):
     code += function(apa, sig)
 code += function(hdd, 'apa_cache_t *hddAddPartitionHere(')
+code += function(fio, 'static int devctlSetPartitionDates(')
 # Exercise the production HIOCGETSIZE handler with the argument layout
 # used by PFS on mount and by the EE HDLoader installer.
 start = fio.index('        case HIOCGETSIZE:')
@@ -114,6 +116,46 @@ static u32 setup(void){
     restart();return tail;
 }
 static apa_journal_t *journal(void){return (apa_journal_t*)(reserved+(APA_SECTOR_APAL)*512);}
+static void checkPartitionDates(void)
+{
+    const u32 tail = setup();
+    HddPartitionDateUpdate updates[2] = {
+        {.sector = tail - 128 * MB, .id = "PP.APP221", .after = {.year = 2024, .month = 2, .day = 29, .second = 1}},
+        {.sector = tail, .id = "PP.APP222", .after = {.year = 2024, .month = 2, .day = 29, .second = 2}},
+    };
+    apa_header_t *first = &disk[updates[0].sector / MINI], *last = &disk[tail / MINI];
+    apa_header_t saved_first = *first, saved_last = *last;
+    unsigned before = writes;
+    updates[1].before.day = 1;
+    assert(devctlSetPartitionDates(0, updates, sizeof(updates)) == -ESTALE);
+    updates[1].before.day = 0;
+    updates[1].after.day = 30;
+    assert(devctlSetPartitionDates(0, updates, sizeof(updates)) == -EINVAL);
+    updates[1].after.day = 29;
+    assert(devctlSetPartitionDates(0, updates, sizeof(updates) - 1) == -EINVAL);
+    assert(writes == before && !memcmp(&saved_first, first, sizeof(*first)));
+    assert(!devctlSetPartitionDates(0, updates, sizeof(updates)) && !journal()->num);
+    memcpy(&saved_first.created, &updates[0].after, sizeof(saved_first.created));
+    memcpy(&saved_last.created, &updates[1].after, sizeof(saved_last.created));
+    saved_first.checksum = apaCheckSum(&saved_first, 1);
+    saved_last.checksum = apaCheckSum(&saved_last, 1);
+    assert(!memcmp(&saved_first, first, sizeof(*first)) && !memcmp(&saved_last, last, sizeof(*last)));
+
+    updates[0].before = updates[0].after;
+    updates[1].before = updates[1].after;
+    updates[0].after.second = 3;
+    updates[1].after.second = 4;
+    fail_lba = tail;
+    failures = 1;
+    assert(devctlSetPartitionDates(0, updates, sizeof(updates)) == -EINPROGRESS && journal()->num == 2);
+    before = writes;
+    assert(devctlSetPartitionDates(0, updates, sizeof(updates)) == -EINPROGRESS && writes == before);
+    assert(apaCacheFlushAllDirty(0) == -EINPROGRESS && writes == before && journal()->num == 2);
+    restart();
+    assert(!apaJournalRestore(0) && !journal()->num);
+    assert(first->created.sec == 3 && last->created.sec == 4);
+    assert(!apaCacheDeinit());
+}
 int main(void){
     checkPartitionSize();
     int err=0;u32 tail=setup();
@@ -145,18 +187,19 @@ int main(void){
     journal()->num=127;unsigned before=writes;
     assert(apaJournalRestore(0)==-EIO&&journal()->num==127&&writes==before);
     assert(!apaCacheDeinit());
-    puts("PASS: PFS and HDL partition sizing, production 20-entry APA cache, 223 partitions, lost link writes, durable journal replay/retry, eviction protection, failed journal writes and lookup error propagation");
+    checkPartitionDates();
+    puts("PASS: PFS and HDL sizing, batch ctime writes, protection against stale edits, durable journal replay, eviction protection and lookup error propagation");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='apa-metadata-') as tmp:
     tmp=Path(tmp)
     (tmp/'types.h').write_text('#include <stdint.h>\ntypedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef int32_t s32;typedef uint64_t u64;\n')
-    (tmp/'hdd-ioctl.h').write_text('#define APA_IDMAX 32\n#define APA_PASSMAX 8\n#define APA_MAXSUB 64\n#define APA_FLAG_SUB 1\n#define APA_TYPE_FREE 0\n#define APA_IO_MODE_READ 0\n#define APA_IO_MODE_WRITE 1\n')
+    (tmp/'hdd-ioctl.h').write_text('#define APA_IDMAX 32\n#define APA_PASSMAX 8\n#define APA_MAXSUB 64\n#define APA_FLAG_SUB 1\n#define APA_TYPE_FREE 0\n#define APA_TYPE_MBR 1\n#define APA_IO_MODE_READ 0\n#define APA_IO_MODE_WRITE 1\n')
     (tmp/'iomanX.h').write_text('')
     (tmp/'test.c').write_text(code)
     # Legacy tracing uses the IOP's 32-bit long ABI; it is not under test.
     subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-format','-fsanitize=address,undefined',
-                    '-fno-sanitize-recover=undefined','-DAPA_OSD_VER','-I',str(tmp),'-I',str(root/'iop/ps2hdd_osd'),
+                    '-fno-sanitize-recover=undefined','-DAPA_OSD_VER','-I',str(tmp),'-I',str(root/'iop/ps2hdd_osd'),'-I',str(root/'include'),
                     str(tmp/'test.c'),str(root/'iop/ps2hdd_osd/cache.c'),str(root/'iop/ps2hdd_osd/journal.c'),
                     '-o',str(tmp/'test')],check=True)
     result = subprocess.run([str(tmp/'test')], capture_output=True, text=True, timeout=30)
