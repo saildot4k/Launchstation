@@ -11,6 +11,8 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "src/dash_worker.c").read_text()
+header = (root / "include/dash_internal.h").read_text()
+flags = header[header.index("enum DashJobFlags"):header.index("void dashWorkerInit(void);")]
 queue = source[source.index("#define WORKER_STACK_SIZE"):source.index("// Waiting for results")]
 stub = r'''
 #include <assert.h>
@@ -44,7 +46,11 @@ void dashWorkerPump(void);
 '''
 checks = r'''
 static int ran, finished, expected = 1;
-static void run(void *arg) {assert(*(int *)arg == expected); ran++;}
+static void run(void *arg) {
+    assert(*(int *)arg == expected);
+    assert(drained == expected - 1);
+    ran++;
+}
 static void done(void *arg) {assert(*(int *)arg == expected++); finished++;}
 int main(void) {
     int args[JOB_QUEUE + 2], ids[JOB_QUEUE + 1];
@@ -53,7 +59,8 @@ int main(void) {
     assert(ran == 0 && finished == 0 && next_id == 1);
     dashWorkerInit();
     for (int i=0; i<JOB_QUEUE+1; i++) {
-        ids[i]=dashWorkerSubmit("queued", 1, run, done, &args[i]);
+        int flags = i == 0 ? DASH_JOB_SKIP_MC_WAIT : DASH_JOB_VISIBLE;
+        ids[i]=dashWorkerSubmit("queued", flags, run, done, &args[i]);
         assert(ids[i] == i+1);
     }
     assert(q_count == JOB_QUEUE && cur_state == CUR_RUNNING);
@@ -63,8 +70,8 @@ int main(void) {
     assert(!dashWorkerDone(-1) && !dashWorkerDone(0));
     for (int i=0; i<JOB_QUEUE+1; i++) {
         assert(!dashWorkerDone(ids[i]));
-        cur.run(cur.arg); /* deterministic completion of one kernel job */
-        cur_state=CUR_FINISHED;
+        runCurrentJob();
+        assert(drained == i); /* the disc-only job skips the filesystem barrier */
         if (i == 0) installer_fault = -502;
         dashWorkerPump();
         assert(dashWorkerDone(ids[i]));
@@ -75,7 +82,7 @@ int main(void) {
         }
     }
     assert(!dashWorkerBusy() && ran == JOB_QUEUE+1 && finished == ran);
-    puts("PASS: unavailable/full rejection, caller ownership, no UI libmc wait, FIFO IDs and callbacks");
+    puts("PASS: unavailable/full rejection, caller ownership, scoped libmc waits, FIFO IDs and callbacks");
 }
 '''
 compiler = shutil.which("gcc") or shutil.which("clang")
@@ -84,7 +91,7 @@ if not compiler:
 with tempfile.TemporaryDirectory(prefix="wle-worker-") as tmp:
     c = Path(tmp) / "queue.c"
     exe = Path(tmp) / "queue-test.exe"
-    c.write_text(stub + queue + checks)
+    c.write_text(stub + flags + queue + checks)
     subprocess.run([compiler, "-std=c11", str(c), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 

@@ -19,6 +19,7 @@
 #include "dash_sound.h"
 #include "hdd_header_injector.h"
 #include "hdd_filesystem.h"
+#include "hdd_partition_dates.h"
 #include "hdd_app.h"
 #include "hdd_format.h"
 #include "hdd_partition_size.h"
@@ -45,6 +46,8 @@ typedef struct
 {
 	char name[MAX_PART_NAME + 1];
 	u32 raw_mb;
+	u32 date_sector;
+	HddPartitionDate created;
 	int nsub;      /* extra segments (stat.private_0) */
 	int type;
 	int pfs_state; /* 0 unknown/retry, 1 loaded, 2 loading, -1 failed */
@@ -62,7 +65,7 @@ static struct
 	unsigned filesystem;
 	int filesystem_error;
 	u32 size_mb, apa_mb, used_mb, free_mb;
-	int scanned, scanning, overflow;
+	int scanned, scanning, overflow, scan_error;
 	int resume_checked, resume_available;
 	HddPart *parts;
 	int n;
@@ -89,7 +92,8 @@ enum {
 	HOP_RESUME_AVAILABLE,
 	HOP_SYSTEM_APPS,
 	HOP_ENABLE_BOOT_FLAG,
-	HOP_READ_BOOT_FLAG
+	HOP_READ_BOOT_FLAG,
+	HOP_PARTITION_DATES
 };
 
 typedef struct
@@ -118,6 +122,8 @@ typedef struct
 	/* header list */
 	HddHeaderSourcePartition *sources;
 	int nsources, invalid;
+	HddPartitionDateUpdate *date_updates;
+	int dates_written;
 	int abandoned;
 } HddJob;
 
@@ -198,7 +204,7 @@ static int hddReadFormatSector(void *context, uint32_t lba, void *sector)
 static void scanRun(HddJob *j)
 {
 	iox_dirent_t de;
-	int fd, i;
+	int fd, i, read;
 
 	j->status = fileXioDevctl("hdd0:", HDIOC_STATUS, NULL, 0, NULL, 0);
 	j->present = (hddCheckPresent() >= 0);
@@ -243,7 +249,7 @@ static void scanRun(HddJob *j)
 		j->ret = fd;
 		return;
 	}
-	while (fileXioDread(fd, &de) > 0) {
+	while ((read = fileXioDread(fd, &de)) > 0) {
 		u32 mb = de.stat.size / SECTORS_PER_MB;
 
 		if (de.stat.mode == APA_TYPE_FREE)
@@ -252,27 +258,31 @@ static void scanRun(HddJob *j)
 		for (i = 0; i < j->n; i++)
 			if (!strcmp(de.name, j->parts[i].name))
 				break;
-		if (i < j->n) {
-			/* another segment of a partition seen before */
-			j->parts[i].raw_mb += mb;
-			continue;
-		}
-		if (j->n >= MAX_PARTITIONS) {
+		if (i >= MAX_PARTITIONS) {
 			j->overflow = 1;
 			break;
 		}
-		memset(&j->parts[j->n], 0, sizeof(HddPart));
-		snprintf(j->parts[j->n].name, sizeof(j->parts[j->n].name), "%.32s", de.name);
-		j->parts[j->n].raw_mb = mb;
-		j->parts[j->n].nsub = de.stat.private_0;
+		HddPart *part = &j->parts[i];
+		if (i == j->n)
+			memset(part, 0, sizeof(*part));
+		if (!(de.stat.attr & APA_FLAG_SUB) && de.stat.mode != APA_TYPE_MBR &&
+		    !strncmp(de.name, "PP.", 3)) {
+			part->date_sector = de.stat.private_5;
+			memcpy(&part->created, de.stat.ctime, sizeof(part->created));
+		}
+		part->raw_mb += mb;
+		if (i < j->n)
+			continue;
+		snprintf(part->name, sizeof(part->name), "%.32s", de.name);
+		part->nsub = de.stat.private_0;
 		if (de.stat.mode == APA_TYPE_MBR)
-			j->parts[j->n].type = HP_SYSTEM;
+			part->type = HP_SYSTEM;
 		else if (de.stat.mode == 0x1337)
-			j->parts[j->n].type = HP_HDL;
+			part->type = HP_HDL;
 		else if (de.stat.mode == APA_TYPE_PFS)
-			j->parts[j->n].type = HP_PFS;
+			part->type = HP_PFS;
 		else
-			j->parts[j->n].type = HP_OTHER;
+			part->type = HP_OTHER;
 		j->n++;
 		if ((j->n & 31) == 0) {
 			char s[48];
@@ -281,6 +291,8 @@ static void scanRun(HddJob *j)
 		}
 	}
 	fileXioDclose(fd);
+	if (read < 0)
+		j->ret = read;
 }
 
 static void pfsRun(HddJob *j)
@@ -349,6 +361,22 @@ static int unmountForRename(const char *partition)
 	return 0;
 }
 
+static void partitionDatesRun(HddJob *j)
+{
+	dashWorkerStatus(NULL, 0, j->size);
+	while (j->dates_written < j->size) {
+		int count = j->size - j->dates_written;
+		if (count > HDD_PARTITION_DATE_BATCH)
+			count = HDD_PARTITION_DATE_BATCH;
+		j->ret = fileXioDevctl("hdd0:", HDD_DEVCTL_SET_PARTITION_DATES, j->date_updates + j->dates_written,
+		                       count * sizeof(*j->date_updates), NULL, 0);
+		if (j->ret < 0)
+			return;
+		j->dates_written += count;
+		dashWorkerStatus(NULL, j->dates_written, j->size);
+	}
+}
+
 static void hddJobRun(void *arg)
 {
 	HddJob *j = (HddJob *)arg;
@@ -381,6 +409,9 @@ static void hddJobRun(void *arg)
 			break;
 		case HOP_RENAME_GAME:
 			j->ret = HdlRenameGame(j->a, j->b);
+			break;
+		case HOP_PARTITION_DATES:
+			partitionDatesRun(j);
 			break;
 		case HOP_FORMAT:
 			{
@@ -479,6 +510,7 @@ static void hddJobFree(HddJob *j)
 {
 	free(j->parts);
 	free(j->sources);
+	free(j->date_updates);
 	free(j);
 }
 
@@ -622,6 +654,7 @@ static int scan(void)
 	hm.apa_mb = j->apa_mb;
 	hm.used_mb = j->used_mb;
 	hm.overflow = j->overflow;
+	hm.scan_error = j->ret;
 	hm.scanned = 1;
 	hm.resume_checked = hm.resume_available = 0;
 	recomputeFree();
@@ -1587,6 +1620,307 @@ static int installedSystemApps(void)
     return installed;
 }
 
+typedef struct
+{
+	HddPart *part;
+	int original_rank;
+	int marked;
+} HddDateRow;
+
+static uint64_t partitionDateKey(const HddPartitionDate *date)
+{
+	if (!hddPartitionDateValid(date))
+		return 0;
+	return ((uint64_t)date->year << 40) | ((uint64_t)date->month << 32) |
+	       ((uint64_t)date->day << 24) | ((uint64_t)date->hour << 16) |
+	       ((uint64_t)date->minute << 8) | date->second;
+}
+
+static int partitionDateRowCmp(const void *a, const void *b)
+{
+	const HddDateRow *x = a, *y = b;
+	uint64_t xdate = partitionDateKey(&x->part->created), ydate = partitionDateKey(&y->part->created);
+	if (xdate != ydate)
+		return xdate > ydate ? -1 : 1;
+	return (x->part->date_sector > y->part->date_sector) - (x->part->date_sector < y->part->date_sector);
+}
+
+/* Insert at the gap before target, including the gap after the last row. */
+static int partitionDatesDrop(HddDateRow *rows, HddDateRow *scratch, int count, int target)
+{
+	int i, next = 0, first;
+	for (i = 0; i < target; i++)
+		if (!rows[i].marked)
+			scratch[next++] = rows[i];
+	first = next;
+	for (i = 0; i < count; i++)
+		if (rows[i].marked) {
+			scratch[next] = rows[i];
+			scratch[next++].marked = 0;
+		}
+	for (i = target; i < count; i++)
+		if (!rows[i].marked)
+			scratch[next++] = rows[i];
+	memcpy(rows, scratch, count * sizeof(*rows));
+	return first;
+}
+
+static int partitionDatesEdit(HddDateRow *rows, HddDateRow *scratch, int count)
+{
+	enum { visible = 10 };
+	const float w = 576.0f, h = 356.0f;
+	const float x = (DASH_VW - w) * 0.5f, y = (DASH_VH - h) * 0.5f;
+	const float ly = y + 72.0f, row_h = DASH_LIST_ROW_H;
+	float open = 0.0f, scroll = -1.0f;
+	int cursor = 0, marked = 0, carrying = 0, save = 0;
+	DashInput in;
+
+	dashInputFlush();
+	for (;;) {
+		int prev = cursor, wrapped = 0;
+		int length = count + carrying;
+		float dt, opacity;
+		char status[32];
+		const char *pick_label;
+		DashHint hints[4];
+
+		dashInputPoll(&in);
+		if (in.pressed & DASH_IN_UP) {
+			wrapped = cursor == 0;
+			cursor = wrapped ? length - 1 : cursor - 1;
+		}
+		if (in.pressed & DASH_IN_DOWN) {
+			wrapped |= cursor == length - 1;
+			cursor = (cursor + 1) % length;
+		}
+		if (in.pressed & DASH_IN_LEFT)
+			cursor = listPageIndex(cursor, length, visible, -1);
+		if (in.pressed & DASH_IN_RIGHT)
+			cursor = listPageIndex(cursor, length, visible, 1);
+		if (cursor != prev)
+			dashSoundPlay(DASH_SND_CURSOR);
+		if (in.pressed & DASH_IN_BACK) {
+			dashSoundPlay(DASH_SND_CANCEL);
+			if (!carrying)
+				break;
+			carrying = 0;
+			if (cursor == count)
+				cursor--;
+		} else if (!carrying && (in.pressed & DASH_IN_START)) {
+			save = 1;
+			break;
+		} else if (in.pressed & DASH_IN_OK) {
+			if (carrying) {
+				cursor = partitionDatesDrop(rows, scratch, count, cursor);
+				carrying = marked = 0;
+				wrapped = 1;
+			} else {
+				if (!marked) {
+					rows[cursor].marked = 1;
+					marked = 1;
+				}
+				carrying = 1;
+			}
+			dashSoundPlay(DASH_SND_CONFIRM);
+		} else if (!carrying && (in.pressed & DASH_IN_FAV)) {
+			rows[cursor].marked = !rows[cursor].marked;
+			marked += rows[cursor].marked ? 1 : -1;
+			wrapped |= cursor == count - 1;
+			cursor = (cursor + 1) % count;
+			dashSoundPlay(DASH_SND_CURSOR);
+		}
+
+		length = count + carrying;
+		if (wrapped)
+			scroll = -1.0f;
+		dt = dashVisualUpdate();
+		scroll = listSlideTop(scroll, listCenteredTop(cursor, length, visible), cursor, length, visible,
+		                      dashApproach(0.0f, 1.0f, 14.0f * dashAnimSpeed(), dt));
+		open = dashApproach(open, 1.0f, 16.0f * dashAnimSpeed(), dt);
+		opacity = dashEaseOutCubic(open);
+		snprintf(status, sizeof(status), carrying ? "%d to move" : "%d marked", marked);
+
+		dashRenderScene();
+		dashModalBackdrop(opacity);
+		dashGfxPushAlpha(opacity);
+		dashModalPanel(x, y, w, h, opacity);
+		dashIcon(DI_CLOCK, x + 24, y + 18, 24, DASH_C_ACCENT);
+		dashTextS(x + 58, y + 18, "Partition dates", DASH_FS_LABEL, DASH_C_TEXT);
+		dashTextS(x + 58, y + 45, "Newest first", DASH_FS_CAPTION, DASH_C_TEXT3);
+		dashTextRight(x + w - 24, y + 22, status, DASH_FS_CAPTION, DASH_C_TEXT2);
+		dashGfxScissor(x + 15, ly - 2, w - 30, visible * row_h + 2);
+		for (int i = (int)scroll; i < length && i < (int)scroll + visible + 1; i++) {
+			float ry = ly + (i - scroll) * row_h;
+			if (i == cursor) {
+				if (carrying)
+					dashRect(x + 22, ry, w - 50, 2.0f, DASH_C_ACCENT);
+				else
+					dashDrawSelection(x + 18, ry, w - 42, row_h - 2, 6, 1.0f);
+			}
+			if (i == count) {
+				dashTextS(x + 50, ry + 3, "End of list", DASH_FS_SMALL, DASH_C_TEXT3);
+				continue;
+			}
+			DashColor col = rows[i].marked ? DASH_C_OK : dashItemColor(!carrying && i == cursor);
+			dashIcon(rows[i].marked ? DI_CHECK : DI_PARTITION, x + 26, ry + 4, 16, col);
+			dashTextFit(x + 50, ry + 2, w - 83, rows[i].part->name, DASH_FS_SMALL, col);
+		}
+		dashGfxScissorReset();
+		dashDrawScrollbar(x + w - 14, ly, visible * row_h, scroll, visible, length);
+		pick_label = carrying ? "Drop here" : "Pick up";
+		hints[0] = (DashHint){dashOkIcon(), NULL, pick_label};
+		hints[1] = (DashHint){DI_BTN_SQUARE, NULL, "Mark"};
+		hints[2] = (DashHint){dashBackIcon(), NULL, carrying ? "Cancel move" : "Cancel"};
+		hints[3] = (DashHint){DI_BTN_START, NULL, "Save"};
+		for (int i = 0; i < 4; i++) {
+			if (carrying && (i == 1 || i == 3))
+				continue;
+			float hx = x + 24 + i * 123.0f, hy = y + h - 34;
+			hx += dashDrawButton(hx, hy, hints[i].button, NULL) + 4;
+			dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), hints[i].label, DASH_FS_SMALL, DASH_C_TEXT2);
+		}
+		dashGfxPopAlpha();
+		dashGfxPresent();
+	}
+	dashInputFlush();
+	return save;
+}
+
+/* Step back one second in APA's calendar without relying on time_t or TZ. */
+static int partitionDatePrevious(HddPartitionDate *date)
+{
+	if (date->second) { date->second--; return 1; }
+	date->second = 59;
+	if (date->minute) { date->minute--; return 1; }
+	date->minute = 59;
+	if (date->hour) { date->hour--; return 1; }
+	date->hour = 23;
+	if (date->day > 1) { date->day--; return 1; }
+	if (date->month > 1) {
+		date->month--;
+	} else {
+		if (date->year == 1)
+			return 0;
+		date->month = 12;
+		date->year--;
+	}
+	date->day = hddPartitionDateDays(date->year, date->month);
+	return 1;
+}
+
+/* Reuse the original date at each rank where possible. Break ties and fill
+ * invalid dates so HDD-OSD has a strict newest-first order. */
+static int partitionDatesPlan(const HddDateRow *rows, const HddDateRow *original, int count,
+                              HddPartitionDateUpdate *updates, int reuse_dates)
+{
+	HddPartitionDate date = {.day = 2, .month = 1, .year = 2000};
+	int changed = 0;
+	for (int i = 0; i < count; i++) {
+		const HddPart *p = rows[i].part;
+		const HddPartitionDate *slot = &original[i].part->created;
+		uint64_t slot_key = partitionDateKey(slot);
+		if (reuse_dates && slot_key && (!i || slot_key < partitionDateKey(&date)))
+			date = *slot;
+		else if (i && !partitionDatePrevious(&date))
+			return -ERANGE;
+		if (partitionDateKey(&date) == partitionDateKey(&p->created))
+			continue;
+		HddPartitionDateUpdate *update = &updates[changed++];
+		update->sector = p->date_sector;
+		memcpy(update->id, p->name, sizeof(update->id));
+		update->before = p->created;
+		date.reserved = p->created.reserved;
+		update->after = date;
+	}
+	return changed;
+}
+
+static int partitionDateUpdateCmp(const void *a, const void *b)
+{
+	const HddPartitionDateUpdate *x = a, *y = b;
+	return (x->sector > y->sector) - (x->sector < y->sector);
+}
+
+static void actPartitionDates(void)
+{
+	HddDateRow *rows, *scratch;
+	HddJob *j;
+	int i, count = 0;
+
+	if (hm.overflow || hm.scan_error < 0) {
+		dashModalMessage(DI_WARNING, "Partition dates", "Refresh the HDD and check that the full partition list can be read.", NULL);
+		return;
+	}
+	for (i = 0; i < hm.n; i++)
+		count += hm.parts[i].date_sector != 0;
+	if (count < 2) {
+		dashModalMessage(DI_INFO, "Partition dates", "At least two PP.* partitions are needed to change their order.", NULL);
+		return;
+	}
+	rows = malloc(2 * count * sizeof(*rows));
+	if (!rows) {
+		dashToast(DASH_TOAST_ERROR, "Out of memory");
+		return;
+	}
+	scratch = rows + count;
+	for (int row = 0, n = 0; n < hm.n; n++)
+		if (hm.parts[n].date_sector)
+			rows[row++] = (HddDateRow){.part = &hm.parts[n]};
+	qsort(rows, count, sizeof(*rows), partitionDateRowCmp);
+	for (i = 0; i < count; i++)
+		rows[i].original_rank = i;
+	if (!partitionDatesEdit(rows, scratch, count)) {
+		free(rows);
+		return;
+	}
+	int moved = 0;
+	for (i = 0; i < count; i++) {
+		scratch[rows[i].original_rank] = rows[i];
+		moved |= rows[i].original_rank != i;
+	}
+	if (!moved) {
+		free(rows);
+		return;
+	}
+
+	j = jobNew(HOP_PARTITION_DATES);
+	if (j)
+		j->date_updates = malloc(count * sizeof(*j->date_updates));
+	if (!j || !j->date_updates) {
+		if (j) hddJobFree(j);
+		free(rows);
+		dashToast(DASH_TOAST_ERROR, "Out of memory");
+		return;
+	}
+	j->size = partitionDatesPlan(rows, scratch, count, j->date_updates, 1);
+	if (j->size < 0)
+		j->size = partitionDatesPlan(rows, scratch, count, j->date_updates, 0);
+	free(rows);
+	qsort(j->date_updates, j->size, sizeof(*j->date_updates), partitionDateUpdateCmp);
+	if (!runJob(j, "Saving partition dates", 0))
+		return;
+	for (i = 0; i < j->dates_written; i++) {
+		const HddPartitionDateUpdate *update = &j->date_updates[i];
+		for (int p = 0; p < hm.n; p++)
+			if (hm.parts[p].date_sector == update->sector) {
+				hm.parts[p].created = update->after;
+				break;
+			}
+	}
+	if (j->dates_written)
+		hm.changed = 1;
+	if (j->ret < 0) {
+		char body[152];
+		snprintf(body, sizeof(body), "%d of %d date changes confirmed. %s", j->dates_written, j->size,
+		         j->ret == -EINPROGRESS ? "Restart the console to recover the APA journal before trying again." :
+		         j->ret == -ESTALE ? "Refresh the HDD before trying again." : "The HDD refused a date update.");
+		dashModalMessage(DI_WARNING, "Partition dates could not be saved", body, NULL);
+	} else {
+		dashToast(DASH_TOAST_OK, "Partition dates saved");
+	}
+	hddJobFree(j);
+}
+
 static int runBootFlagJob(int op, int *result)
 {
 	if (!dashWorkerAwaitAll("Preparing console HDD boot")) return 0;
@@ -1617,8 +1951,8 @@ static void actEnableBootFlag(void)
 static void partitionMenu(void)
 {
 	HddPart *p = (hm.n > 0 && sel < hm.n) ? &hm.parts[sel] : NULL;
-	DashMenuItem items[14];
-	int ids[14], n = 0, r, has_cnf = 0;
+	DashMenuItem items[15];
+	int ids[15], n = 0, r, has_cnf = 0;
 	int system = (p == NULL || p->type == HP_SYSTEM);
 	int reserved = (p != NULL && !strncmp(p->name, "__", 2));
 	int installed = hm.formatted ? installedSystemApps() : 0;
@@ -1636,7 +1970,8 @@ static void partitionMenu(void)
 		A_INSTALL_APP,
 		A_CREATE_GAME_MINI,
 		A_VISIBILITY,
-		A_ENABLE_BOOT_FLAG
+		A_ENABLE_BOOT_FLAG,
+		A_PARTITION_DATES
 	};
 
 	if (p != NULL && !system && dashWorkerAwaitAll("Finishing up"))
@@ -1658,6 +1993,8 @@ static void partitionMenu(void)
 #endif
 	if (installed)
 		ADD(DI_CDVD_RIPPER, "Create game mini partitions...", "8 MiB launcher per game", 0, A_CREATE_GAME_MINI);
+	if (hm.formatted)
+		ADD(DI_CLOCK, "Partition dates...", NULL, 0, A_PARTITION_DATES);
 	if (p != NULL) {
 		if (p->type == HP_HDL)
 			ADD(DI_DISC, "Rename game...", NULL, 0, A_RENAME_GAME);
@@ -1708,6 +2045,9 @@ static void partitionMenu(void)
 			break;
 		case A_RENAME_GAME:
 			actRenameGame(p);
+			break;
+		case A_PARTITION_DATES:
+			actPartitionDates();
 			break;
 		case A_INJECT:
 			actInject(p);

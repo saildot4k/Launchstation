@@ -29,6 +29,8 @@ Default app scanning: `mc:/APPS`, `mc:/BOOT`, `mass:/APPS`, `mass:/BOOT`, each o
 
 **Tools → CDVD Ripper** reads PS2 game discs to ISO or an internal HDLoader partition and PS1 game discs to BIN/CUE or POPStarter VCD. ISO destinations exclude memory cards and USB. PS2 CDs with audio are saved as 2048-byte data sectors. PS1 track positions come from the disc table of contents.
 
+The ripper looks up the disc ID in the PSBBN DP title catalog and suggests an editable game title or filename. If the lookup is unavailable, it uses the disc ID, or a generic disc name when the ID cannot be read.
+
 For a PS1 VCD, choose **ata0:/POPS/ (exFAT HDD)** to rip directly to the internal drive. Launchstation creates the `POPS` folder if needed. To play these VCDs in POPStarter, download `usbd.irx` and `usbhdfsd.irx` and copy both files to `mc0:/POPSTARTER/` or `mc1:/POPSTARTER/`. [ATA Assault releases](https://github.com/saildot4k/ATA-Assault/releases)
 
 **HDD Manager → Options → Create game mini partitions** appears when the HOSDMenu or PSBBN DP executable is present. It accepts multiple images and writes an 8 MiB `PP.*` launcher for each game. Place PS2 ISOs in `ata0:/CD` or `ata0:/DVD`, POPStarter VCDs in `hdd0:/__.POPS`, and Ember BIN/CUE pairs in `ata0:/Ember/games/<Game>/` before selecting them.

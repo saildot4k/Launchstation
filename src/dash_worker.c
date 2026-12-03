@@ -76,17 +76,23 @@ static int park_depth;
 static int sem_parked = -1;
 
 //--------------------------------------------------------------
+static void runCurrentJob(void)
+{
+	/* The UI marks this job running before waking us, preventing new
+	 * status polls. Finish a pending libmc request before filesystem I/O. */
+	if (!(cur.flags & DASH_JOB_SKIP_MC_WAIT))
+		filerRootMcPollIdle();
+	if (cur.run != NULL)
+		cur.run(cur.arg);
+	cur_state = CUR_FINISHED;
+}
+
 static void workerMain(void *unused)
 {
 	(void)unused;
 	while (1) {
 		WaitSema(sem_go);
-		/* The UI marks this job running before waking us, preventing new
-		 * status polls. Drain the previous libmc request off the UI thread. */
-		filerRootMcPollIdle();
-		if (cur.run != NULL)
-			cur.run(cur.arg);
-		cur_state = CUR_FINISHED;
+		runCurrentJob();
 	}
 }
 

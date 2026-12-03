@@ -1,5 +1,6 @@
 #include "dash_internal.h"
 #include "cdvd_rip.h"
+#include "dash_game_metadata.h"
 #include "filer_shared.h"
 #include "init.h"
 #include "neutrino_gameid.h"
@@ -7,6 +8,7 @@
 #include "popstarter_internal.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <malloc.h>
 #include <stdlib.h>
 
@@ -234,7 +236,7 @@ static int copyDisc(void *context, int fd, uint32_t lba, uint32_t sectors)
         ret = writeAll(fd, transfer->buffer, count * size, job->format == RIP_HDL);
         if (ret < 0) return ret;
         lba += count;
-        dashWorkerStatus("Ripping disc", lba, job->layout.sectors);
+        dashWorkerStatus(NULL, lba, job->layout.sectors);
     }
     return job->cancel ? -ECANCELED : 0;
 }
@@ -405,6 +407,56 @@ static void ripDisc(void *context)
     if (sceCdStop()) sceCdSync(0);
 }
 
+static DashTransferStats ripTransferStats(int done, int total, unsigned sector_size, u64 elapsed)
+{
+    DashTransferStats stats = {
+        .written_total = (u64)done * sector_size,
+        .current_speed = -1,
+        .average_speed = -1,
+        .remaining_seconds = done == total ? 0 : -1
+    };
+    if (done > 0 && elapsed >= 1000) {
+        u64 speed = stats.written_total * 1000 / elapsed;
+        if (speed > 0) {
+            u64 remaining = ((u64)(total - done) * sector_size + speed - 1) / speed;
+            stats.average_speed = speed > INT_MAX ? INT_MAX : (int)speed;
+            stats.remaining_seconds = remaining > INT_MAX ? INT_MAX : (int)remaining;
+        }
+    }
+    return stats;
+}
+
+static void awaitRip(int id, DiscRip *job)
+{
+    char destination[MAX_PATH + sizeof(job->id) + 2];
+    const int total = job->layout.sectors;
+    const unsigned sector_size = ps1(job) ? RIP_CD_RAW_SIZE : RIP_ISO_SECTOR_SIZE;
+    const u64 started = Timer();
+    int done = 0;
+
+    if (job->format == RIP_HDL)
+        snprintf(destination, sizeof(destination), "hdd0:%s  %s", job->partition, job->title);
+    else if (job->id[0] && strcmp(job->id, job->title))
+        snprintf(destination, sizeof(destination), "%s  %s", job->id, job->output);
+    else
+        snprintf(destination, sizeof(destination), "%s", job->output);
+
+    while (!dashWorkerDone(id)) {
+        DashInput in;
+        int written, progress_total;
+
+        dashWorkerPump();
+        if (dashWorkerDone(id)) break;
+        dashInputPoll(&in);
+        if (in.pressed & DASH_IN_BACK) job->cancel = 1;
+        dashWorkerGetStatus(NULL, 0, &written, &progress_total);
+        if (progress_total == total && written > done && written <= total) done = written;
+        DashTransferStats stats = ripTransferStats(done, total, sector_size, Timer() - started);
+        dashLoadingTransferFrame("Ripping disc", destination, done, total, &stats, job->cancel);
+    }
+    dashLoadingEnd();
+}
+
 static int outputDevice(const char *path, int allow_usb)
 {
     const char *colon = strchr(path, ':');
@@ -445,12 +497,78 @@ static int chooseRipFolder(DiscRip *job)
     return 1;
 }
 
-static int validTitle(const char *title)
+static const char invalidFilenameChars[] = "\\/:*?\"<>|";
+
+static int validTitle(const char *title, int filename)
 {
     size_t len = strlen(title);
-    return len && title[0] != ' ' && title[0] != '.' && title[len - 1] != ' ' &&
-           title[len - 1] != '.' && strcspn(title, "\\/:*?\"<>|\r\n\t") == len;
+    if (!len || title[0] == ' ' || title[len - 1] == ' ') return 0;
+    for (const unsigned char *p = (const unsigned char *)title; *p; p++)
+        if (*p < 32 || *p == 127) return 0;
+    return !filename || (title[0] != '.' && title[len - 1] != '.' &&
+                         strcspn(title, invalidFilenameChars) == len);
 }
+
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+typedef struct {
+    DashGameMetadata metadata;
+    DiscRip *job;
+} RipTitleLookup;
+
+/* The keyboard edits single bytes, and rip destinations use several encodings.
+ * Fold common Latin accents and replace unsupported characters with spaces. */
+static void applyRipTitle(DiscRip *job, const char *title)
+{
+    static const char latin[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTs"
+                                "aaaaaaaceeeeiiiidnooooo ouuuuyty";
+    char name[sizeof(job->title)];
+    size_t length = 0;
+    int filename = job->format != RIP_HDL;
+    const unsigned char *p = (const unsigned char *)title;
+
+    while (*p && length < sizeof(name) - 1) {
+        unsigned char c = *p++;
+        if (c >= 128) {
+            if (c == 0xc3 && (*p & 0xc0) == 0x80)
+                c = latin[*p++ & 0x3f];
+            else {
+                while ((*p & 0xc0) == 0x80) p++;
+                c = ' ';
+            }
+        }
+        if (c < 32 || c == 127 || (filename && strchr(invalidFilenameChars, c)))
+            c = ' ';
+        if (c == ' ' && (!length || name[length - 1] == ' ')) continue;
+        if (filename && c == '.' && !length) continue;
+        name[length++] = c;
+    }
+    while (length && (name[length - 1] == ' ' || (filename && name[length - 1] == '.'))) length--;
+    name[length] = 0;
+    if (validTitle(name, filename)) memcpy(job->title, name, length + 1);
+}
+
+static void lookupRipTitle(void *context)
+{
+    RipTitleLookup *lookup = context;
+    DiscRip *job = lookup->job;
+    char title[sizeof(job->title)];
+    if (dashGameMetadataTitle(&lookup->metadata, !ps1(job), job->id, title, sizeof(title)))
+        applyRipTitle(job, title);
+}
+
+static void suggestRipTitle(DiscRip *job)
+{
+    if (!dashGameMetadataIdValid(job->id)) return;
+    RipTitleLookup lookup = {.job = job};
+    const char *activity = "Looking up disc title";
+    dashGameMetadataStart(&lookup.metadata, activity);
+    if (lookup.metadata.online) {
+        int id = dashWorkerSubmit(activity, DASH_JOB_SKIP_MC_WAIT, lookupRipTitle, NULL, &lookup);
+        if (id > 0) dashWorkerAwait(id, activity, 0);
+    }
+    dashGameMetadataFree(&lookup.metadata);
+}
+#endif
 
 static void ripFailure(const DiscRip *job)
 {
@@ -478,7 +596,7 @@ static void chooseRip(DiscRip *job)
     int selection, id;
 
     loadCdModules();
-    id = dashWorkerSubmit("Reading disc", 0, probeDisc, NULL, job);
+    id = dashWorkerSubmit("Reading disc", DASH_JOB_SKIP_MC_WAIT, probeDisc, NULL, job);
     if (id <= 0) return;
     dashWorkerAwait(id, "Reading disc", 0);
     if (job->result < 0) {
@@ -493,6 +611,12 @@ static void chooseRip(DiscRip *job)
     if (selection < 0) return;
     job->format = ps1(job) ? RIP_BIN + selection : RIP_ISO + selection;
 
+    /* Internet setup can reset the IOP, so finish before opening the destination. */
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+    suggestRipTitle(job);
+#endif
+    /* Destination preparation can issue fileXio calls on the UI thread. */
+    filerRootMcPollIdle();
     if (job->format == RIP_HDL) {
         if (!loadHddModules() || fileXioDevctl("hdd0:", HDIOC_STATUS, NULL, 0, NULL, 0) != 0) {
             dashModalMessage(DI_WARNING, "HDLoader partition unavailable", "A formatted internal APA HDD is required.", NULL);
@@ -503,8 +627,10 @@ static void chooseRip(DiscRip *job)
     if (job->format == RIP_HDL ?
         !dashModalKeyboard("HDLoader game title", job->title, sizeof(job->title) - 1) :
         !dashModalFilename("Disc image name", job->title, sizeof(job->title) - 1, job->folder)) return;
-    if (!validTitle(job->title)) {
-        dashModalMessage(DI_WARNING, "Invalid name", "Enter a file name without path separators or reserved characters.", NULL);
+    if (!validTitle(job->title, job->format != RIP_HDL)) {
+        dashModalMessage(DI_WARNING, "Invalid name", job->format == RIP_HDL ?
+                         "Enter a game title without control characters." :
+                         "Enter a file name without path separators or reserved characters.", NULL);
         return;
     }
     if (job->format == RIP_HDL) {
@@ -545,10 +671,7 @@ static void chooseRip(DiscRip *job)
     sceCdMmode(dvd(job) ? SCECdMmodeDvd : SCECdMmodeCd);
     id = dashWorkerSubmit("Ripping disc", 0, ripDisc, NULL, job);
     if (id <= 0) { job->result = -EBUSY; ripFailure(job); return; }
-    if (!dashWorkerAwait(id, "Ripping disc", 1)) {
-        job->cancel = 1;
-        dashWorkerAwait(id, "Stopping disc rip", 0);
-    }
+    awaitRip(id, job);
     if (job->result < 0) ripFailure(job);
     else dashModalMessage(DI_CHECK, "Disc rip complete", job->format == RIP_HDL ? job->partition : job->output, NULL);
 }

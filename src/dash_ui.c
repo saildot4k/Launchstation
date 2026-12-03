@@ -1206,14 +1206,19 @@ void dashModalMessage(int icon, const char *title, const char *body, const char 
 //--------------------------------------------------------------
 static int loading_active;
 static char loading_title[64];
-static char loading_status[128];
+static char loading_status[MAX_PATH + 16];
 static char loading_copied[64];
 static char loading_transfer[3][96]; /* Average speed, ETA, total bytes. */
 static float loading_fraction;
 static int loading_done, loading_total;
-static u64 loading_last_draw;
+static u64 loading_last_draw, loading_started;
 static float loading_open;
-static int loading_cancel;
+static enum {
+	LOADING_NO_ACTION,
+	LOADING_BACKGROUND,
+	LOADING_CANCEL,
+	LOADING_CANCELLING
+} loading_cancel;
 static DashLoadingView loading_view;
 
 DashLoadingView dashLoadingSetView(DashLoadingView view)
@@ -1260,15 +1265,33 @@ static void loadingBarShape(float x, float y, float w, DashColor color)
 	}
 }
 
+static void loadingBegin(const char *title)
+{
+	loading_active = 1;
+	loading_open = 0.3f;
+	loading_started = Timer();
+	loading_cancel = LOADING_NO_ACTION;
+	dashStrCopy(loading_title, title, sizeof(loading_title));
+	loading_status[0] = '\0';
+	loading_copied[0] = '\0';
+	loading_transfer[0][0] = '\0';
+	loading_fraction = 0.0f;
+	loading_done = loading_total = 0;
+}
+
 static void loadingDraw(void)
 {
 	int file_progress = loading_copied[0] != '\0';
-	int transfer = file_progress && loading_transfer[0][0] != '\0';
-	float w = 420.0f, h = file_progress ? (transfer ? 210.0f : 154.0f) + (loading_cancel ? 28.0f : 0.0f) :
-	                     loading_cancel ? 150.0f : 128.0f;
+	int transfer = loading_transfer[0][0] != '\0';
+	int show_destination = transfer && !file_progress;
+	float w = show_destination ? 500.0f : 420.0f;
+	float h = 128.0f + (file_progress ? 26.0f : 0.0f) + (transfer ? 56.0f : 0.0f);
+	if (loading_cancel)
+		h += file_progress || transfer ? 28.0f : 22.0f;
 	float x = (DASH_VW - w) * 0.5f, y = (DASH_VH - h) * 0.5f;
 	float bar_y = y + 102.0f;
 	float bytes_y = bar_y + 8.0f + STACKED_LABEL_GAP;
+	float stats_y = bytes_y + (file_progress ? 30.0f : 0.0f);
 	float dt = dashVisualUpdate();
 
 	if (loading_view != NULL) {
@@ -1286,15 +1309,19 @@ static void loadingDraw(void)
 	dashDrawSpinner(x + 46, y + 50, 16, DASH_C_ACCENT);
 	dashGfxBlend(DASH_BLEND_NORMAL);
 	dashTextFit(x + 84, y + 26, w - 110, loading_title, DASH_FS_LABEL, DASH_C_TEXT);
-	dashTextFit(x + 84, y + 58, w - 110, loading_status, DASH_FS_SMALL, DASH_C_TEXT2);
+	if (show_destination)
+		dashTextScrollTimed(x + 84, y + 58, w - 110, loading_status, DASH_FS_SMALL, DASH_C_TEXT2,
+		                   (Timer() - loading_started) / 1000.0f);
+	else
+		dashTextFit(x + 84, y + 58, w - 110, loading_status, DASH_FS_SMALL, DASH_C_TEXT2);
 	if (file_progress) {
 		dashTextFit(x + 30, bytes_y, (w - 76) * 0.5f,
 		            loading_copied, DASH_FS_SMALL, DASH_C_TEXT2);
 		dashTextRight(x + w - 30, bytes_y, loading_transfer[2], DASH_FS_SMALL, DASH_C_TEXT2);
 	}
 	if (transfer) {
-		dashTextFit(x + 30, bytes_y + 30, w - 60, loading_transfer[0], DASH_FS_SMALL, DASH_C_TEXT2);
-		dashTextFit(x + 30, bytes_y + 56, w - 60, loading_transfer[1], DASH_FS_SMALL, DASH_C_TEXT2);
+		dashTextFit(x + 30, stats_y, w - 60, loading_transfer[0], DASH_FS_SMALL, DASH_C_TEXT2);
+		dashTextFit(x + 30, stats_y + 26, w - 60, loading_transfer[1], DASH_FS_SMALL, DASH_C_TEXT2);
 	}
 	if (loading_total > 0) {
 		float p = dashClampf(loading_done / (float)loading_total, 0.0f, 1.0f);
@@ -1303,8 +1330,11 @@ static void loadingDraw(void)
 		if (loading_fraction > 0.0f)
 			loadingBarShape(x + 30, bar_y, (w - 60) * loading_fraction, DASH_C_ACCENT);
 	}
-	if (loading_cancel)
-		modalHintRow(x + 24, y + h - 34, -1, NULL, dashBackIcon(), "Continue in background");
+	if (loading_cancel == LOADING_CANCELLING)
+		dashTextFit(x + 30, y + h - 34, w - 60, "Cancelling...", DASH_FS_SMALL, DASH_C_TEXT2);
+	else if (loading_cancel)
+		modalHintRow(x + 24, y + h - 34, -1, NULL, dashBackIcon(),
+		             loading_cancel == LOADING_CANCEL ? "Cancel" : "Continue in background");
 	dashGfxPopAlpha();
 	dashGfxSetPopup(0); /* Loading/progress can redraw itself during an RPC wait. */
 	dashGfxPresent();
@@ -1313,15 +1343,7 @@ static void loadingDraw(void)
 
 void dashLoadingBegin(const char *title)
 {
-	loading_active = 1;
-	loading_open = 0.3f;
-	loading_cancel = 0;
-	dashStrCopy(loading_title, title, sizeof(loading_title));
-	loading_status[0] = '\0';
-	loading_copied[0] = '\0';
-	loading_transfer[0][0] = '\0';
-	loading_fraction = 0.0f;
-	loading_done = loading_total = 0;
+	loadingBegin(title);
 	loadingDraw();
 }
 
@@ -1344,7 +1366,7 @@ void dashLoadingRedraw(void)
 
 void dashLoadingSetCancel(int cancelable)
 {
-	loading_cancel = cancelable;
+	loading_cancel = cancelable ? LOADING_BACKGROUND : LOADING_NO_ACTION;
 }
 
 static void loadingProgress(const char *status, int done, int total)
@@ -1427,6 +1449,20 @@ static void loadingTransferDetails(const DashTransferStats *stats)
 	else
 		snprintf(loading_transfer[1], sizeof(loading_transfer[1]),
 		         "Remaining time: %d h %d m %d sec", seconds / 3600, (seconds % 3600) / 60, seconds % 60);
+}
+
+void dashLoadingTransferFrame(const char *title, const char *path, int done, int total,
+                              const DashTransferStats *stats, int cancelling)
+{
+	if (!loading_active)
+		loadingBegin(title);
+	loading_copied[0] = '\0';
+	dashStrCopy(loading_status, path, sizeof(loading_status));
+	loading_done = done;
+	loading_total = total;
+	loadingTransferDetails(stats);
+	loading_cancel = cancelling ? LOADING_CANCELLING : LOADING_CANCEL;
+	loadingDraw();
 }
 
 int DashFileTransferProgress(const char *action, const char *name, u64 remaining, u64 total,
@@ -1540,7 +1576,7 @@ void DashStorageProgress(const char *status, int done, int total)
 void dashLoadingEnd(void)
 {
 	loading_active = 0;
-	loading_cancel = 0;
+	loading_cancel = LOADING_NO_ACTION;
 	dashInputFlush();
 }
 //--------------------------------------------------------------

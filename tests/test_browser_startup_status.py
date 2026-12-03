@@ -33,6 +33,7 @@ code = label_gap + '\n' + r'''
 #include <stdio.h>
 #include <string.h>
 typedef uint64_t u64;
+#define MAX_PATH 1025
 typedef struct { int r,g,b,a; } DashColor;
 typedef struct { const char *name; } DashDevice;
 #define DASH_VW 640
@@ -117,6 +118,9 @@ static void dashTextScroll(float x,float y,float w,const char *text,float scale,
     assert(!fb.startup_status[0]);(void)w;
     snprintf(caption,sizeof(caption),"%s",text);
 }
+static void dashTextScrollTimed(float x,float y,float w,const char *text,float scale,DashColor c,float age) {
+    (void)age;dashTextScroll(x,y,w,text,scale,c);
+}
 static void dashTextRight(float x,float y,const char *text,float scale,DashColor c) {
     (void)x;(void)y;(void)scale;(void)c;metadata++;
     snprintf(metadata_text,sizeof(metadata_text),"%s",text);
@@ -145,7 +149,7 @@ start = header.index("typedef void (*DashLoadingView)")
 code += header[start:header.index(";", start)+1] + "\n"
 code += ui[ui.index("static int loading_active;"):ui.index("int dashLoadingActive(void)")]
 for signature in (
-    "int dashLoadingActive(", "static void loadingDraw(", "void dashLoadingBegin(",
+    "int dashLoadingActive(", "static void loadingBegin(", "static void loadingDraw(", "void dashLoadingBegin(",
     "void dashLoadingSetCancel(", "static void loadingProgress(", "void dashLoadingStatus(",
     "void dashLoadingFrame(", "void dashLoadingEnd(",
 ):

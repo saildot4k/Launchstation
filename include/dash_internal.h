@@ -884,6 +884,9 @@ DashLoadingView dashLoadingSetView(DashLoadingView view);
 void dashLoadingBegin(const char *title);
 void dashLoadingStatus(const char *status, int done, int total);
 void dashLoadingFrame(const char *status, int done, int total); /* always draws */
+/* Draw a transfer with a destination, rate, remaining time and Cancel. */
+void dashLoadingTransferFrame(const char *title, const char *path, int done, int total,
+                              const DashTransferStats *stats, int cancelling);
 void dashLoadingSetCancel(int cancelable); /* shows "Back: keep working in background" */
 void dashLoadingEnd(void);
 void dashLoadingRedraw(void); /* visual only; preserves byte/status progress */
@@ -903,7 +906,8 @@ enum DashJobFlags {
 	DASH_JOB_SCAN = 1 << 2,
 	DASH_JOB_SAVE = 1 << 3,
 	DASH_JOB_DEVICE = 1 << 4,
-	DASH_JOB_THEME = 1 << 5
+	DASH_JOB_THEME = 1 << 5,
+	DASH_JOB_SKIP_MC_WAIT = 1 << 6 /* job uses neither libmc nor fileXio */
 };
 
 void dashWorkerInit(void);
@@ -922,7 +926,7 @@ int dashWorkerAwait(int id, const char *title, int cancelable);
 int dashWorkerAwaitAll(const char *title);                       /* 0 = cancelled */
 int dashWorkerOnThread(void);
 void dashWorkerStatus(const char *text, int done, int total);   /* worker side */
-void dashWorkerGetStatus(char *out, int size, int *done, int *total); /* UI snapshot */
+void dashWorkerGetStatus(char *out, int size, int *done, int *total); /* UI snapshot, out may be NULL */
 void dashDrawActivity(float y); /* positioned by dashDrawNotifications */
 /* A background job rebooting the IOP parks the UI thread at its next
  * dashWorkerParkPoint(): no pad reads, no sound, until the IOP is back. */

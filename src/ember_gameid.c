@@ -124,7 +124,7 @@ static int cueFilesAvailable(char *text, const char *cue, const char *selected_b
 }
 
 static int emberCueGameID(int fd, const char *cue, char *gameID, size_t gameID_len,
-                          int for_launcher, const char *selected_bin)
+                          int for_launcher, const char *selected_bin, int *from_disc)
 {
 	char bin[MAX_PATH], *text;
 	PS1_IMAGE_READER image = {-1, 0, 0};
@@ -144,20 +144,21 @@ static int emberCueGameID(int fd, const char *cue, char *gameID, size_t gameID_l
 	if (!cueDataTrack(text, cue, bin, sizeof(bin), &image)) goto finish;
 	image.fd = openPathForRead(bin, NULL, 0);
 	if (image.fd < 0) goto finish;
-	result = buildPs1ImageGameID(&image, cue, gameID, gameID_len);
+	result = buildPs1ImageGameID(&image, cue, gameID, gameID_len, from_disc);
 	genClose(image.fd);
 finish:
 	free(text);
 	return result;
 }
 
-int buildEmberLauncherGameID(const char *cue, const char *selected_bin, char *gameID, size_t gameID_len)
+int buildEmberLauncherGameID(const char *cue, const char *selected_bin, char *gameID, size_t gameID_len, int *from_disc)
 {
+	if (from_disc) *from_disc = 0;
 	if (gameID_len < 12) return 0;
 	gameID[0] = '\0';
 	int fd = openPathForRead(cue, NULL, 0);
 	if (fd < 0) return 0;
-	int result = emberCueGameID(fd, cue, gameID, gameID_len, 1, selected_bin);
+	int result = emberCueGameID(fd, cue, gameID, gameID_len, 1, selected_bin, from_disc);
 	genClose(fd);
 	return result;
 }
@@ -172,7 +173,7 @@ int buildEmberGameID(const char *path, char *gameID, size_t gameID_len)
 	if (genCmpFileExt(path, "CUE")) {
 		fd = openPathForRead(path, NULL, 0);
 		if (fd < 0) return 0;
-		result = emberCueGameID(fd, path, gameID, gameID_len, 0, NULL);
+		result = emberCueGameID(fd, path, gameID, gameID_len, 0, NULL, NULL);
 		genClose(fd);
 		return result;
 	}
@@ -188,7 +189,7 @@ int buildEmberGameID(const char *path, char *gameID, size_t gameID_len)
 		fd = openPathForRead(cue, NULL, 0);
 	}
 	if (fd >= 0) {
-		result = emberCueGameID(fd, cue, gameID, gameID_len, 0, NULL);
+		result = emberCueGameID(fd, cue, gameID, gameID_len, 0, NULL, NULL);
 		genClose(fd);
 		return result;
 	}
@@ -199,7 +200,7 @@ int buildEmberGameID(const char *path, char *gameID, size_t gameID_len)
 		if (image.fd < 0) return 0;
 		for (int i = 0; i < 3 && !result; i++) {
 			image.sector_size = sizes[i];
-			result = buildPs1ImageGameID(&image, path, gameID, gameID_len);
+			result = buildPs1ImageGameID(&image, path, gameID, gameID_len, NULL);
 		}
 		genClose(image.fd);
 	}

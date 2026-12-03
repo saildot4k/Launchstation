@@ -31,6 +31,7 @@
 #include "hdd_fio.h"
 #include "hdd_blkio.h"
 #include "../../include/hdd_game_io.h"
+#include "../../include/hdd_partition_dates.h"
 #if defined(_IOP) && defined(APA_USE_ATAD)
 #include "../../include/hdd_format_rpc.h"
 #endif
@@ -1114,6 +1115,70 @@ static int devctlSetOsdMBR(s32 device, hddSetOsdMBR_t *mbrInfo)
     return rv;
 }
 
+static int devctlSetPartitionDates(s32 device, const HddPartitionDateUpdate *updates, unsigned arglen)
+{
+    /* A failed commit leaves recovery to APA's startup journal replay. */
+    static int commitFailed;
+    apa_cache_t *entries[HDD_PARTITION_DATE_BATCH];
+    unsigned count = arglen / sizeof(*updates), i, held = 0;
+    int rv = 0;
+
+    if (device != 0)
+        return -ENODEV;
+    if (!updates || !count || count > HDD_PARTITION_DATE_BATCH || arglen % sizeof(*updates))
+        return -EINVAL;
+    if (commitFailed)
+        return -EINPROGRESS;
+
+    /* Validate the whole batch before modifying any cached header. Sectors
+     * arrive in ascending order, so duplicates are invalid too. */
+    for (i = 0; i < count; i++) {
+        const HddPartitionDateUpdate *update = &updates[i];
+        apa_header_t *header;
+        rv = -EINVAL;
+        if (!update->sector || update->sector >= hddDevices[device].totalLBA ||
+            (i && update->sector <= updates[i - 1].sector) ||
+            strncmp(update->id, "PP.", 3) || !hddPartitionDateValid(&update->after))
+            break;
+        entries[i] = apaCacheGetHeader(device, update->sector, APA_IO_MODE_READ, &rv);
+        if (!entries[i]) {
+            if (rv == 0) rv = -EIO;
+            break;
+        }
+        held++;
+        header = entries[i]->header;
+        rv = -ESTALE;
+        if (header->start != update->sector || !header->length || header->type == APA_TYPE_FREE ||
+            header->type == APA_TYPE_MBR || header->flags & APA_FLAG_SUB ||
+            strncmp(header->id, update->id, sizeof(update->id)) ||
+            memcmp(&header->created, &update->before, sizeof(header->created)))
+            break;
+        rv = -EBUSY;
+        if (entries[i]->flags & APA_CACHE_FLAG_DIRTY)
+            break;
+        rv = 0;
+    }
+
+    if (rv == 0) {
+        for (i = 0; i < count; i++) {
+            apa_header_t *header = entries[i]->header;
+            memcpy(&header->created, &updates[i].after, sizeof(header->created));
+            header->checksum = apaCheckSum(header, 1);
+            entries[i]->flags |= APA_CACHE_FLAG_DIRTY;
+        }
+        rv = apaCacheFlushAllDirty(device);
+        if (rv < 0) {
+            /* Leave the journal intact even if another APA operation runs. */
+            apaCacheProtectJournal();
+            commitFailed = 1;
+            rv = -EINPROGRESS;
+        }
+    }
+    for (i = 0; i < held; i++)
+        apaCacheFree(entries[i]);
+    return rv;
+}
+
 int hddDevctl(iomanX_iop_file_t *f, const char *devname, int cmd, void *arg,
               unsigned int arglen, void *bufp, unsigned int buflen)
 {
@@ -1200,6 +1265,10 @@ int hddDevctl(iomanX_iop_file_t *f, const char *devname, int cmd, void *arg,
 
         case HDIOC_SETOSDMBR:
             rv = devctlSetOsdMBR(f->unit, (hddSetOsdMBR_t *)arg);
+            break;
+
+        case HDD_DEVCTL_SET_PARTITION_DATES:
+            rv = devctlSetPartitionDates(f->unit, arg, arglen);
             break;
 
         case HDIOC_GETSECTORERROR:

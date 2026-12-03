@@ -352,6 +352,7 @@ targets:
       - src/cdvd_rip_layout.c
       - src/cdvd_hdl_install.c
       - src/dash_game_mini.c
+      - src/dash_game_metadata.c
       - src/hdd_apa_boundary.c
       - src/hdd_format.c
       - src/hdd_format_recovery.c

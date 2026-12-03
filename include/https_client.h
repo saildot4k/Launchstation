@@ -63,4 +63,8 @@ int httpsDownloadFdControlled(const char *url, int fd, const char *ca_path,
                               HttpsProgressCallback progress, void *progress_arg,
                               HttpsDownloadControl control, char *error, int error_size);
 
+/* Download into a caller-owned buffer of max_bytes bytes. */
+int httpsDownloadMemory(const char *url, void *data, int max_bytes, int *out_size,
+                        const char *ca_path, char *error, int error_size);
+
 #endif
