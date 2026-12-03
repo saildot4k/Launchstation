@@ -1762,7 +1762,7 @@ static int partitionDatesEdit(HddDateRow *rows, HddDateRow *scratch, int count)
 				continue;
 			}
 			DashColor col = rows[i].marked ? DASH_C_OK : dashItemColor(!carrying && i == cursor);
-			dashIcon(rows[i].marked ? DI_CHECK : DI_HDD, x + 26, ry + 4, 16, col);
+			dashIcon(rows[i].marked ? DI_CHECK : DI_PARTITION, x + 26, ry + 4, 16, col);
 			dashTextFit(x + 50, ry + 2, w - 83, rows[i].part->name, DASH_FS_SMALL, col);
 		}
 		dashGfxScissorReset();
