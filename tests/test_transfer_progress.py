@@ -12,7 +12,7 @@ header=(root/'include/dash.h').read_text()
 start=header.index('typedef struct\n{\n\tu64 written_total;')
 stats_type=header[start:header.index('} DashTransferStats;',start)+len('} DashTransferStats;')]
 start=source.index('static void loadingDraw(')
-render_source=source[start:source.index('void dashLoadingBegin(',start)]
+render_source=source[source.index('static void loadingBegin('):source.index('void dashLoadingBegin(',start)]
 globals_source=source[source.index('static int loading_active;'):source.index('DashLoadingView dashLoadingSetView(')]
 label_gap=next(line for line in source.splitlines() if line.startswith('#define STACKED_LABEL_GAP '))
 redraw=source[source.index('void dashLoadingRedraw('):source.index('void dashLoadingSetCancel(')]
@@ -24,6 +24,7 @@ code=label_gap+'\n'+r'''
 typedef uint64_t u64;
 typedef int DashColor;
 typedef void (*DashLoadingView)(const char *);
+#define MAX_PATH 1025
 '''+globals_source+r'''
 static int active=1,worker,draws,popup;
 static void dashGfxSetPopup(int value){popup=value;}
@@ -44,12 +45,13 @@ static void dashStrCopy(char *a,const char *b,int cap){snprintf(a,cap,"%s",b);}
 #define DASH_BLEND_ADD 1
 #define DASH_BLEND_NORMAL 0
 static float panel_x,panel_y,panel_w,panel_h,bar_y,hint_y;
-static int text_count,bars;
+static int text_count,bars,scrolled;
+static char hint[40];
 static struct {float x,y,w;int right;char text[128];} texts[16];
 static float dashVisualUpdate(void){return 0.016f;}
 static float dashApproach(float v,float target,float rate,float dt){(void)v;(void)rate;(void)dt;return target;}
 static float dashClampf(float v,float lo,float hi){return v<lo?lo:v>hi?hi:v;}
-static void dashRenderScene(void){text_count=bars=0;hint_y=0;}
+static void dashRenderScene(void){text_count=bars=scrolled=0;hint_y=0;hint[0]=0;}
 static void modalBackdrop(float a){(void)a;dashGfxSetPopup(1);}
 static void dashGfxPushAlpha(float a){(void)a;}
 static void modalPanel(float x,float y,float w,float h,float alpha){
@@ -64,6 +66,11 @@ static void dashTextFit(float x,float y,float w,const char *text,float scale,Das
  texts[text_count].x=x;texts[text_count].y=y;texts[text_count].w=w;texts[text_count].right=0;
  snprintf(texts[text_count++].text,128,"%s",text);
 }
+static void dashTextScrollTimed(float x,float y,float w,const char *text,float scale,DashColor color,float age){
+ assert(age>=0);
+ scrolled++;
+ dashTextFit(x,y,w,text,scale,color);
+}
 static void dashTextRight(float x,float y,const char *text,float scale,DashColor color){
  float width=strlen(text)*6.0f;dashTextFit(x-width,y,width,text,scale,color);texts[text_count-1].right=1;
 }
@@ -73,7 +80,7 @@ static void loadingBarShape(float x,float y,float w,DashColor c){
 }
 static int dashBackIcon(void){return 0;}
 static void modalHintRow(float x,float y,int a,const char *s,int b,const char *t){
- (void)x;(void)a;(void)s;(void)b;(void)t;hint_y=y;
+ (void)x;(void)a;(void)s;(void)b;hint_y=y;snprintf(hint,sizeof(hint),"%s",t);
 }
 static void dashGfxPopAlpha(void){}
 static void dashGfxPresent(void){draws++;}
@@ -125,8 +132,9 @@ int main(void){
  assert(texts[2].x+texts[2].w<texts[3].x);
  assert(texts[3].x+texts[3].w==panel_x+panel_w-30);
  assert(texts[3].y+16<texts[4].y&&texts[4].y+16<texts[5].y&&texts[5].y+16<panel_y+panel_h);
- loading_cancel=1;loadingDraw();
- assert(panel_h==238&&hint_y>texts[5].y+16&&hint_y+16<panel_y+panel_h);loading_cancel=0;
+ loading_cancel=LOADING_BACKGROUND;loadingDraw();
+ assert(!strcmp(hint,"Continue in background"));
+ assert(panel_h==238&&hint_y>texts[5].y+16&&hint_y+16<panel_y+panel_h);loading_cancel=LOADING_NO_ACTION;
  loading_fraction=0.5f;DashFileTransferProgress("Pasting file","BIG.ELF",2ULL<<30,8ULL<<30,&stats);
  assert(loading_fraction==0.5f&&!strcmp(loading_copied,"6144.00 MB"));
  stats.file_index=2;DashFileTransferProgress("Pasting file","BIG.ELF",8ULL<<30,8ULL<<30,&stats);
@@ -188,6 +196,22 @@ int main(void){
  assert(!strcmp(loading_title,"Deleting file")&&!strcmp(loading_status,"nested.bin"));
  assert(!loading_transfer[0][0]&&!loading_copied[0]&&!loading_total&&!loading_done&&loading_fraction==0);
  loading_total=10;loading_done=3;DashFileDeleteProgress("another.bin");assert(loading_total==10&&loading_done==3);
+ dashLoadingEnd();
+ char destination[MAX_PATH + 16];
+ memset(destination,'x',sizeof(destination));
+ memcpy(destination,"SLUS_123.45  hdd0:/",19);
+ strcpy(destination+sizeof(destination)-9,"Game.iso");
+ stats.average_speed=1024*1024;stats.remaining_seconds=61;
+ dashLoadingTransferFrame("Ripping disc",destination,25,100,&stats,0);
+ assert(loading_active && scrolled==1 && !strcmp(loading_status,destination));
+ assert(!loading_copied[0] && text_count==4 && bars==2 && loading_fraction==0.25f);
+ assert(!strcmp(texts[0].text,"Ripping disc") && !strcmp(hint,"Cancel"));
+ assert(!strcmp(texts[2].text,"Average speed: 1024 KB/s"));
+ assert(!strcmp(texts[3].text,"Remaining time: 1 m 1 sec"));
+ assert(texts[1].y+16<bar_y && bar_y+8<texts[2].y && texts[3].y+16<hint_y);
+ dashLoadingTransferFrame("Ripping disc",destination,25,100,&stats,1);
+ assert(!hint[0] && !strcmp(texts[4].text,"Cancelling..."));
+ assert(!strcmp(loading_status,destination) && loading_fraction==0.25f);
  puts("PASS: numbered file title, filename, bounded rounded bar and advancing size labels matching the tab icon/text gap, average/ETA order, sizes through 64-bit and modal ownership");
 }
 '''

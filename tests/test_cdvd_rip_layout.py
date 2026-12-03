@@ -9,18 +9,61 @@ validate = dashboard[dashboard.index("static const char invalidFilenameChars[]")
                      dashboard.index("typedef struct {\n    DashGameMetadata")].split("#if defined", 1)[0]
 apply_title = dashboard[dashboard.index("static void applyRipTitle("):
                         dashboard.index("static void lookupRipTitle(")]
+progress = dashboard[dashboard.index("static DashTransferStats ripTransferStats("):
+                     dashboard.index("static int outputDevice(")]
+header = (root / "include/dash.h").read_text()
+stats_type = header[header.index("typedef struct\n{\n\tu64 written_total;"):
+                    header.index("} DashTransferStats;") + len("} DashTransferStats;")]
 choose = dashboard[dashboard.index("static void chooseRip("):]
 assert choose.index("suggestRipTitle(job)") < choose.index("loadHddModules()")
 assert choose.index("suggestRipTitle(job)") < choose.index("chooseRipFolder(job)")
+assert 'dashWorkerSubmit("Reading disc", DASH_JOB_SKIP_MC_WAIT, probeDisc,' in choose
+assert 'dashWorkerSubmit("Ripping disc", 0, ripDisc,' in choose
+assert (choose.index("dashWorkerAwait(id, \"Reading disc\"") < choose.index("filerRootMcPollIdle()")
+        < min(choose.index("loadHddModules()"), choose.index("chooseRipFolder(job)")))
 program = r'''
 #include "cdvd_rip.h"
 #include <assert.h>
 #include <errno.h>
+#include <limits.h>
+#include <stdio.h>
 #include <string.h>
 
+#define MAX_PATH 1025
+#define DASH_IN_BACK 1
 enum { RIP_ISO, RIP_HDL, RIP_BIN, RIP_VCD };
-typedef struct { char title[65]; int format; } DiscRip;
-''' + validate + apply_title + r'''
+typedef uint64_t u64;
+typedef struct {
+    RipLayout layout;
+    char title[65], id[12], output[MAX_PATH], partition[33];
+    int format, cancel;
+} DiscRip;
+typedef struct { int pressed; } DashInput;
+''' + stats_type + r'''
+
+static int step, frames, closed;
+static int ps1(const DiscRip *job) { return job->format == RIP_BIN; }
+static u64 Timer(void) { return (u64)step * 1000; }
+static int dashWorkerDone(int id) { assert(id == 1); return step == 4; }
+static void dashWorkerPump(void) { step++; }
+static void dashInputPoll(DashInput *in) { in->pressed = step == 3 ? DASH_IN_BACK : 0; }
+static void dashWorkerGetStatus(char *text, int size, int *done, int *total) {
+    assert(!text && !size);
+    *done = step == 2 ? 512 : 0;
+    *total = step == 2 ? 1024 : 0;
+}
+static void dashLoadingTransferFrame(const char *title, const char *path, int done, int total,
+                                     const DashTransferStats *stats, int cancelling) {
+    assert(!strcmp(title, "Ripping disc"));
+    assert(!strcmp(path, "SLUS_123.45  hdd0:/Game.iso"));
+    assert(total == 1024 && done == (step == 1 ? 0 : 512));
+    assert(cancelling == (step == 3));
+    if (step == 1) assert(stats->average_speed == -1 && stats->remaining_seconds == -1);
+    if (step == 2) assert(stats->average_speed == 524288 && stats->remaining_seconds == 2);
+    frames++;
+}
+static void dashLoadingEnd(void) { assert(dashWorkerDone(1)); closed++; }
+''' + validate + apply_title + progress + r'''
 
 static uint32_t le32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
@@ -44,6 +87,21 @@ int main(void) {
     strcpy(job.title, "SLUS_123.45");
     applyRipTitle(&job, "./:?");
     assert(!strcmp(job.title, "SLUS_123.45"));
+
+    DashTransferStats rates = ripTransferStats(2500000, 4500000, RIP_ISO_SECTOR_SIZE, 2000000);
+    assert(rates.written_total == 5120000000ULL && rates.average_speed == 2560000);
+    assert(rates.remaining_seconds == 1600);
+    rates = ripTransferStats(750, 751, RIP_CD_RAW_SIZE, 1000);
+    assert(rates.average_speed == 1764000 && rates.remaining_seconds == 1);
+    rates = ripTransferStats(750, 750, RIP_CD_RAW_SIZE, 999);
+    assert(rates.average_speed == -1 && rates.remaining_seconds == 0);
+
+    job.layout.sectors = 1024;
+    strcpy(job.id, "SLUS_123.45");
+    strcpy(job.title, "Game");
+    strcpy(job.output, "hdd0:/Game.iso");
+    awaitRip(1, &job);
+    assert(job.cancel && frames == 3 && closed == 1);
 
     RipLayout disc = {0};
     uint8_t toc[1024] = {

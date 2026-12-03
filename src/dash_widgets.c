@@ -931,6 +931,8 @@ static void pickOpen(const char *dir)
 {
 	PickListJob *j;
 
+	if (dir[0] && pk.folder_filter && !pk.folder_filter(dir))
+		dir = "";
 	pk.gen++;
 	pk.n = 0;
 	dashStrCopy(pk.dir, dir, sizeof(pk.dir));
