@@ -152,6 +152,22 @@ staged app/backup directories are retained when no valid journal survives.
 Failures identify the operation, error code and affected device/path instead
 of combining PSU validation, HDD detection and ownership into one message.
 
+## Update PSBBN DP
+
+On an APA-Jail A2 drive with PSBBN installed, open **HDD Manager → Options →
+Update PSBBN DP...** below **Partition dates...**. Internet access is required
+for version checks and downloads. Launchstation checks PSBBN system software,
+its installed language and Japanese channels when applicable, HOSDMenu, and
+OSDMenu MBR. It applies available updates and can restore missing boot binaries.
+Installations without a saved language prompt for the existing language.
+
+The updater applies compatible archives to the existing PSBBN ext2 volumes and
+system files. It preserves game, save, media, and optional PS2 Linux volumes,
+plus local OSDMenu and network configuration. Changes to ext2 are staged on
+exFAT before writing to the PSBBN volumes. Launchstation can replay an interrupted
+commit the next time you select the update option. Older layouts that require
+partition migrations use the upstream updater.
+
 ## Create game mini partitions
 
 Open **HDD Manager → Options → Create game mini partitions...** just below

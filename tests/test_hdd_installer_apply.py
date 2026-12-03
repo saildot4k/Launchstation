@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-native = (root / 'src/hdd_install_ps2.c').read_text().replace('#include "launchelf.h"', '').replace('#include "dash_internal.h"', '')
+native = (root / 'src/hdd_install_ps2.c').read_text().replace('#include "launchelf.h"', '').replace('#include "dash_internal.h"', '').split('#define PSBBN_VERSION_PATH', 1)[0]
 code = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>

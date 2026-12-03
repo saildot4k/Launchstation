@@ -208,6 +208,46 @@ int hddCheckAllocation(uint32_t sectors)
 static int readPhysicalSector(void *ctx, uint32_t lba, void *sector)
 { return readDisk(ctx, lba, 1, sector); }
 
+static uint32_t updateRead32(const unsigned char *p)
+{ return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+int hddInstallUpdateDisk(HddFormatPlan *plan)
+{
+    unsigned char header[512] __attribute__((aligned(64)));
+    int capacity = fileXioDevctl("hdd0:", HDIOC_TOTALSECTOR, NULL, 0, NULL, 0);
+    if (capacity >= -4095 && capacity <= 0) return capacity ? capacity : -ENODEV;
+    uint32_t limit, sectors = (uint32_t)capacity;
+    int ret = hddApaLimit(readApa, "hdd0:", sectors, &limit);
+    if (ret < 0) return ret;
+    ret = readApa("hdd0:", 0, header);
+    if (ret < 0) return ret;
+    uint32_t start = updateRead32(header + 486), length = updateRead32(header + 490);
+    uint32_t recovery = updateRead32(header + 470);
+    if (memcmp(header + 224, "APAJ-A2\0", 8) || limit >= sectors || !start ||
+        header[466] != 0x17 || header[482] != 0x07 || recovery != limit + 2048 ||
+        updateRead32(header + 474) != 65536 || start != recovery + 65536 ||
+        !length || (uint64_t)start + length > sectors) return -EINVAL;
+    ret = readApa("hdd0:", start, header);
+    if (ret < 0) return ret;
+    if (memcmp(header + 3, "EXFAT   ", 8)) return -EINVAL;
+    *plan = (HddFormatPlan){.kind = HDD_FORMAT_APA_JAIL, .sectors = sectors, .apa_sectors = limit,
+                           .recovery_start = recovery, .exfat_start = start, .exfat_sectors = length,
+                           .serial = updateRead32(header + 100)};
+    return 0;
+}
+
+int hddInstallUpdateMbrPresent(void)
+{
+    unsigned char header[512] __attribute__((aligned(64)));
+    int ret = readApa("hdd0:", 0, header);
+    if (ret < 0) return ret;
+    uint32_t start = updateRead32(header + 304), length = updateRead32(header + 308);
+    if (start < 8192 || length == 0 || length > 2048 || (uint64_t)start + length > updateRead32(header + 68))
+        return 0;
+    ret = readApa("hdd0:", start, header);
+    return ret < 0 ? ret : !memcmp(header, "\x01\x00\x00\x04", 4);
+}
+
 static int mbrPointerMatches(uint32_t start, uint32_t sectors)
 {
     unsigned char header[1024] __attribute__((aligned(64)));
@@ -217,6 +257,27 @@ static int mbrPointerMatches(uint32_t start, uint32_t sectors)
     memcpy(&installed_start, header + 304, sizeof(installed_start));
     memcpy(&installed_sectors, header + 308, sizeof(installed_sectors));
     return installed_start == start && installed_sectors == sectors;
+}
+
+/* Retain the active bootstrap until the replacement has been written and
+ * verified. Both slots lie inside the reserved __mbr partition. */
+static int updateMbrSlot(uint32_t *slot)
+{
+    unsigned char header[1024] __attribute__((aligned(64)));
+    uint32_t active, length, span;
+    int ret = readDisk(NULL, 0, 2, header);
+    if (ret < 0) return ret;
+    memcpy(&active, header + 304, sizeof(active));
+    memcpy(&length, header + 308, sizeof(length));
+    memcpy(&span, header + 68, sizeof(span));
+    if (span < 14336) return -EINVAL;
+    for (uint32_t lba = 8192; lba < 14336; lba += 2048) {
+        if (!length || active >= lba + 2048 || (uint64_t)active + length <= lba) {
+            *slot = lba;
+            return 0;
+        }
+    }
+    return -EINVAL;
 }
 
 typedef struct {
@@ -267,21 +328,21 @@ static int openInstallMbr(const char *path, uint32_t *bytes)
     return fd;
 }
 
-int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
-                     HddInstallPopulate populate, void *context)
+static int finishSoftware(const HddFormatPlan *plan, const char *mbr, int *started,
+                          HddInstallPopulate populate, void *context, int existing)
 {
     InstallRawSession session = {.plan = plan};
     HddFormatIo io = {NULL, readDisk, writeDisk, zeroDisk, flushDisk, apaDisk, progress};
     HddFormatPlan expected;
     unsigned char *buffer = NULL, *verify = NULL;
-    const uint32_t mbr_start = 8192;
+    uint32_t mbr_start = 8192;
     uint32_t bytes = 0, copied = 0, limit = 0;
     int fd = -1, ret = 0, finish, active_mbr = 0;
     if (!started) return -EINVAL;
     *started = 0;
-    if (!plan || plan->kind == HDD_FORMAT_EXFAT ||
-        hddFormatPlan(&expected, plan->kind, plan->sectors, plan->reserve_mb, plan->serial) < 0 ||
-        memcmp(&expected, plan, sizeof(expected))) return -EINVAL;
+    if (!plan || plan->kind == HDD_FORMAT_EXFAT) return -EINVAL;
+    if (!existing && (hddFormatPlan(&expected, plan->kind, plan->sectors, plan->reserve_mb, plan->serial) < 0 ||
+        memcmp(&expected, plan, sizeof(expected)))) return -EINVAL;
     if (!mbr && !populate && plan->kind != HDD_FORMAT_APA_JAIL) return 0;
     if (mbr) {
         hddInstallLog("Opening staged OSDMenu MBR %s", mbr);
@@ -303,6 +364,10 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
     if (ret < 0) goto finish;
     hddInstallPhase(HDD_INSTALL_PHASE_FINISH);
     if (mbr) {
+        if (existing) {
+            ret = updateMbrSlot(&mbr_start);
+            if (ret < 0) goto finish;
+        }
         ret = mbrPointerMatches(mbr_start, bytes / 512);
         if (ret < 0) goto finish;
         active_mbr = ret;
@@ -350,7 +415,7 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
         ret = hddApaLimit(readPhysicalSector, NULL, plan->sectors, &limit);
         if (ret < 0) goto finish;
     }
-    if (plan->kind == HDD_FORMAT_APA_JAIL) {
+    if (!existing && plan->kind == HDD_FORMAT_APA_JAIL) {
         hddInstallLog("Refreshing A2 recovery snapshot");
         ret = hddFormatRecovery(plan, &io);
         hddInstallLog("Recovery snapshot rc=%d", ret);
@@ -365,4 +430,18 @@ done:
     if (ret >= 0) hddInstallOverall(900, 1000);
     free(verify); free(buffer);
     return ret;
+}
+
+int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
+                     HddInstallPopulate populate, void *context)
+{
+    return finishSoftware(plan, mbr, started, populate, context, 0);
+}
+
+int hddInstallFinishExisting(const HddFormatPlan *plan, const char *mbr, int *started,
+                             HddInstallPopulate populate, void *context)
+{
+    if (!plan || !started || plan->kind != HDD_FORMAT_APA_JAIL) return -EINVAL;
+    if (!mbr && !populate) { *started = 0; return 0; }
+    return finishSoftware(plan, mbr, started, populate, context, 1);
 }

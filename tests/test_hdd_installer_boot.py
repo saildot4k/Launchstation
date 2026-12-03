@@ -136,6 +136,7 @@ int hddInstallResumeSave(HddInstall *in){assert(in);return 0;}
 void hddInstallLog(const char *fmt, ...) { (void)fmt; }
 void hddInstallLogFlush(HddInstall *in) { (void)in; }
 static void filerSizeCacheInvalidate(const char *s) { assert(s); }
+int hddInstallRecordVersions(HddInstall *in) { assert(in); return 0; }
 int hddInstallApply(HddInstall *in) { assert(in); applied++; return apply_error; }
 int hddInstallMountStage(HddInstall *in) { assert(in && applied); mounted++; return mount_error; }
 int hddInstallFindStage(HddInstall *in) { assert(in && mounted); return 0; }

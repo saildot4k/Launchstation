@@ -61,6 +61,9 @@ int DelayThread(int usec){
 static unsigned archive_offset, archive_log_lines, archive_log_flushes, raw_flushes, full_archive_reads;
 static int archive_fd=-1;
 struct InstallExt2 {unsigned entries, route;};
+int installExt2Open(InstallExt2 **out,const HddFormatIo *io,uint32_t a,uint32_t b,uint32_t c){
+    (void)out; (void)io; (void)a; (void)b; (void)c; assert(0); return -EINVAL;
+}
 int installExt2Create(InstallExt2 **out,const HddFormatIo *io,uint32_t a,uint32_t b,uint32_t serial){
  (void)b;(void)serial;assert(io);*out=calloc(1,sizeof(**out));assert(*out);
  (*out)->route=(a-8192-2048)/10000000;created++;return 0;
