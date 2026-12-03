@@ -1,20 +1,50 @@
-"""Check the on-disk CD/VCD and HDLoader layouts independently of the drive."""
+"""Check CD/VCD and HDLoader layouts and the title suggested for a rip."""
 from pathlib import Path
 import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
+dashboard = (root / "src/dash_cdvd_rip.c").read_text()
+validate = dashboard[dashboard.index("static const char invalidFilenameChars[]"):
+                     dashboard.index("typedef struct {\n    DashGameMetadata")].split("#if defined", 1)[0]
+apply_title = dashboard[dashboard.index("static void applyRipTitle("):
+                        dashboard.index("static void lookupRipTitle(")]
+choose = dashboard[dashboard.index("static void chooseRip("):]
+assert choose.index("suggestRipTitle(job)") < choose.index("loadHddModules()")
+assert choose.index("suggestRipTitle(job)") < choose.index("chooseRipFolder(job)")
 program = r'''
 #include "cdvd_rip.h"
 #include <assert.h>
 #include <errno.h>
 #include <string.h>
 
+enum { RIP_ISO, RIP_HDL, RIP_BIN, RIP_VCD };
+typedef struct { char title[65]; int format; } DiscRip;
+''' + validate + apply_title + r'''
+
 static uint32_t le32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
 int main(void) {
+    DiscRip job = {.title = "SLUS_123.45", .format = RIP_ISO};
+    applyRipTitle(&job, "  .Game: C\303\263ver / Part 2? .  ");
+    assert(!strcmp(job.title, "Game Cover Part 2"));
+    for (int format = RIP_BIN; format <= RIP_VCD; format++) {
+        job.format = format;
+        applyRipTitle(&job, "Name/Subtitle");
+        assert(!strcmp(job.title, "Name Subtitle"));
+    }
+    job.format = RIP_HDL;
+    applyRipTitle(&job, "  .Game: C\303\263ver  ");
+    assert(!strcmp(job.title, ".Game: Cover"));
+    assert(!validTitle("Name/Subtitle", 1) && validTitle("Name/Subtitle", 0));
+    assert(!validTitle("Game\177title", 0));
+    job.format = RIP_ISO;
+    strcpy(job.title, "SLUS_123.45");
+    applyRipTitle(&job, "./:?");
+    assert(!strcmp(job.title, "SLUS_123.45"));
+
     RipLayout disc = {0};
     uint8_t toc[1024] = {
         [2] = 0xa0, [7] = 1, [12] = 0xa1, [17] = 2, [22] = 0xa2,
@@ -51,9 +81,11 @@ int main(void) {
     /* First full HDL extent is 124 MiB, then a partial subpartition. */
     RipHdlExtent blocks[] = {{0x82000, 63488}, {0x100800, 26515}};
     disc.layer_break = 65536;
-    assert(ripHdlHeader(header, &disc, 1, "Example", "SLUS_123.45", blocks, 2) == 0);
+    job.format = RIP_HDL;
+    applyRipTitle(&job, "Example: Disc 2");
+    assert(ripHdlHeader(header, &disc, 1, job.title, "SLUS_123.45", blocks, 2) == 0);
     assert(le32(header) == 0xdeadfeed && le32(header + 4) == 0x10000);
-    assert(!strcmp((char *)header + 8, "Example") && !strcmp((char *)header + 0xac, "SLUS_123.45"));
+    assert(!strcmp((char *)header + 8, "Example: Disc 2") && !strcmp((char *)header + 0xac, "SLUS_123.45"));
     assert(le32(header + 0xe8) == 65536 && header[0xec] == 0x14 && header[0xf0] == 2);
     assert(le32(header + 0xf5) == 0 && le32(header + 0xf9) == 0x820);
     assert(le32(header + 0xfd) == 63488 * 8);

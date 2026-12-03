@@ -5,6 +5,11 @@
 #include "hdd_header_injector.h"
 #include "neutrino_gameid.h"
 #include "popstarter_internal.h"
+#include "dash_game_metadata.h"
+
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+#include "https_client.h"
+#endif
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -15,10 +20,19 @@
 
 extern unsigned char game_mini_icon[];
 extern unsigned int size_game_mini_icon;
+extern unsigned char game_mini_ps1[], game_mini_ps2[];
+extern unsigned int size_game_mini_ps1, size_game_mini_ps2;
+
+typedef struct {
+    unsigned char *icon, *cover;
+    int icon_size, cover_size;
+} MiniAssets;
 
 typedef struct {
     const char *path, *problem;
     char title[65], id[16], serial[16], partition[33], cnf[512];
+    DashGameMetadata *downloads;
+    int ps2, id_from_disc;
     int result, cleanup;
 } GameMini;
 
@@ -76,6 +90,7 @@ static int miniIso(GameMini *game, const char **tag, const char **title)
     if (strchr(leaf, '/') || !safeConfigValue(leaf)) return -EINVAL;
     game->problem = "The PS2 startup ID could not be read from the ISO.";
     if (!prepareNeutrinoGameID(game->path, game->id, sizeof(game->id))) return -EINVAL;
+    game->id_from_disc = game->ps2 = 1;
 
     game->problem = "Install RiptOPL or Neutrino on the internal HDD.";
     if (readableElf(SYSTEM_PATH "launcher/RIPTOPL-RA-UNPAKT.ELF"))
@@ -104,7 +119,9 @@ static int miniVcd(GameMini *game, const char **tag, const char **title)
     leaf = game->path + sizeof(pops_dir) - 1;
     if (strchr(leaf, '/') || !safeConfigValue(leaf)) return -EINVAL;
     game->problem = "This VCD or its PS1 game ID could not be read.";
-    if (validateVcd(game->path) || !buildPopstarterVcdGameID(game->path, game->id, sizeof(game->id))) return -EINVAL;
+    if (validateVcd(game->path) ||
+        !buildPopstarterVcdGameIDWithSource(game->path, game->id, sizeof(game->id), &game->id_from_disc))
+        return -EINVAL;
 
     game->problem = "Install POPSTARTER.ELF in __system/launcher or __common/POPS.";
     if (readableElf(SYSTEM_PATH "launcher/POPSTARTER.ELF"))
@@ -141,7 +158,8 @@ static int miniEmber(GameMini *game, const char **tag, char *name, size_t name_s
         snprintf(cue, sizeof(cue), "%s", game->path);
         strcpy(cue + strlen(cue) - 4, ".cue");
     } else snprintf(cue, sizeof(cue), "%s", game->path);
-    if (!buildEmberLauncherGameID(cue, selected_bin, game->id, sizeof(game->id))) return -EINVAL;
+    if (!buildEmberLauncherGameID(cue, selected_bin, game->id, sizeof(game->id), &game->id_from_disc))
+        return -EINVAL;
 
     int n = snprintf(game->cnf, sizeof(game->cnf),
                      "BOOT2 = PATINFO\nHDDUNITPOWER = NICHDD\npath = ata:/%s/ember.elf\n"
@@ -191,7 +209,78 @@ static int prepareMini(GameMini *game)
     return 0;
 }
 
-static int writeInfo(GameMini *game)
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+#define MINI_ASSET_MAX (512 * 1024)
+#define MINI_GITHUB "https://raw.githubusercontent.com/CosmicScale/"
+
+static int miniValidCover(const unsigned char *cover, int size)
+{
+    static const unsigned char header[] = "\211PNG\r\n\032\n\0\0\0\rIHDR\0\0\1\0\0\0\1\0";
+    u32 *pixels;
+    int w, h;
+    if (size < (int)sizeof(header) || memcmp(cover, header, sizeof(header) - 1)) return 0;
+    if (dashPngDecode(cover, size, 256, 256, &pixels, &w, &h) < 0) return 0;
+    free(pixels);
+    return 1;
+}
+
+static int miniValidIcon(const unsigned char *icon, int size)
+{
+    u32 shapes, vertices;
+    if (size < 40 || memcmp(icon, "\0\0\1\0", 4)) return 0;
+    memcpy(&shapes, icon + 4, sizeof(shapes));
+    memcpy(&vertices, icon + 16, sizeof(vertices));
+    if (!shapes || shapes > (unsigned)size / 8 || !vertices || vertices % 3) return 0;
+    /* The model has at least one position per shape, plus normal, UV and color. */
+    return vertices <= (unsigned)(size - 40) / (8 * shapes + 16);
+}
+
+static void downloadMiniAssets(GameMini *game, MiniAssets *assets)
+{
+    DashGameMetadata *downloads = game->downloads;
+    char url[192];
+    if (!game->id_from_disc || !dashGameMetadataIdValid(game->id)) return;
+    int online = downloads->online;
+    if (online) httpsDownloadBatchBegin();
+    dashGameMetadataTitle(downloads, game->ps2, game->id, game->title, sizeof(game->title));
+    if (online) {
+        snprintf(url, sizeof(url), MINI_GITHUB "HDD-OSD-Icon-Database/main/ico/%s.ico", game->id);
+        dashWorkerStatus("Downloading HDD Browser icon", 0, 0);
+        assets->icon = dashGameMetadataDownload(downloads, url, MINI_ASSET_MAX, &assets->icon_size);
+        if (assets->icon && !miniValidIcon(assets->icon, assets->icon_size)) {
+            free(assets->icon);
+            assets->icon = NULL;
+        }
+        snprintf(url, sizeof(url), MINI_GITHUB "psbbn-art-database/main/art/%s.png", game->id);
+        dashWorkerStatus("Downloading PSBBN cover artwork", 0, 0);
+        assets->cover = dashGameMetadataDownload(downloads, url, MINI_ASSET_MAX, &assets->cover_size);
+        if (assets->cover && !miniValidCover(assets->cover, assets->cover_size)) {
+            free(assets->cover);
+            assets->cover = NULL;
+        }
+        httpsDownloadBatchEnd();
+    }
+}
+#endif
+
+static int writeMiniResource(const char *path, const void *data, unsigned size)
+{
+    int fd = fileXioOpen(path, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_EXCL, 0666);
+    if (fd < 0) return fd;
+    int ret = 0;
+    for (unsigned done = 0; done < size;) {
+        int written = fileXioWrite(fd, (const unsigned char *)data + done, size - done);
+        if (written <= 0 || (unsigned)written > size - done) {
+            ret = written < 0 ? written : -EIO;
+            break;
+        }
+        done += written;
+    }
+    int closed = fileXioClose(fd);
+    return ret < 0 ? ret : closed;
+}
+
+static int writeInfo(GameMini *game, const MiniAssets *assets)
 {
     char info[768], path[64];
     int slot = mountParty(MINI_PENDING);
@@ -200,18 +289,19 @@ static int writeInfo(GameMini *game)
     int ret = fileXioMkdir(path, 0777);
     if (ret >= 0) {
         snprintf(path, sizeof(path), "pfs%d:/res/info.sys", slot);
-        int fd = fileXioOpen(path, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_EXCL, 0666);
-        ret = fd;
-        if (fd >= 0) {
-            int n = snprintf(info, sizeof(info),
+        int n = snprintf(info, sizeof(info),
                 "title = %s\ntitle_id = %s\ntitle_sub_id = 0\nrelease_date = \ndeveloper_id = \n"
                 "publisher_id = \nnote = \ncontent_web = \nimage_topviewflag = 0\nimage_type = 0\n"
-                "image_count = 0\nimage_viewsec = 600\ncopyright_viewflag = 0\ncopyright_imgcount = 0\n"
+                "image_count = 1\nimage_viewsec = 600\ncopyright_viewflag = 0\ncopyright_imgcount = 0\n"
                 "genre = \nparental_lock = 1\neffective_date = 0\nexpire_date = 0\nviolence_flag = 0\n"
                 "content_type = 255\ncontent_subtype = 0\n", game->title, game->serial);
-            ret = fileXioWrite(fd, info, n);
-            int closed = fileXioClose(fd);
-            if (ret >= 0) ret = ret == n ? closed : -EIO;
+        ret = writeMiniResource(path, info, n);
+        if (ret >= 0) {
+            const void *cover = assets->cover ? assets->cover : game->ps2 ? game_mini_ps2 : game_mini_ps1;
+            unsigned size = assets->cover ? (unsigned)assets->cover_size :
+                            game->ps2 ? size_game_mini_ps2 : size_game_mini_ps1;
+            snprintf(path, sizeof(path), "pfs%d:/res/jkt_001.png", slot);
+            ret = writeMiniResource(path, cover, size);
         }
     }
     unmountParty(slot);
@@ -238,21 +328,28 @@ static void installMini(void *context)
     }
     ret = hddCheckAllocation(8u * 2048);
     if (ret >= 0) {
+        MiniAssets assets = {0};
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+        downloadMiniAssets(game, &assets);
+#endif
+        dashWorkerStatus("Writing game launcher", 0, 0);
         int fd = fileXioOpen(MINI_PENDING ",,,8M,PFS", FIO_O_WRONLY | FIO_O_CREAT | FIO_O_EXCL, 0);
-        if (fd < 0) { game->result = fd; return; }
-        ret = fileXioClose(fd);
+        ret = fd < 0 ? fd : fileXioClose(fd);
         if (ret >= 0) ret = fileXioFormat("pfs:", MINI_PENDING, (const char *)&zone, sizeof(zone));
-        if (ret >= 0) ret = writeInfo(game);
+        if (ret >= 0) ret = writeInfo(game, &assets);
         snprintf(settings, sizeof(settings),
             "PS2X\ntitle0=%.64s\ntitle1=%s\nbgcola=58\nbgcol0=0,3,43\nbgcol1=0,0,10\n"
             "bgcol2=1,0,9\nbgcol3=0,1,19\nlightdir0=1.0,-1.0,1.0\nlightdir1=-1.0,1.0,-1.0\n"
             "lightdir2=0.0,0.0,0.0\nlightcolamb=64,64,64\nlightcol0=64,64,64\nlightcol1=16,16,16\n"
             "lightcol2=0,0,0\nuninstallmes0=\nuninstallmes1=\nuninstallmes2=\n",
             game->title, game->id);
-        if (ret >= 0) ret = InjectHddAppAssets("LS.GameMini", game->cnf, settings, game_mini_icon, size_game_mini_icon,
-                                               game_mini_icon, size_game_mini_icon);
+        const void *icon = assets.icon ? assets.icon : game_mini_icon;
+        unsigned icon_size = assets.icon ? (unsigned)assets.icon_size : size_game_mini_icon;
+        if (ret >= 0) ret = InjectHddAppAssets("LS.GameMini", game->cnf, settings, icon, icon_size, icon, icon_size);
         if (ret >= 0) ret = fileXioRename(MINI_PENDING, final);
-        if (ret < 0) game->cleanup = fileXioRemove(MINI_PENDING);
+        if (ret < 0 && fd >= 0) game->cleanup = fileXioRemove(MINI_PENDING);
+        free(assets.cover);
+        free(assets.icon);
     }
     game->result = ret;
 }
@@ -272,6 +369,7 @@ int dashGameMiniPicker(void)
 {
     char **paths = NULL, count_text[24], text[224];
     int created = 0, failed = 0, needs_refresh = 0;
+    DashGameMetadata downloads = {0};
     int count = dashPickFiles("Choose PS2 or PS1 images", "", "ISO VCD CUE BIN", &paths);
     if (!count) return 0;
 
@@ -281,11 +379,17 @@ int dashGameMiniPicker(void)
         {"PS2 ISO", "ata0:/CD or ata0:/DVD"},
         {"PS1 VCD", "hdd0:/__.POPS"},
         {"PS1 BIN/CUE", "ata0:/Ember/games/<Game>"},
-        {"Space", "8 MiB of APA space per launcher"}
+        {"Space", "8 MiB of APA space per launcher"},
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+        {"Artwork", "Online when available, built-in fallback"}
+#endif
     };
-    if (dashModalConfirmTable("Create game mini partitions", rows, 5, "Create", 0)) {
+    if (dashModalConfirmTable("Create game mini partitions", rows, sizeof(rows) / sizeof(rows[0]), "Create", 0)) {
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+        dashGameMetadataStart(&downloads, "Preparing game asset downloads");
+#endif
         for (int i = 0; i < count; i++) {
-            GameMini game = {.path = paths[i], .result = -EBUSY};
+            GameMini game = {.path = paths[i], .downloads = &downloads, .result = -EBUSY};
             if (isDuplicateBin(paths, count, i)) continue;
             if (!dashWorkerAwaitAll("Preparing HDD launcher")) break;
             const char *source = ataRelativePath(game.path) ? game.path : "hdd0:";
@@ -313,5 +417,8 @@ int dashGameMiniPicker(void)
     }
     for (int i = 0; i < count; i++) free(paths[i]);
     free(paths);
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+    dashGameMetadataFree(&downloads);
+#endif
     return created > 0 || needs_refresh;
 }

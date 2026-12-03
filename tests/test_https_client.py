@@ -161,7 +161,8 @@ c += http[http.index('typedef struct {\n    char line[40];'):
           http.index('static int download_write(')]
 c += http[http.index('/* Only a scoped download batch'):http.index('static int downloadOnce(')]
 for signature in ('static int download_write(', 'static int download_chunked_consume(',
-                  'static int downloadOnce(', 'int httpsDownloadFdControlled(', 'int httpsDownloadFd('):
+                  'static int downloadOnce(', 'int httpsDownloadFdControlled(', 'int httpsDownloadFd(',
+                  'int httpsDownloadMemory('):
     c += function(signature)
 c += r'''
 #define FIO_O_WRONLY 1
@@ -242,6 +243,20 @@ int main(void) {
     assert(connections==1&&!closed&&request_number==3);
     assert(strstr(requests[0],"Connection: keep-alive"));
     httpsDownloadBatchEnd();assert(closed==1);
+    /* Artwork uses a bounded buffer and never writes to a temporary file. */
+    reset();httpsDownloadBatchBegin();
+    replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nABC";
+    replies[1]="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nDEF\r\n0\r\n\r\n";
+    unsigned char asset[4] = {0, 0, 0, 123};
+    read_step=1;
+    assert(!httpsDownloadMemory("https://github.com/a",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error)));
+    assert(size==3&&!memcmp(asset,"ABC",3)&&asset[3]==123);
+    assert(!httpsDownloadMemory("https://github.com/b",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error)));
+    assert(size==3&&!memcmp(asset,"DEF",3)&&asset[3]==123&&!output_at&&connections==1);
+    httpsDownloadBatchEnd();assert(closed==1);
+    reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nABCD";
+    assert(httpsDownloadMemory("https://github.com/a",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error))<0);
+    assert(!size&&asset[3]==123&&!output_at);
     /* Cached peer closes before the next headers: one bounded, fresh GET. */
     reset();httpsDownloadBatchBegin();
     replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nABC";

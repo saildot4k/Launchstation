@@ -879,6 +879,7 @@ typedef struct {
 typedef struct {
     unsigned char *data;
     int used, offset;
+    unsigned char *memory;
 } HttpsDownloadBuffer;
 
 /* TLS records and HTTP chunks have arbitrary lengths and source alignment.
@@ -918,6 +919,11 @@ static int download_write(int fd, HttpsDownloadBuffer *buffer,
     if (len < 0 || *written > max_bytes - len) {
         set_error(error, error_size, "HTTPS download exceeds the size limit", 0);
         return -1;
+    }
+    if (buffer->memory) {
+        memcpy(buffer->memory + *written, data, len);
+        buffer->offset += len;
+        done = len;
     }
     while (done < len) {
         int take = HTTPS_IO - buffer->used;
@@ -1081,7 +1087,7 @@ static int downloadPersistent(const char *headers)
     return download_batch;
 }
 
-static int downloadOnce(const char *url, int fd, const char *ca_path,
+static int downloadOnce(const char *url, int fd, void *memory, const char *ca_path,
                     int max_bytes, int *out_size,
                     unsigned char digest[32],
                     HttpsProgressCallback progress, void *progress_arg,
@@ -1092,7 +1098,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
     *retry = 0;
     https_retryable = 0;
 
-    if (url == NULL || fd < 0 || ca_path == NULL || max_bytes <= 0)
+    if (url == NULL || (fd < 0 && !memory) || ca_path == NULL || max_bytes <= 0)
         return -1;
     if (strlen(url) >= sizeof(current)) {
         set_error(error, error_size, "HTTPS download URL is too long", 0);
@@ -1117,7 +1123,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
         mbedtls_sha256_context sha;
         mbedtls_sha256_context *checksum = digest ? &sha : NULL;
         HttpsChunkDecoder decoder;
-        HttpsDownloadBuffer buffer;
+        HttpsDownloadBuffer buffer = {.memory = memory};
 
         raw = malloc(HTTPS_HEADER_MAX + HTTPS_IO + 1);
         /* Keep TLS input and the aligned file-output batch separate. */
@@ -1284,7 +1290,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
 
         persistent = (chunked || content_length >= 0) && downloadPersistent(raw);
         complete = !chunked && content_length == 0;
-        if (genLseek(fd, 0, SEEK_SET) != 0) {
+        if (!memory && genLseek(fd, 0, SEEK_SET) != 0) {
             downloadDrop(tls);
             free(raw);
             free(io_buf);
@@ -1446,12 +1452,12 @@ int httpsDownloadFdControlled(const char *url, int fd, const char *ca_path,
                               HttpsProgressCallback progress, void *progress_arg,
                               HttpsDownloadControl control, char *error, int error_size)
 {
-    int retry, ret = downloadOnce(url, fd, ca_path, max_bytes, out_size, digest,
+    int retry, ret = downloadOnce(url, fd, NULL, ca_path, max_bytes, out_size, digest,
                                   progress, progress_arg, control, error, error_size, &retry);
     /* Retry once only when a reused session failed before any file payload.
      * Partial body failures are returned to the caller; never append a retry. */
     if (ret < 0 && retry)
-        ret = downloadOnce(url, fd, ca_path, max_bytes, out_size, digest,
+        ret = downloadOnce(url, fd, NULL, ca_path, max_bytes, out_size, digest,
                             progress, progress_arg, control, error, error_size, &retry);
     if (ret >= 0) {
         https_retryable = 0;
@@ -1467,4 +1473,16 @@ int httpsDownloadFd(const char *url, int fd, const char *ca_path,
 {
     return httpsDownloadFdControlled(url, fd, ca_path, max_bytes, out_size, digest,
                                      progress, progress_arg, NULL, error, error_size);
+}
+
+int httpsDownloadMemory(const char *url, void *data, int max_bytes, int *out_size,
+                        const char *ca_path, char *error, int error_size)
+{
+    int retry;
+    int ret = downloadOnce(url, -1, data, ca_path, max_bytes, out_size, NULL,
+                           NULL, NULL, NULL, error, error_size, &retry);
+    if (ret < 0 && retry)
+        ret = downloadOnce(url, -1, data, ca_path, max_bytes, out_size, NULL,
+                           NULL, NULL, NULL, error, error_size, &retry);
+    return ret;
 }

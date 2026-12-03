@@ -164,6 +164,14 @@ appears when either executable is present.
 Select PS2 ISOs, POPStarter VCDs, or Ember BIN/CUE images to create an 8 MiB
 APA launcher for each game.
 
+With Internet access, Launchstation uses the game ID read from the disc image
+to look up the display title, HDD Browser icon, and PSBBN cover. The title
+comes from the PSBBN Definitive Project, with icons and covers from its
+[HDD-OSD Icon Database](https://github.com/CosmicScale/HDD-OSD-Icon-Database)
+and [PSBBN Art Database](https://github.com/CosmicScale/psbbn-art-database).
+A missing title uses the local filename or Ember folder name. Missing assets
+and offline installs use the built-in icon and platform cover.
+
 ## Recovery volume
 
 The A2 recovery partition contains a creation-time snapshot of the first

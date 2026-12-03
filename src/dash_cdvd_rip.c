@@ -1,5 +1,6 @@
 #include "dash_internal.h"
 #include "cdvd_rip.h"
+#include "dash_game_metadata.h"
 #include "filer_shared.h"
 #include "init.h"
 #include "neutrino_gameid.h"
@@ -445,12 +446,78 @@ static int chooseRipFolder(DiscRip *job)
     return 1;
 }
 
-static int validTitle(const char *title)
+static const char invalidFilenameChars[] = "\\/:*?\"<>|";
+
+static int validTitle(const char *title, int filename)
 {
     size_t len = strlen(title);
-    return len && title[0] != ' ' && title[0] != '.' && title[len - 1] != ' ' &&
-           title[len - 1] != '.' && strcspn(title, "\\/:*?\"<>|\r\n\t") == len;
+    if (!len || title[0] == ' ' || title[len - 1] == ' ') return 0;
+    for (const unsigned char *p = (const unsigned char *)title; *p; p++)
+        if (*p < 32 || *p == 127) return 0;
+    return !filename || (title[0] != '.' && title[len - 1] != '.' &&
+                         strcspn(title, invalidFilenameChars) == len);
 }
+
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+typedef struct {
+    DashGameMetadata metadata;
+    DiscRip *job;
+} RipTitleLookup;
+
+/* The keyboard edits single bytes, and rip destinations use several encodings.
+ * Fold common Latin accents and replace unsupported characters with spaces. */
+static void applyRipTitle(DiscRip *job, const char *title)
+{
+    static const char latin[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTs"
+                                "aaaaaaaceeeeiiiidnooooo ouuuuyty";
+    char name[sizeof(job->title)];
+    size_t length = 0;
+    int filename = job->format != RIP_HDL;
+    const unsigned char *p = (const unsigned char *)title;
+
+    while (*p && length < sizeof(name) - 1) {
+        unsigned char c = *p++;
+        if (c >= 128) {
+            if (c == 0xc3 && (*p & 0xc0) == 0x80)
+                c = latin[*p++ & 0x3f];
+            else {
+                while ((*p & 0xc0) == 0x80) p++;
+                c = ' ';
+            }
+        }
+        if (c < 32 || c == 127 || (filename && strchr(invalidFilenameChars, c)))
+            c = ' ';
+        if (c == ' ' && (!length || name[length - 1] == ' ')) continue;
+        if (filename && c == '.' && !length) continue;
+        name[length++] = c;
+    }
+    while (length && (name[length - 1] == ' ' || (filename && name[length - 1] == '.'))) length--;
+    name[length] = 0;
+    if (validTitle(name, filename)) memcpy(job->title, name, length + 1);
+}
+
+static void lookupRipTitle(void *context)
+{
+    RipTitleLookup *lookup = context;
+    DiscRip *job = lookup->job;
+    char title[sizeof(job->title)];
+    if (dashGameMetadataTitle(&lookup->metadata, !ps1(job), job->id, title, sizeof(title)))
+        applyRipTitle(job, title);
+}
+
+static void suggestRipTitle(DiscRip *job)
+{
+    if (!dashGameMetadataIdValid(job->id)) return;
+    RipTitleLookup lookup = {.job = job};
+    const char *activity = "Looking up disc title";
+    dashGameMetadataStart(&lookup.metadata, activity);
+    if (lookup.metadata.online) {
+        int id = dashWorkerSubmit(activity, 0, lookupRipTitle, NULL, &lookup);
+        if (id > 0) dashWorkerAwait(id, activity, 0);
+    }
+    dashGameMetadataFree(&lookup.metadata);
+}
+#endif
 
 static void ripFailure(const DiscRip *job)
 {
@@ -493,6 +560,10 @@ static void chooseRip(DiscRip *job)
     if (selection < 0) return;
     job->format = ps1(job) ? RIP_BIN + selection : RIP_ISO + selection;
 
+    /* Internet setup can reset the IOP, so finish before opening the destination. */
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+    suggestRipTitle(job);
+#endif
     if (job->format == RIP_HDL) {
         if (!loadHddModules() || fileXioDevctl("hdd0:", HDIOC_STATUS, NULL, 0, NULL, 0) != 0) {
             dashModalMessage(DI_WARNING, "HDLoader partition unavailable", "A formatted internal APA HDD is required.", NULL);
@@ -503,8 +574,10 @@ static void chooseRip(DiscRip *job)
     if (job->format == RIP_HDL ?
         !dashModalKeyboard("HDLoader game title", job->title, sizeof(job->title) - 1) :
         !dashModalFilename("Disc image name", job->title, sizeof(job->title) - 1, job->folder)) return;
-    if (!validTitle(job->title)) {
-        dashModalMessage(DI_WARNING, "Invalid name", "Enter a file name without path separators or reserved characters.", NULL);
+    if (!validTitle(job->title, job->format != RIP_HDL)) {
+        dashModalMessage(DI_WARNING, "Invalid name", job->format == RIP_HDL ?
+                         "Enter a game title without control characters." :
+                         "Enter a file name without path separators or reserved characters.", NULL);
         return;
     }
     if (job->format == RIP_HDL) {
