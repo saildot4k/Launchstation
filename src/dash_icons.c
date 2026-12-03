@@ -1,7 +1,7 @@
 //--------------------------------------------------------------
 //File name:   dash_icons.c
-//Dashboard icon set, rasterized once from signed distance functions into
-//one 512x800 PSMT8 alpha atlas (64x64 icons, tinted by vertex color).
+//Dashboard icon set in one 512x800 PSMT8 alpha atlas. Icons use
+//signed distance functions or baked coverage, tinted by vertex color.
 //The pad glyphs use the same theme-aware SDF atlas as other icons.
 //No additional CT32 pad tile atlas or PNG decoding is needed at startup.
 //--------------------------------------------------------------
@@ -14,6 +14,8 @@
 #define ICON_TEX_W 512
 #define ICON_TEX_H 800
 #define SELECT_HALF_W 0.68f
+
+#include "dash_icon_cdvd_ripper.inc"
 
 /* Header shapes and action icons use the narrow right margin. Keep the
  * full-size public icon grid. Extra rows hold the small menu icons. */
@@ -980,6 +982,12 @@ void dashIconsInit(void)
 	for (id = 0; id < DI_CUT; id++) {
 		int sx = (id % ICON_COLS) * ICON_SLOT + 2;
 		int sy = (id / ICON_COLS) * ICON_SLOT + 2;
+
+		if (id == DI_CDVD_RIPPER) {
+			for (y = 0; y < ICON_SIZE; y++)
+				memcpy(mem + (sy + y) * ICON_TEX_W + sx, cdvd_ripper_alpha[y], ICON_SIZE);
+			continue;
+		}
 
 		for (y = 0; y < ICON_SIZE; y++) {
 			for (x = 0; x < ICON_SIZE; x++) {

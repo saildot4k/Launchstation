@@ -470,6 +470,15 @@ $(EE_ASM_DIR)exploit_eur_sys.s: $(EXPLOIT_EUR_SYS_SOURCE) | $(EE_ASM_DIR)
 $(EE_ASM_DIR)exploit_chn_sys.s: $(EXPLOIT_CHN_SYS_SOURCE) | $(EE_ASM_DIR)
 	$(BIN2S) $< $@ exploit_chn_sys
 
+$(EE_ASM_DIR)game_mini_icon.s: __Headers/PP.OPL/list.ico | $(EE_ASM_DIR)
+	$(BIN2S) $< $@ game_mini_icon
+
+$(EE_ASM_DIR)game_mini_ps1.s: res/hdd/game-mini-ps1.png | $(EE_ASM_DIR)
+	$(BIN2S) $< $@ game_mini_ps1
+
+$(EE_ASM_DIR)game_mini_ps2.s: res/hdd/game-mini-ps2.png | $(EE_ASM_DIR)
+	$(BIN2S) $< $@ game_mini_ps2
+
 $(EE_ASM_DIR)exploit_list_icn.s: $(EXPLOIT_LIST_ICN_SOURCE) | $(EE_ASM_DIR)
 	$(BIN2S) $< $@ exploit_list_icn
 

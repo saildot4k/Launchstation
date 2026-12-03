@@ -93,7 +93,38 @@ static int cueDataTrack(char *text, const char *cue, char *bin, size_t bin_size,
 	return 0;
 }
 
-static int emberCueGameID(int fd, const char *cue, char *gameID, size_t gameID_len)
+/* A persistent launcher should only reference a complete CUE set. The
+ * ordinary library game-ID lookup only needs the data track. */
+static int cueFilesAvailable(char *text, const char *cue, const char *selected_bin)
+{
+	char file[MAX_PATH], path[MAX_PATH], key[32], type[32];
+	int count = 0, matched = selected_bin == NULL;
+	if (!strncmp(text, "\xEF\xBB\xBF", 3)) text += 3;
+	for (char *line = text; *line;) {
+		char *end = line + strcspn(line, "\r\n");
+		char *cursor = line;
+		char saved = *end;
+		*end = '\0';
+		int is_file = cueToken(&cursor, key, sizeof(key)) && !stricmp(key, "FILE");
+		int valid = !is_file || (cueToken(&cursor, file, sizeof(file)) &&
+		            cueToken(&cursor, type, sizeof(type)) && !stricmp(type, "BINARY") &&
+		            cueRelativeFile(cue, file, path, sizeof(path)));
+		*end = saved;
+		if (!valid) return 0;
+		if (is_file) {
+			int fd = openPathForRead(path, NULL, 0);
+			if (fd < 0) return 0;
+			genClose(fd);
+			count++;
+			if (selected_bin && !stricmp(path, selected_bin)) matched = 1;
+		}
+		line = end + strspn(end, "\r\n");
+	}
+	return count && matched;
+}
+
+static int emberCueGameID(int fd, const char *cue, char *gameID, size_t gameID_len,
+                          int for_launcher, const char *selected_bin, int *from_disc)
 {
 	char bin[MAX_PATH], *text;
 	PS1_IMAGE_READER image = {-1, 0, 0};
@@ -109,13 +140,26 @@ static int emberCueGameID(int fd, const char *cue, char *gameID, size_t gameID_l
 		done += n;
 	}
 	text[done] = '\0';
+	if (for_launcher && !cueFilesAvailable(text, cue, selected_bin)) goto finish;
 	if (!cueDataTrack(text, cue, bin, sizeof(bin), &image)) goto finish;
 	image.fd = openPathForRead(bin, NULL, 0);
 	if (image.fd < 0) goto finish;
-	result = buildPs1ImageGameID(&image, cue, gameID, gameID_len);
+	result = buildPs1ImageGameID(&image, cue, gameID, gameID_len, from_disc);
 	genClose(image.fd);
 finish:
 	free(text);
+	return result;
+}
+
+int buildEmberLauncherGameID(const char *cue, const char *selected_bin, char *gameID, size_t gameID_len, int *from_disc)
+{
+	if (from_disc) *from_disc = 0;
+	if (gameID_len < 12) return 0;
+	gameID[0] = '\0';
+	int fd = openPathForRead(cue, NULL, 0);
+	if (fd < 0) return 0;
+	int result = emberCueGameID(fd, cue, gameID, gameID_len, 1, selected_bin, from_disc);
+	genClose(fd);
 	return result;
 }
 
@@ -129,7 +173,7 @@ int buildEmberGameID(const char *path, char *gameID, size_t gameID_len)
 	if (genCmpFileExt(path, "CUE")) {
 		fd = openPathForRead(path, NULL, 0);
 		if (fd < 0) return 0;
-		result = emberCueGameID(fd, path, gameID, gameID_len);
+		result = emberCueGameID(fd, path, gameID, gameID_len, 0, NULL, NULL);
 		genClose(fd);
 		return result;
 	}
@@ -145,7 +189,7 @@ int buildEmberGameID(const char *path, char *gameID, size_t gameID_len)
 		fd = openPathForRead(cue, NULL, 0);
 	}
 	if (fd >= 0) {
-		result = emberCueGameID(fd, cue, gameID, gameID_len);
+		result = emberCueGameID(fd, cue, gameID, gameID_len, 0, NULL, NULL);
 		genClose(fd);
 		return result;
 	}
@@ -156,7 +200,7 @@ int buildEmberGameID(const char *path, char *gameID, size_t gameID_len)
 		if (image.fd < 0) return 0;
 		for (int i = 0; i < 3 && !result; i++) {
 			image.sector_size = sizes[i];
-			result = buildPs1ImageGameID(&image, path, gameID, gameID_len);
+			result = buildPs1ImageGameID(&image, path, gameID, gameID_len, NULL);
 		}
 		genClose(image.fd);
 	}

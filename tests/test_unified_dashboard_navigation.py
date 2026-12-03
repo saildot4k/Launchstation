@@ -76,7 +76,7 @@ for fn in ("int dashVisibleSectionCount(void)","int dashVisibleSectionAt(int ind
 code += r'''
 typedef struct { char Misc[64],Misc_PS2Disc[64],Misc_FileBrowser[64],Misc_PS2Browser[64],Misc_PS2Net[64],Misc_PS2PowerOff[64],Misc_HddManager[64],Misc_TextEditor[64],Misc_Configure[64],Misc_ShowFont[64],Misc_Debug_Info[64],Misc_About_uLE[64],Misc_Show_Build_Info[64],Misc_OSDSYS[64],Misc_Exploit_Installer[64],Misc_Reboot_IOP[64]; } SETTING;
 static SETTING config,*setting=&config;
-static int dash_active=1,modal_opens,tab_opens;
+static int dash_active=1,modal_opens,tab_opens,ripper_opens;
 static int native_called=-1,misc_runs;
 static char last_misc[64];
 static const char *command_paths[15];
@@ -103,6 +103,7 @@ static void initMisc(const char *prefix) {
 static int dashModalConfirm(const char *t,const char *b,const char *a,int d) {
  (void)t;(void)b;(void)a;(void)d;return 1;
 }
+static void dashCdvdRipper(void) { ripper_opens++; }
 static void dashToolsUsbUnitDiagnostics(void) {}
 static void dashToolsCheckUpdates(void) {}
 '''
@@ -174,6 +175,10 @@ int main(void) {
         assert(section==DASH_SEC_TOOLS && enter_count==before && !modal_opens);
         leave_ok=1;
     }
+    /* The CDVD Ripper opens from Tools and returns to the same tab. */
+    Tool ripper = {.action = TA_CDVD_RIPPER};
+    runTool(&ripper);
+    assert(ripper_opens == 1 && section == DASH_SEC_TOOLS && enter_count == before);
     initMisc("MISC/");
     /* Removing the Tools popup leaves built-in command dispatch intact. */
     for(int choice=0;choice<15;choice++) {
@@ -216,7 +221,7 @@ int main(void) {
         assert(pk.n==15); /* external paths are not synthetic MISC entries */
     }
     initMisc("Divers/");dashRunMisc(command_paths[7]);assert(section==DASH_SEC_SETTINGS);
-    puts("PASS: unified tabs, direct built-in commands and leave guards; MISC remains in launch/automatic-start target pickers");
+    puts("PASS: unified tabs, direct built-in commands, CDVD Ripper and leave guards; MISC remains in launch/automatic-start target pickers");
 }
 '''
 compiler=shutil.which("gcc") or shutil.which("clang")

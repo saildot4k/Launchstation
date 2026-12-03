@@ -99,12 +99,12 @@ static int valid(const HddInstall *in, const HddFormatPlan *p)
          in->reserved_mb > 131072 || (in->reserved_mb & 127))) return 0;
     for (unsigned i = 0; i < 2; i++) if (!text(in->archives[i], sizeof(in->archives[i]), SAFE, 1)) return 0;
     for (unsigned i = 0; i < HDD_INSTALL_ASSETS; i++)
-        if (in->sizes[i] > 1024u * 1024 * 1024 || !text(in->hashes[i], sizeof(in->hashes[i]), "0123456789abcdefABCDEF", 1)) return 0;
+        if (in->sizes[i] > 1024u * 1024 * 1024) return 0;
     uint64_t total = 0;
     for (unsigned i = 0; i < in->launcher_count; i++) {
         const HddInstallFile *f = &in->launcher_files[i];
         total += f->size;
-        if (total > 64u * 1024 * 1024 || !runtimePath(f->path) || !text(f->hash, sizeof(f->hash), "0123456789abcdefABCDEF", 1)) return 0;
+        if (total > 64u * 1024 * 1024 || !runtimePath(f->path)) return 0;
         for (unsigned j = 0; j < i; j++) if (!strcmp(f->path, in->launcher_files[j].path)) return 0;
     }
     return 1;

@@ -6,14 +6,14 @@
 
 /* Keep OSD semantics while allowing aligned 8/16/32/64 MiB extents. */
 #define APA_8MB_PARTITION_SIZE 1
+#define APA_SUPPORT_HDL 1
+#define APA_SUPPORT_IOCTL_GETPARTSTART 1
 
 #ifdef APA_POSIX_VER
 #define APA_ALLOW_REMOVE_PARTITION_WITH_LEADING_UNDERSCORE 1
 #define APA_FORMAT_LOCK_MBR                                1
 #define APA_FORMAT_MAKE_PARTITIONS                         1
 #define APA_STAT_RETURN_PART_LBA                           1
-#define APA_SUPPORT_HDL                                    1
-#define APA_SUPPORT_IOCTL_GETPARTSTART                     1
 #define APA_SUPPORT_MBR                                    1
 #define APA_WORKAROUND_LESS_THAN_40GB_CAPACITY             1
 #else

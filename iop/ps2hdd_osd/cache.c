@@ -25,6 +25,7 @@
 //  Globals
 static apa_cache_t *cacheBuf;
 static int cacheSize;
+static int journalProtected;
 
 int apaCacheInit(u32 size)
 {
@@ -32,6 +33,7 @@ int apaCacheInit(u32 size)
 	unsigned int i;
 
 	cacheSize=size;	// save size ;)
+	journalProtected=0;
 	if((header=(apa_header_t *)apaAllocMem(size*sizeof(apa_header_t)))){
 		cacheBuf=apaAllocMem((size+1)*sizeof(apa_cache_t));
 		if(cacheBuf==NULL)
@@ -112,9 +114,15 @@ void apaCacheFlushDirty(apa_cache_t *clink)
 		apaCacheTransfer(clink, APA_IO_MODE_WRITE);
 }
 
+void apaCacheProtectJournal(void)
+{
+	journalProtected=1;
+}
+
 int apaCacheFlushAllDirty(s32 device)
 {
 	int i, ret;
+	if (journalProtected) return -EINPROGRESS;
 	/* Commit the complete journal before changing any linked APA headers. */
 	for(i=1;i<cacheSize+1;i++) {
 		if((cacheBuf[i].flags & APA_CACHE_FLAG_DIRTY) && cacheBuf[i].device==device)

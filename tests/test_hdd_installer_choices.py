@@ -27,7 +27,8 @@ with tempfile.TemporaryDirectory(prefix='hdd-install-choices-') as directory:
     lib.hddInstallRequiredMb.argtypes=[c.POINTER(Install),c.c_uint]
     lib.hddInstallPartitionMb.argtypes=[c.POINTER(Install),c.c_uint]
     lib.hddInstallNeedsAsset.argtypes=[c.c_uint,c.c_uint]
-    lib.hddInstallLinuxMetadata.argtypes=[c.c_char_p,c.c_void_p,c.c_void_p]
+    lib.hddInstallLinuxMetadata.argtypes=[c.c_char_p,c.c_void_p]
+    lib.hddInstallDependencyMetadata.argtypes=[c.c_char_p,c.c_void_p]
     lib.hddInstallConfig.argtypes=[c.POINTER(Install),c.c_int,c.c_void_p,c.c_size_t]
     in_=Install(flags=3,jail=0)
     assert lib.hddInstallRequiredMb(c.byref(in_),2048)==16
@@ -81,17 +82,17 @@ with tempfile.TemporaryDirectory(prefix='hdd-install-choices-') as directory:
     in_.game_launcher=3;assert lib.hddInstallConfig(c.byref(in_),0,out,len(out))>0 and b'RiptOPL (Neutrino)' in out.value
     in_.game_launcher=4;assert lib.hddInstallConfig(c.byref(in_),0,out,len(out))<0
     in_.game_launcher=0
-    hash_=c.create_string_buffer(41);size=c.c_uint32()
-    dependency={'name':'dep.zip','sha1':'a'*40,'size':'3174561'}
-    assert lib.hddInstallDependencyMetadata(json.dumps({'files':[dependency]}).encode(),hash_,c.byref(size))==1
+    size=c.c_uint32()
+    dependency={'name':'dep.zip','size':'3174561'}
+    assert lib.hddInstallDependencyMetadata(json.dumps({'files':[dependency]}).encode(),c.byref(size))==1
     assert size.value==3174561
-    for entries in ([dependency,dependency],[dict(dependency,size='16777217')],[dict(dependency,name='x.zip')],[dict(dependency,sha1='bad')]):
-        assert not lib.hddInstallDependencyMetadata(json.dumps({'files':entries}).encode(),hash_,c.byref(size))
-    file={'name':'PS2Linux.tar.gz','sha1':'b'*40,'size':'269864865'}
-    assert lib.hddInstallLinuxMetadata(json.dumps({'files':[file]}).encode(),hash_,c.byref(size))==1
-    assert size.value==269864865 and hash_.value==b'b'*40
-    for files in ([file,file],[dict(file,sha1='bad')],[dict(file,size='999999999')],[dict(file,name='elsewhere')],[{'size':'3'}]):
-        assert not lib.hddInstallLinuxMetadata(json.dumps({'files':files}).encode(),hash_,c.byref(size))
+    for entries in ([dependency,dependency],[dict(dependency,size='16777217')],[dict(dependency,name='x.zip')]):
+        assert not lib.hddInstallDependencyMetadata(json.dumps({'files':entries}).encode(),c.byref(size))
+    file={'name':'PS2Linux.tar.gz','size':'269864865'}
+    assert lib.hddInstallLinuxMetadata(json.dumps({'files':[file]}).encode(),c.byref(size))==1
+    assert size.value==269864865
+    for files in ([file,file],[dict(file,size='999999999')],[dict(file,name='elsewhere')],[{'size':'3'}]):
+        assert not lib.hddInstallLinuxMetadata(json.dumps({'files':files}).encode(),c.byref(size))
     source=(root/'src/dash_hdd_install.c').read_text()
     code=r'''
 #include <assert.h>

@@ -71,6 +71,10 @@ EMBED_FILE(exploit_ioprp_img, "exploits/IOPRP_LTS.IMG")
 EMBED_FILE(udpfs_ministack_irx, "iop/__precompiled/udpfs_ministack.irx")
 EMBED_FILE(udpfs_ioman_irx, "iop/__precompiled/udpfs_ioman.irx")
 
+EMBED_FILE(game_mini_icon, "__Headers/PP.OPL/list.ico")
+EMBED_FILE(game_mini_ps1, "res/hdd/game-mini-ps1.png")
+EMBED_FILE(game_mini_ps2, "res/hdd/game-mini-ps2.png")
+
 /* Dashboard UI sounds (Sony ADP, played via audsrv). */
 EMBED_FILE(sfx_cursor_adp, "res/sfx/cursor.adp")
 EMBED_FILE(sfx_confirm_adp, "res/sfx/confirm.adp")

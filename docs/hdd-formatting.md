@@ -152,6 +152,26 @@ staged app/backup directories are retained when no valid journal survives.
 Failures identify the operation, error code and affected device/path instead
 of combining PSU validation, HDD detection and ownership into one message.
 
+## Create game mini partitions
+
+Open **HDD Manager → Options → Create game mini partitions...** just below
+**Install apps from PSU...** when that entry is available. The game option
+appears when either executable is present.
+
+- **HOSDMenu** uses `hdd0:__system:pfs:/osdmenu/hosdmenu.elf`.
+- **PSBBN DP** uses `hdd0:__system:pfs:/p2lboot/osdboot.elf`.
+
+Select PS2 ISOs, POPStarter VCDs, or Ember BIN/CUE images to create an 8 MiB
+APA launcher for each game.
+
+With Internet access, Launchstation uses the game ID read from the disc image
+to look up the display title, HDD Browser icon, and PSBBN cover. The title
+comes from the PSBBN Definitive Project, with icons and covers from its
+[HDD-OSD Icon Database](https://github.com/CosmicScale/HDD-OSD-Icon-Database)
+and [PSBBN Art Database](https://github.com/CosmicScale/psbbn-art-database).
+A missing title uses the local filename or Ember folder name. Missing assets
+and offline installs use the built-in icon and platform cover.
+
 ## Recovery volume
 
 The A2 recovery partition contains a creation-time snapshot of the first
@@ -334,15 +354,12 @@ resolved Git commit. HDD-OSD-only installs fetch DP's referenced `extras.zip`.
 PSBBN installations fetch the newest complete system and selected language
 versions from DP's
 [Archive.org collection](https://archive.org/details/psbbn-definitive-patch-v4.1).
-Before filesystem population, the installer reads each staged tar.gz and
-compares its SHA-1 with the published value. Archive decompression, CRCs, paths,
-required boot files and capacity bounds are checked during installation. Each
-archive is decompressed once. Invalid archives
-can leave a partial installation; boot activation remains conditional on complete
-success. Staged file sizes are checked immediately before
-copying installed files. Downloads and verification report file progress; DNS,
-connection, TLS and response-header stages are also shown so connection setup
-does not appear as an unexplained static download screen. The HTTPS idle
+The installer checks downloaded byte counts against the published sizes.
+The installer decompresses each archive once and checks CRCs, paths, required
+boot files and capacity during installation. Invalid archives can leave a
+partial installation. Boot activation requires a complete install. The installer
+checks the size of staged files before copying them and displays download
+progress and DNS, connection, TLS and response-header stages. The HTTPS idle
 budget also bounds repeated ready-but-no-progress socket retries; actual
 transferred bytes reset that budget.
 
@@ -468,11 +485,9 @@ the entire temporary folder. If the drive cannot write the log, the GUI reports
 the write error and keeps the latest 256 display lines in RAM. Before a log
 file can be created, diagnostics are available in the GUI only.
 
-Archive SHA-1 verification reads the staged file in bounded chunks and logs
-the result. The HTTPS downloader skips SHA-256 when no digest is requested;
-callers requesting a digest, including the app updater, still receive one.
-TLS validation, transfer/file-size bounds, archive CRC/format checks and
-MBR/NVRAM readback checks remain in place.
+Installer downloads use TLS validation and transfer/file-size bounds.
+Archive CRC and format checks run during extraction. The final MBR and NVRAM
+checks read back the results.
 
 `tests/test_hdd_installer_log.py` checks the bounded history, timestamps,
 progress/idle snapshots, raw command snapshots, file checkpoints, short writes
@@ -586,10 +601,9 @@ Resume verifies the staging owner, actual drive capacity and APA boundary.
 APA-Jail also verifies the exFAT offset, size and volume serial. If software
 setup completed, PSBBN partition types, extents and sizes must still match.
 Paths in saved launcher metadata must remain inside the permitted repository
-trees. Resume verifies cached tar.gz files against their published SHA-1
-before filesystem population and downloads a fresh copy if a cache entry
-fails the comparison. Interrupted filesystem population starts from the
-beginning. Completed population and boot stages can be skipped. Normal HTTPS trust,
+trees. Resume reuses completed downloads that match the expected file size
+and fetches a fresh copy if a file is missing or has a different size.
+Interrupted filesystem population starts from the beginning. Completed population and boot stages can be skipped. Normal HTTPS trust,
 archive CRC/bounds and final MBR/NVRAM checks remain enabled.
 
 The saved certificate is read before changing network stacks. Fresh installer

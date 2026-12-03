@@ -62,10 +62,15 @@ typedef struct {
 int readPs1IsoPrimaryVolumeDescriptor(const PS1_IMAGE_READER *image, unsigned char *pvd);
 int readPs1SystemCnf(const PS1_IMAGE_READER *image, char *buffer, size_t buffer_size);
 int buildPs1ImageGameID(const PS1_IMAGE_READER *image, const char *fallback,
-                       char *gameID, size_t gameID_len);
+                       char *gameID, size_t gameID_len, int *from_disc);
+int parsePs1DiscCnf(const char *cnf, char *gameID, size_t gameID_len);
+int resolveEmberGameLayout(const char *path, char *umbrella, size_t umbrella_size,
+                       char *game_name, size_t game_name_size);
+int buildEmberLauncherGameID(const char *cue, const char *selected_bin, char *gameID, size_t gameID_len, int *from_disc);
 int buildEmberGameID(const char *path, char *gameID, size_t gameID_len);
 
 int buildPopstarterVcdGameID(const char *path, char *gameID, size_t gameID_len);
+int buildPopstarterVcdGameIDWithSource(const char *path, char *gameID, size_t gameID_len, int *from_disc);
 
 int preparePopstarterElfLaunch(const char *path, char *fullpath, size_t fullpath_size,
                                 char *party, size_t party_size, int *exec_kind);

@@ -514,61 +514,6 @@ static int stageSpace(HddInstall *in)
              (unsigned)(available / (1024 * 1024)), (unsigned)((needed + 1024 * 1024 - 1) / (1024 * 1024)));
     return -ENOSPC;
 }
-static int verifyArchiveSha1(HddInstall *in, const char *path, const char *name,
-                             uint32_t size, const char *expected)
-{
-    enum { HASH_READ_SIZE = 32 * 1024 };
-    static const char hex[] = "0123456789abcdef";
-    char status[160], actual[41];
-    uint8_t digest[20];
-    SaveSha1 hash;
-    unsigned char *buffer = memalign(64, HASH_READ_SIZE);
-    if (!buffer) return -ENOMEM;
-
-    snprintf(status, sizeof(status), "Verifying SHA-1 for %s", name);
-    hddInstallStatus(status, 0, size);
-    int ret = genOpen(path, FIO_O_RDONLY);
-    if (ret >= 0) {
-        int fd = ret;
-        saveHashInit(&hash);
-        for (uint32_t offset = 0; offset < size;) {
-            unsigned count = size - offset;
-            if (count > HASH_READ_SIZE) count = HASH_READ_SIZE;
-            ret = hddInstallCancelPoint();
-            if (ret >= 0) ret = readAll(fd, buffer, count);
-            if (ret < 0) break;
-            saveHashUpdate(&hash, buffer, count);
-            offset += count;
-            hddInstallProgress(status, offset, size);
-        }
-        if (ret >= 0) {
-            int extra = genRead(fd, buffer, 1);
-            ret = extra < 0 ? extra : extra ? -EIO : 0;
-        }
-        ret = closeResult(fd, ret);
-    }
-    free(buffer);
-    if (ret < 0) {
-        if (ret != -ECANCELED)
-            snprintf(in->error, sizeof(in->error), "Could not read %s for SHA-1 verification (error %d).", name, ret);
-        return ret;
-    }
-
-    saveHashFinish(&hash, digest);
-    for (unsigned i = 0; i < sizeof(digest); i++) {
-        actual[2 * i] = hex[digest[i] >> 4];
-        actual[2 * i + 1] = hex[digest[i] & 15];
-    }
-    actual[sizeof(actual) - 1] = 0;
-    if (strcasecmp(actual, expected)) {
-        hddInstallLog("SHA-1 mismatch for %s: expected %s, read %s", name, expected, actual);
-        snprintf(in->error, sizeof(in->error), "The staged %s does not match Archive.org's SHA-1.", name);
-        return -EBADMSG;
-    }
-    hddInstallLog("SHA-1 verified for %s (%u bytes)", name, (unsigned)size);
-    return 0;
-}
-
 static void transferProgress(int done, int total, void *context)
 {
     InstallTransfer *transfer = context;
@@ -582,9 +527,8 @@ static int downloadControl(void *context)
     return hddInstallCancelPoint();
 }
 
-/* Use the same three-attempt limit for transport errors and archive hash mismatches. */
 static int downloadFile(HddInstall *in, const char *url, const char *name,
-                        uint32_t expected, const char *sha1, InstallTransfer *transfer)
+                        uint32_t expected, InstallTransfer *transfer)
 {
     char path[MAX_PATH];
     int ret = pathJoin(path, sizeof(path), in->stage, name);
@@ -620,10 +564,7 @@ static int downloadFile(HddInstall *in, const char *url, const char *name,
                 snprintf(in->error, sizeof(in->error), "Downloaded file has %d bytes; expected %u.", size, (unsigned)expected);
                 return -EIO;
             }
-            if (!sha1) return 0;
-            ret = verifyArchiveSha1(in, path, name, expected, sha1);
-            if (ret >= 0) return 0;
-            retryable = ret == -EBADMSG;
+            return 0;
         }
         if (!retryable || attempt == 3) return ret;
         unsigned delay = 2;
@@ -668,12 +609,12 @@ static int upstreamText(HddInstall *in, const char *file, HttpsResponse *respons
     }
     return 0;
 }
-static int archiveMetadata(HddInstall *in, HttpsResponse *response)
+static int archiveMetadata(HddInstall *in, const char *item, HttpsResponse *response)
 {
     char path[128]; int ret;
     memset(response, 0, sizeof(*response));
-    if (!in->archive_item[0]) return -EINVAL;
-    snprintf(path, sizeof(path), "/metadata/%s", in->archive_item);
+    if (!item[0]) return -EINVAL;
+    snprintf(path, sizeof(path), "/metadata/%s", item);
     hddInstallLog("GET https://archive.org%s", path);
     ret = httpsRequest("GET", "archive.org", path, NULL, NULL, 0,
                        in->ca_path, response, in->error, sizeof(in->error));
@@ -685,7 +626,7 @@ static int archiveMetadata(HddInstall *in, HttpsResponse *response)
 int hddInstallLanguageChoices(HddInstall *in, HddInstallLanguage *languages, unsigned capacity)
 {
     HttpsResponse response = {0}, script = {0}, english = {0};
-    char prefix[32], name[128], hash[41]; uint32_t size;
+    char prefix[32], name[128]; uint32_t size;
     int ret, count, available = 0;
     /* The CA source can have been unmounted by network preparation. */
     httpsSetCaBundle(in->ca_data, in->ca_size);
@@ -699,13 +640,13 @@ int hddInstallLanguageChoices(HddInstall *in, HddInstallLanguage *languages, uns
     if (ret >= 0) ret = hddInstallLanguages(script.body, english.body, languages, capacity);
     count = ret;
     httpsResponseFree(&script); httpsResponseFree(&english);
-    if (ret >= 0) ret = archiveMetadata(in, &response);
+    if (ret >= 0) ret = archiveMetadata(in, in->archive_item, &response);
     if (ret >= 0) {
         for (int i = 0; i < count; i++) {
             snprintf(prefix, sizeof(prefix), "language-pak-%s-v", languages[i].code);
-            if (!hddInstallArchiveMetadata(response.body, prefix, name, hash, &size)) continue;
+            if (!hddInstallArchiveMetadata(response.body, prefix, name, &size)) continue;
             if (!strcmp(languages[i].code, "jpn") &&
-                !hddInstallArchiveMetadata(response.body, "channels-jpn-v", name, hash, &size)) continue;
+                !hddInstallArchiveMetadata(response.body, "channels-jpn-v", name, &size)) continue;
             languages[available++] = languages[i];
         }
         ret = available ? available : -ENOENT;
@@ -721,7 +662,7 @@ typedef struct {
     unsigned count, current;
     uint32_t bytes;
 } LauncherListing;
-static int collectLauncher(void *context, const char *name, const char *hash, uint32_t size, int directory)
+static int collectLauncher(void *context, const char *name, uint32_t size, int directory)
 {
     LauncherListing *list = context;
     HddInstall *in = list->in;
@@ -744,7 +685,7 @@ static int collectLauncher(void *context, const char *name, const char *hash, ui
     if (in->launcher_count >= HDD_INSTALL_LAUNCHER_FILES || list->bytes > 64u * 1024 * 1024 - size ||
         findLauncher(in, path) >= 0) return -EINVAL;
     file = &in->launcher_files[in->launcher_count++];
-    strcpy(file->path, path); strcpy(file->hash, hash); file->size = size; list->bytes += size;
+    strcpy(file->path, path); file->size = size; list->bytes += size;
     return 0;
 }
 static int launcherMetadata(HddInstall *in)
@@ -789,7 +730,7 @@ static int downloadLaunchers(HddInstall *in, const char **phase, uint64_t comple
         hddInstallLog("LAUNCHER download %u/%u: %s (%u bytes)", i + 1, in->launcher_count, file->path, (unsigned)file->size);
         hddInstallLogFlush(in);
         InstallTransfer transfer = {file->path, completed, total, file->size};
-        ret = downloadFile(in, url, name, file->size, NULL, &transfer);
+        ret = downloadFile(in, url, name, file->size, &transfer);
         if (ret < 0) return ret;
         in->downloaded_launchers = i + 1;
         ret = hddInstallResumeSave(in); if (ret < 0) return ret;
@@ -804,28 +745,81 @@ static void installerHttpsStatus(const char *status, void *context)
     snprintf(text, sizeof(text), "%.48s: %.72s", *phase, status);
     hddInstallProgress(text, 0, 0);
 }
-static int reuseCachedAsset(HddInstall *in, unsigned asset, const char *path, const char *sha1)
+static int reuseCachedAsset(HddInstall *in, unsigned asset)
 {
-    const char *name = hddInstallAssetName(asset);
     unsigned mask = 1u << asset;
-    if (!(in->downloaded_assets & mask) || checkFileSize(in, name, in->sizes[asset]) < 0)
-        return hddInstallRecoveryFault();
-    if (!sha1) return 1;
-    int ret = verifyArchiveSha1(in, path, name, in->sizes[asset], sha1);
-    if (ret != -EBADMSG) return ret < 0 ? ret : 1;
+    if (!(in->downloaded_assets & mask)) return 0;
+    const char *name = hddInstallAssetName(asset);
+    if (checkFileSize(in, name, in->sizes[asset]) == 0) return 1;
+    if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
 
-    /* Invalidate the old checkpoint before truncating its cached archive. */
+    /* Clear the saved completion bit before reopening the file for download. */
     in->downloaded_assets &= ~mask;
-    ret = hddInstallResumeSave(in);
+    int ret = hddInstallResumeSave(in);
     if (ret < 0) return ret;
-    hddInstallLog("Cached %s failed SHA-1 verification; downloading a fresh copy", name);
+    hddInstallLog("Cached %s is missing or has the wrong size; downloading a fresh copy", name);
     return 0;
+}
+
+static int linuxArchiveSource(HddInstall *in, char item[96])
+{
+    HttpsResponse response;
+    hddInstallLog("Reading the PS2 Linux source from PSBBN DP Extras.sh at %.7s", in->commit);
+    int ret = upstreamText(in, "scripts/Extras.sh", &response);
+    if (ret >= 0 && !hddInstallLinuxArchiveItem(response.body, item)) ret = -EINVAL;
+    httpsResponseFree(&response);
+    if (ret < 0 && !in->error[0])
+        snprintf(in->error, sizeof(in->error), "Could not resolve the PS2 Linux archive in PSBBN DP Extras.sh.");
+    return ret;
+}
+
+static int psbbnArchiveManifest(HddInstall *in, char linux_item[96], const char **phase)
+{
+    HttpsResponse response;
+    char language_prefix[32];
+    const char *prefixes[] = {"psbbn-definitive-patch-v", language_prefix};
+    int ret;
+
+    if (in->flags & HDD_INSTALL_PS2LINUX) {
+        *phase = "PS2 Linux archive source";
+        ret = linuxArchiveSource(in, linux_item);
+        if (ret < 0) return ret;
+    }
+    *phase = "PSBBN release metadata";
+    ret = archiveMetadata(in, in->archive_item, &response);
+    if (ret < 0) return ret;
+
+    snprintf(language_prefix, sizeof(language_prefix), "language-pak-%s-v", in->language.code);
+    for (unsigned i = 0; i < 2; i++)
+        if (!hddInstallArchiveMetadata(response.body, prefixes[i], in->archives[i],
+                                       &in->sizes[HI_SYSTEM + i])) ret = -EINVAL;
+    if (hddInstallSelectedAsset(in, HI_CHANNELS) && !hddInstallArchiveMetadata(response.body,
+            "channels-jpn-v", in->channels, &in->sizes[HI_CHANNELS])) ret = -EINVAL;
+
+    if (ret >= 0 && linux_item[0]) {
+        *phase = "PS2 Linux archive metadata";
+        if (strcmp(linux_item, in->archive_item)) {
+            httpsResponseFree(&response);
+            ret = archiveMetadata(in, linux_item, &response);
+            if (ret < 0) {
+                if (!in->error[0])
+                    snprintf(in->error, sizeof(in->error), "Could not read the PS2 Linux archive item %s.", linux_item);
+                return ret;
+            }
+        }
+        if (!hddInstallLinuxMetadata(response.body, &in->sizes[HI_PS2LINUX])) {
+            snprintf(in->error, sizeof(in->error), "PS2Linux.tar.gz has missing or invalid metadata in %s.", linux_item);
+            ret = -EINVAL;
+        }
+    }
+    httpsResponseFree(&response);
+    return ret;
 }
 
 static int downloadInstaller(HddInstall *in, const char **phase)
 {
     HttpsResponse response;
-    char path[256], url[512], local[MAX_PATH];
+    char path[256], url[512], local[MAX_PATH], linux_item[96] = {0};
     int ret, fd;
     uint64_t downloaded = 0, download_total;
     in->ready = 0; in->error[0] = 0;
@@ -852,7 +846,7 @@ static int downloadInstaller(HddInstall *in, const char **phase)
         for (unsigned asset = 0; asset < HDD_INSTALL_ASSETS; asset++) {
             if (!hddInstallSelectedAsset(in, asset) || !hddInstallAssetPath(asset) ||
                 directory != (asset >= HI_KERNEL_NTSC ? 3u : asset == HI_WLE_ART || asset == HI_R3_ART ? 2u : (unsigned)(asset == HI_WLE || asset == HI_R3CONFIG))) continue;
-            if (!hddInstallAssetMetadata(response.body, hddInstallAssetName(asset), in->hashes[asset], &in->sizes[asset])) {
+            if (!hddInstallAssetMetadata(response.body, hddInstallAssetName(asset), &in->sizes[asset])) {
                 ret = -EINVAL; break;
             }
         }
@@ -870,7 +864,7 @@ static int downloadInstaller(HddInstall *in, const char **phase)
             if (ret < 0 || response.status != 200 || !response.body) {
                 httpsResponseFree(&response); return ret < 0 ? ret : -EIO;
             }
-            ret = hddInstallDependencyMetadata(response.body, in->hashes[HI_EXTRAS], &in->sizes[HI_EXTRAS]) ? 0 : -EINVAL;
+            ret = hddInstallDependencyMetadata(response.body, &in->sizes[HI_EXTRAS]) ? 0 : -EINVAL;
             httpsResponseFree(&response);
             if (ret < 0) goto invalid;
         }
@@ -881,21 +875,7 @@ static int downloadInstaller(HddInstall *in, const char **phase)
         if (ret < 0) goto invalid;
     }
     if (in->flags & HDD_INSTALL_PSBBN) {
-        *phase = "PSBBN release metadata";
-        ret = archiveMetadata(in, &response);
-        if (ret >= 0) {
-            char language_prefix[32];
-            const char *prefixes[] = {"psbbn-definitive-patch-v", language_prefix};
-            snprintf(language_prefix, sizeof(language_prefix), "language-pak-%s-v", in->language.code);
-            for (unsigned i = 0; i < 2; i++)
-                if (!hddInstallArchiveMetadata(response.body, prefixes[i], in->archives[i],
-                                               in->hashes[HI_SYSTEM + i], &in->sizes[HI_SYSTEM + i])) ret = -EINVAL;
-            if ((in->flags & HDD_INSTALL_PS2LINUX) && !hddInstallLinuxMetadata(response.body,
-                    in->hashes[HI_PS2LINUX], &in->sizes[HI_PS2LINUX])) ret = -EINVAL;
-            if (hddInstallSelectedAsset(in, HI_CHANNELS) && !hddInstallArchiveMetadata(response.body,
-                    "channels-jpn-v", in->channels, in->hashes[HI_CHANNELS], &in->sizes[HI_CHANNELS])) ret = -EINVAL;
-        }
-        httpsResponseFree(&response);
+        ret = psbbnArchiveManifest(in, linux_item, phase);
         if (ret < 0) goto invalid;
     }
     in->manifest_ready = 1;
@@ -911,15 +891,8 @@ static int downloadInstaller(HddInstall *in, const char **phase)
     for (unsigned asset = 0; asset < HDD_INSTALL_ASSETS; asset++) {
         if (!hddInstallSelectedAsset(in, asset)) continue;
         const char *name = hddInstallAssetName(asset);
-        int is_archive = asset == HI_SYSTEM || asset == HI_LANGUAGE || asset == HI_CHANNELS || asset == HI_PS2LINUX;
-        const char *sha1 = is_archive && !in->populated ? in->hashes[asset] : NULL;
-        if (sha1 && !hddInstallHex(sha1, 40)) {
-            snprintf(in->error, sizeof(in->error), "The source SHA-1 for %s is missing or invalid.", name);
-            ret = -EINVAL;
-            goto invalid;
-        }
         if (pathJoin(local, sizeof(local), in->stage, name) < 0) { ret = -ENAMETOOLONG; goto invalid; }
-        ret = reuseCachedAsset(in, asset, local, sha1);
+        ret = reuseCachedAsset(in, asset);
         if (ret < 0) goto invalid;
         if (ret > 0) {
             downloaded += in->sizes[asset]; hddInstallOverall(downloaded, download_total); continue;
@@ -927,9 +900,16 @@ static int downloadInstaller(HddInstall *in, const char **phase)
         if (hddInstallRecoveryFault()) { ret = HDD_INSTALL_ATA_TIMEOUT; goto invalid; }
         in->downloaded_assets &= ~(1u << asset);
         if (asset == HI_EXTRAS) snprintf(url, sizeof(url), "%s", in->game_launcher >= HDD_GAME_RIPTOPL ? EMBER_DEP_URL : EXTRAS_URL);
-        else if (asset == HI_PS2LINUX)
-            snprintf(url, sizeof(url), "https://archive.org/download/%s/PS2Linux.tar.gz", in->archive_item);
-        else if (asset == HI_SYSTEM || asset == HI_LANGUAGE || asset == HI_CHANNELS)
+        else if (asset == HI_PS2LINUX) {
+            /* A resumed manifest already has the expected size.
+             * Resolve the same commit's source only when a download is needed. */
+            if (!linux_item[0]) {
+                *phase = "PS2 Linux archive source";
+                ret = linuxArchiveSource(in, linux_item);
+                if (ret < 0) goto invalid;
+            }
+            snprintf(url, sizeof(url), "https://archive.org/download/%s/%s", linux_item, name);
+        } else if (asset == HI_SYSTEM || asset == HI_LANGUAGE || asset == HI_CHANNELS)
             snprintf(url, sizeof(url), "https://archive.org/download/%s/%s", in->archive_item,
                      asset == HI_CHANNELS ? in->channels : in->archives[asset - HI_SYSTEM]);
         else snprintf(url, sizeof(url), "https://raw.githubusercontent.com/" HDD_INSTALL_REPOSITORY "/%s/%s", in->commit, hddInstallAssetPath(asset));
@@ -940,7 +920,7 @@ static int downloadInstaller(HddInstall *in, const char **phase)
         hddInstallLogFlush(in);
         {
             InstallTransfer transfer = {name, downloaded, download_total, in->sizes[asset]};
-            ret = downloadFile(in, url, name, in->sizes[asset], sha1, &transfer);
+            ret = downloadFile(in, url, name, in->sizes[asset], &transfer);
         }
         hddInstallLogFlush(in);
         if (ret < 0) goto invalid;

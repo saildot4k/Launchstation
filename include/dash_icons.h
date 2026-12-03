@@ -64,6 +64,7 @@ enum DashIcon {
 	DI_SHOW,    /* open eye for showing hidden items */
 	DI_BOOT_FLAG,
 	DI_BOOT_FLAG_ENABLED,
+	DI_CDVD_RIPPER,
 	DI_CUT,     /* first small icon in the atlas margin, after the grid icons */
 	DI_COPY,
 	DI_PASTE_RENAME, /* pencil with a small upper-right plus */
