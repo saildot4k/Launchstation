@@ -1725,6 +1725,8 @@ static int partitionDatesEdit(HddDateRow *rows, HddDateRow *scratch, int count)
 		} else if (!carrying && (in.pressed & DASH_IN_FAV)) {
 			rows[cursor].marked = !rows[cursor].marked;
 			marked += rows[cursor].marked ? 1 : -1;
+			wrapped |= cursor == count - 1;
+			cursor = (cursor + 1) % count;
 			dashSoundPlay(DASH_SND_CURSOR);
 		}
 
@@ -1759,7 +1761,7 @@ static int partitionDatesEdit(HddDateRow *rows, HddDateRow *scratch, int count)
 				dashTextS(x + 50, ry + 3, "End of list", DASH_FS_SMALL, DASH_C_TEXT3);
 				continue;
 			}
-			DashColor col = rows[i].marked ? DASH_C_OK : dashItemColor(i == cursor);
+			DashColor col = rows[i].marked ? DASH_C_OK : dashItemColor(!carrying && i == cursor);
 			dashIcon(rows[i].marked ? DI_CHECK : DI_HDD, x + 26, ry + 4, 16, col);
 			dashTextFit(x + 50, ry + 2, w - 83, rows[i].part->name, DASH_FS_SMALL, col);
 		}
@@ -1767,10 +1769,12 @@ static int partitionDatesEdit(HddDateRow *rows, HddDateRow *scratch, int count)
 		dashDrawScrollbar(x + w - 14, ly, visible * row_h, scroll, visible, length);
 		pick_label = carrying ? "Drop here" : "Pick up";
 		hints[0] = (DashHint){dashOkIcon(), NULL, pick_label};
-		hints[1] = (DashHint){dashBackIcon(), NULL, carrying ? "Cancel move" : "Cancel"};
-		hints[2] = (DashHint){DI_BTN_SQUARE, NULL, "Mark"};
+		hints[1] = (DashHint){DI_BTN_SQUARE, NULL, "Mark"};
+		hints[2] = (DashHint){dashBackIcon(), NULL, carrying ? "Cancel move" : "Cancel"};
 		hints[3] = (DashHint){DI_BTN_START, NULL, "Save"};
-		for (int i = 0, n = carrying ? 2 : 4; i < n; i++) {
+		for (int i = 0; i < 4; i++) {
+			if (carrying && (i == 1 || i == 3))
+				continue;
 			float hx = x + 24 + i * 123.0f, hy = y + h - 34;
 			hx += dashDrawButton(hx, hy, hints[i].button, NULL) + 4;
 			dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), hints[i].label, DASH_FS_SMALL, DASH_C_TEXT2);
