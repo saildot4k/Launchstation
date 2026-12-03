@@ -186,6 +186,7 @@ void hddInstallRawTrace(int command, uint32_t lba, unsigned count, int pending, 
 void hddInstallLogSnapshot(HddInstallLogSnapshot *snapshot);
 int hddInstallLogRead(unsigned index, char line[HDD_INSTALL_LOG_COLS]);
 void hddInstallLogFlush(HddInstall *install);
+/* A NULL plan opens the shared log for an existing-drive update. */
 void dashHddInstallDebugBegin(HddInstall *install, const HddFormatPlan *plan);
 void dashHddInstallDebugEnd(HddInstall *install, int result);
 int dashHddInstallAwait(int id, const char *title, int show_fault_log);

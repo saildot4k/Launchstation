@@ -459,13 +459,16 @@ static void hddJobRun(void *arg)
 		case HOP_UPDATE_READ:
 			releaseMounts();
 			j->ret = hddInstallUpdateReadInstalled(j->installer);
+			hddInstallLogFlush(j->installer);
 			break;
 		case HOP_UPDATE_DOWNLOAD:
 			j->ret = hddInstallUpdateDownload(j->installer);
+			hddInstallLogFlush(j->installer);
 			break;
 		case HOP_UPDATE_APPLY:
 			releaseMounts();
 			j->ret = hddInstallUpdateApply(j->installer);
+			hddInstallLogFlush(j->installer);
 			break;
 #endif
 		case HOP_DOWNLOAD_INSTALLER:
@@ -1971,6 +1974,7 @@ static int runUpdateJob(HddInstall *in, int op, const char *title)
     HddJob *j = jobNew(op);
     if (!j) return -ENOMEM;
     j->installer = in;
+    hddInstallStatus(title, 0, 0);
     hddInstallRecoveryBegin();
     int completed = runJob(j, title, 0);
     int fault = hddInstallRecoveryFault(), reset = hddInstallRecoveryWasReset();
@@ -1992,6 +1996,8 @@ static void actUpdatePsbbn(void)
     if (!in) return;
     in->jail = in->stage_on_ata = 1;
     in->flags = HDD_INSTALL_PSBBN | HDD_INSTALL_HOSD;
+    dashHddInstallDebugBegin(in, NULL);
+    int log_open = hddInstallLogEnabled();
     int ret = runUpdateJob(in, HOP_UPDATE_READ, "Reading PSBBN installation");
     if (ret >= 0 && in->update_pending) {
         ret = dashHddInstallPrepareExtraction(in);
@@ -2001,8 +2007,12 @@ static void actUpdatePsbbn(void)
         dashModalMessage(DI_INFO, "Confirm installed language",
                          "This installation has no saved PSBBN language. Select the language it uses now.", NULL);
         int prepared = dashHddInstallPrepare(in);
-        if (prepared <= 0) goto done;
+        if (prepared <= 0) {
+            dashHddInstallDebugEnd(in, prepared < 0 ? prepared : -EIO);
+            goto done;
+        }
     } else if (ret >= 0) {
+        hddInstallLog("Preparing the network for update checks");
         dashHttpsCaPath(in->ca_path, sizeof(in->ca_path));
         ret = hddInstallLoadCa(in);
         if (ret >= 0 && !ensureDashboardIpNetworkReady()) {
@@ -2017,7 +2027,9 @@ static void actUpdatePsbbn(void)
             ret = dashHddInstallPrepareExtraction(in);
         if (ret >= 0) ret = runUpdateJob(in, HOP_UPDATE_APPLY, "Updating PS2 system software");
     }
-    if (ret >= 0 && in->update_done) {
+    if (log_open) {
+        dashHddInstallDebugEnd(in, ret);
+    } else if (ret >= 0 && in->update_done) {
         char components[72];
         snprintf(components, sizeof(components), "%s%s%s",
                  in->update_done & HDD_INSTALL_UPDATE_ARCHIVES ? "PSBBN DP\n" : "",

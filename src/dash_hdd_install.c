@@ -211,7 +211,7 @@ int dashHddInstallPrepareExtraction(HddInstall *in)
 /* Installation log. The loading-view callback only draws; controller
  * polling belongs to the normal wait/review loops, never RPC wait frames. */
 static DashLoadingView debug_previous_view;
-static int debug_open, debug_review, debug_result, debug_rows = 8;
+static int debug_open, debug_review, debug_result, debug_update, debug_rows = 8;
 static int debug_top = -1, debug_fault;
 
 static void debugInput(const DashInput *in)
@@ -292,7 +292,8 @@ static void debugDraw(const char *title)
         snprintf(counters, sizeof(counters), "Last IOP stage: %s", stage);
         dashTextFit(x + 20, y + 159, w - 40, counters, DASH_FS_SMALL, debug_fault ? DASH_C_DANGER : DASH_C_TEXT3);
     }
-    snprintf(counters, sizeof(counters), "Installation log: lines %u-%u of %u%s", first + 1,
+    snprintf(counters, sizeof(counters), "%s log: lines %u-%u of %u%s",
+             debug_update ? "Update" : "Installation", first + 1,
              first + debug_rows < snapshot.next ? first + debug_rows : snapshot.next,
              snapshot.next, debug_top < 0 ? " (live)" : " (scrolling)");
     dashText(x + 20, y + 160 + log_offset, counters, DASH_FS_CAPTION, DASH_C_TEXT3);
@@ -321,6 +322,7 @@ static void debugDraw(const char *title)
     else if (snapshot.disk_error)
         snprintf(counters, sizeof(counters), "Log write error %d; messages remain in RAM", snapshot.disk_error);
     else if (snapshot.path[0]) snprintf(counters, sizeof(counters), "Log: %.150s", snapshot.path);
+    else if (debug_review) snprintf(counters, sizeof(counters), "Log in memory");
     else snprintf(counters, sizeof(counters), "RAM log; file will be saved when the HDD temporary folder is ready");
     dashTextFit(x + 20, y + h - 22, w - 40, counters, DASH_FS_CAPTION, DASH_C_TEXT3);
     dashGfxPresent();
@@ -331,8 +333,15 @@ void dashHddInstallDebugBegin(HddInstall *in, const HddFormatPlan *plan)
     hddInstallLogStart();
     if (!hddInstallLogEnabled()) return;
     debug_top = -1; debug_open = 1; debug_review = debug_fault = debug_result = 0;
+    debug_update = plan == NULL;
     debug_previous_view = dashLoadingSetView(debugDraw);
+    hddInstallLog("PSBBN DP %s started", debug_update ? "update" : "installation");
     hddInstallLog("Launchstation build %s", GIT_HASH);
+    if (debug_update) {
+        hddInstallStatus("Checking the installed PSBBN system software", 0, 0);
+        dashLoadingBegin("PSBBN DP update log");
+        return;
+    }
     hddInstallLog("Layout kind=%u sectors=%u APA=%u reserve=%u MiB", (unsigned)plan->kind, (unsigned)plan->sectors, (unsigned)plan->apa_sectors, (unsigned)plan->reserve_mb);
     hddInstallLog("exFAT first=%u sectors=%u recovery=%u", (unsigned)plan->exfat_start, (unsigned)plan->exfat_sectors, (unsigned)plan->recovery_start);
     hddInstallLog("Choices: Music=%u MiB Contents=%u MiB PS2 Linux=%s Home=%u MiB Free APA reserve=%u MiB",
@@ -443,7 +452,7 @@ int dashHddInstallAwait(int id, const char *title, int show_fault_log)
 static void debugSave(void *context)
 {
     HddInstall *in = context;
-    hddInstallProgress("Saving installation log", 0, 0);
+    hddInstallProgress(debug_update ? "Saving update log" : "Saving installation log", 0, 0);
     int ret = hddInstallMountStage(in);
     if (ret >= 0) { hddInstallLogFlush(in); ret = hddInstallUnmountStage(in); }
     if (ret < 0) hddInstallLog("ERROR reopening log volume: %d", ret);
@@ -456,13 +465,17 @@ void dashHddInstallDebugEnd(HddInstall *in, int result)
      * storage on the UI thread so the installation log is reachable again. */
     if (save_log && !loadHddModules()) save_log = 0;
     if (!save_log && in->owned && in->stage_ready)
-        hddInstallLog("Final log could not be saved; installation status follows in RAM");
+        hddInstallLog("Final log could not be saved; review the result in RAM");
     hddInstallLog("SESSION %s: result=%d", result == -ECANCELED ? "CANCELLED" : result < 0 ? "FAILED" : "COMPLETE", result);
     if (result < 0 && result != -ECANCELED && in->error[0]) hddInstallLog("ERROR detail: %s", in->error);
-    hddInstallLogResult(result);
+    if (debug_update)
+        hddInstallLog("%s", result == -ECANCELED ? "Update cancelled." : result < 0 ? "Update incomplete." :
+                      in->update_done ? "Update finished successfully." : "PS2 system software is up to date.");
+    else hddInstallLogResult(result);
     if (save_log) {
-        int id = dashWorkerSubmit("Saving installer log", 0, debugSave, NULL, in);
-        if (id > 0) dashHddInstallAwait(id, "Saving installer log", 0);
+        const char *title = debug_update ? "Saving update log" : "Saving installer log";
+        int id = dashWorkerSubmit(title, 0, debugSave, NULL, in);
+        if (id > 0) dashHddInstallAwait(id, title, 0);
         else hddInstallLog("ERROR log-save job could not be queued");
     }
     if (result == 0) hddInstallPhase(HDD_INSTALL_PHASE_COMPLETE);
@@ -470,6 +483,9 @@ void dashHddInstallDebugEnd(HddInstall *in, int result)
     dashLoadingEnd();
     debug_review = 1; debug_result = result; debug_top = -1;
     if (result != -ECANCELED) {
+        const char *title = debug_update ?
+            (result < 0 ? "PSBBN DP update failed" : "PSBBN DP update complete") :
+            (result < 0 ? "PSBBN DP installer failed (Experimental)" : "PSBBN DP installer complete (Experimental)");
         dashInputFlush();
         for (;;) {
             DashInput input;
@@ -477,7 +493,7 @@ void dashHddInstallDebugEnd(HddInstall *in, int result)
             if (input.pressed & (DASH_IN_OK | DASH_IN_BACK)) break;
             debugInput(&input);
             dashVisualUpdate();
-            debugDraw(result < 0 ? "PSBBN DP installer failed (Experimental)" : "PSBBN DP installer complete (Experimental)");
+            debugDraw(title);
         }
     }
     dashLoadingSetView(debug_previous_view); debug_open = 0;

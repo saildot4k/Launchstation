@@ -362,7 +362,7 @@ static int finishSoftware(const HddFormatPlan *plan, const char *mbr, int *start
     }
     ret = hddInstallCancelFinish();
     if (ret < 0) goto finish;
-    hddInstallPhase(HDD_INSTALL_PHASE_FINISH);
+    if (!existing) hddInstallPhase(HDD_INSTALL_PHASE_FINISH);
     if (mbr) {
         if (existing) {
             ret = updateMbrSlot(&mbr_start);

@@ -1593,6 +1593,12 @@ static int readUpdateMarkers(HddInstall *in)
     return 0;
 }
 
+static void updateStageReady(HddInstall *in)
+{
+    snprintf(in->stage, sizeof(in->stage), "%s", HDD_INSTALL_UPDATE_STAGE);
+    in->stage_on_ata = in->owned = in->stage_ready = 1;
+}
+
 int hddInstallUpdateReadInstalled(HddInstall *in)
 {
     HddFormatPlan plan;
@@ -1605,12 +1611,14 @@ int hddInstallUpdateReadInstalled(HddInstall *in)
     ret = genGetStat(UPDATE_INDEX, &st);
     if (ret < 0 && ret != -ENOENT) return ret;
     in->update_pending = ret == 0;
-    if (in->update_pending) {
-        char owner[64];
-        ret = readSmallFile(UPDATE_OWNER, owner, sizeof(owner));
-        if (ret < 0) return ret;
-        if (strcmp(owner, updateOwner)) return -EINVAL;
-    }
+    char owner[64];
+    ret = readSmallFile(UPDATE_OWNER, owner, sizeof(owner));
+    if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
+    if (ret >= 0 && !strcmp(owner, updateOwner)) updateStageReady(in);
+    else if (in->update_pending) return ret < 0 ? ret : -EINVAL;
+    hddInstallLog("Existing APA-Jail: APA=%u sectors; exFAT starts at LBA %u",
+                  (unsigned)plan.apa_sectors, (unsigned)plan.exfat_start);
+    if (in->update_pending) hddInstallLog("Found an interrupted PSBBN filesystem update");
     in->update_serial = plan.serial;
     in->apa_sectors = plan.apa_sectors;
     ret = fileXioMount("pfs0:", "hdd0:__system", FIO_MT_RDONLY);
@@ -1657,19 +1665,20 @@ static int updateStage(HddInstall *in)
 {
     char marker[64];
     iox_stat_t st;
-    snprintf(in->stage, sizeof(in->stage), "%s", HDD_INSTALL_UPDATE_STAGE);
-    int ret = genGetStat(in->stage, &st);
+    int ret = genGetStat(HDD_INSTALL_UPDATE_STAGE, &st);
     if (ret == -ENOENT) {
-        ret = genMkdir(in->stage, 0777);
+        ret = genMkdir(HDD_INSTALL_UPDATE_STAGE, 0777);
         if (ret < 0) return ret;
         int fd = genOpen(UPDATE_OWNER, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_EXCL);
         ret = fd < 0 ? fd : closeResult(fd, writeAll(fd, updateOwner, sizeof(updateOwner) - 1));
-        if (ret < 0 && !hddInstallRecoveryFault()) genRmdir(in->stage);
-        return ret;
+        if (ret < 0 && !hddInstallRecoveryFault()) genRmdir(HDD_INSTALL_UPDATE_STAGE);
+    } else {
+        if (ret < 0 || !FIO_S_ISDIR(st.mode)) return ret < 0 ? ret : -EEXIST;
+        ret = readSmallFile(UPDATE_OWNER, marker, sizeof(marker));
+        if (ret >= 0 && strcmp(marker, updateOwner)) ret = -EEXIST;
     }
-    if (ret < 0 || !FIO_S_ISDIR(st.mode)) return ret < 0 ? ret : -EEXIST;
-    ret = readSmallFile(UPDATE_OWNER, marker, sizeof(marker));
-    return ret < 0 ? ret : strcmp(marker, updateOwner) ? -EEXIST : 0;
+    if (ret >= 0) updateStageReady(in);
+    return ret;
 }
 
 static void selectUpdates(HddInstall *in, const char *osd_version, int mbr_present, int hosd_present)
@@ -1729,6 +1738,7 @@ static int downloadUpdates(HddInstall *in, const char **phase)
     if (ret < 0) return ret;
     if (hosd < 0 && hosd != -ENOENT) return hosd;
     selectUpdates(in, remote, mbr, hosd >= 0 && FIO_S_ISREG(st.mode) && st.size);
+    hddInstallLog("PSBBN repository revision %.7s, language %s, OSDMenu release %s", in->commit, in->language.code, remote);
     if (!in->update_assets) return 0;
 
     for (unsigned osd = 0; osd < 2; osd++) {
@@ -1746,6 +1756,8 @@ static int downloadUpdates(HddInstall *in, const char **phase)
     }
     ret = updateStage(in);
     if (ret < 0) return ret;
+    hddInstallLog("Update downloads and log: %s", in->stage);
+    hddInstallLogFlush(in);
     if (in->update_assets & HDD_INSTALL_UPDATE_OSD) {
         snprintf(local, sizeof(local), "%s/%s", in->stage, hddInstallAssetName(HI_HOSD_VERSION));
         char version[32];
@@ -1765,17 +1777,23 @@ static int downloadUpdates(HddInstall *in, const char **phase)
                      i == HI_CHANNELS ? in->channels : in->archives[i - HI_SYSTEM]);
         else snprintf(url, sizeof(url), "https://raw.githubusercontent.com/" HDD_INSTALL_REPOSITORY "/%s/%s", in->commit, hddInstallAssetPath(i));
         *phase = name;
+        hddInstallLog("Downloading %s (%u bytes)", name, (unsigned)in->sizes[i]);
+        hddInstallLog("URL: %s", url);
+        hddInstallLogFlush(in);
         InstallTransfer transfer = {name, done, total, in->sizes[i]};
         ret = downloadFile(in, url, name, in->sizes[i], &transfer);
         if (ret < 0) return ret;
         done += in->sizes[i];
     }
+    hddInstallPhase(HDD_INSTALL_PHASE_CHECK);
+    hddInstallStatus("Checking downloaded update files", 0, 0);
     return checkBootBinaries(in, in->update_assets);
 }
 
 int hddInstallUpdateDownload(HddInstall *in)
 {
     const char *phase = "PSBBN DP repository";
+    hddInstallPhase(HDD_INSTALL_PHASE_DOWNLOAD);
     httpsSetCaBundle(in->ca_data, in->ca_size);
     httpsSetStatusCallback(installerHttpsStatus, &phase);
     httpsDownloadBatchBegin();
@@ -1808,27 +1826,41 @@ int hddInstallUpdateApply(HddInstall *in)
     if (ret < 0) return ret;
     if (plan.serial != in->update_serial || plan.apa_sectors != in->apa_sectors) return -EINVAL;
     unsigned archives = in->update_assets & HDD_INSTALL_UPDATE_ARCHIVES;
+    if (in->update_assets) hddInstallPhase(HDD_INSTALL_PHASE_INSTALL);
     if (archives || in->update_pending) {
+        hddInstallStatus(in->update_pending ? "Resuming PSBBN filesystem update" : "Applying PSBBN DP archives", 0, 0);
         ret = hddInstallFinishExisting(&plan, NULL, &started, hddInstallPsbbnUpdatePayload, in);
         if (ret >= 0 && (in->update_assets & (1u << HI_KERNEL_JPN)))
             ret = updatePfsAsset(in, HI_KERNEL_JPN, "pfs0:/p2lboot/vmlinux");
-        if (ret >= 0) { in->update_pending = 0; in->update_done |= archives; }
-        else failure = ret;
+        if (ret >= 0) {
+            hddInstallLog(in->update_pending ? "Resumed PSBBN filesystem update" : "PSBBN DP archives applied");
+            in->update_pending = 0;
+            in->update_done |= archives;
+        } else {
+            hddInstallLog("ERROR applying PSBBN DP archives: %d", ret);
+            failure = ret;
+        }
     }
     if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
     if (in->update_assets & (1u << HI_HOSD)) {
+        hddInstallStatus("Updating HOSDMenu", 0, 0);
         ret = updatePfsAsset(in, HI_HOSD, HOSD_ELF_PATH);
         if (ret >= 0) in->update_done |= 1u << HI_HOSD;
         else if (!failure) failure = ret;
+        hddInstallLog("%s (result %d)", ret < 0 ? "ERROR updating HOSDMenu" : "HOSDMenu updated", ret);
     }
     if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
     if (in->update_assets & (1u << HI_MBR)) {
+        hddInstallStatus("Updating OSDMenu MBR", 0, 0);
         ret = hddInstallFinishExisting(&plan, HDD_INSTALL_UPDATE_STAGE "/OSDMBR.XLF", &started, NULL, NULL);
         if (ret >= 0) in->update_done |= 1u << HI_MBR;
         else if (!failure) failure = ret;
+        hddInstallLog("%s (result %d)", ret < 0 ? "ERROR updating OSDMenu MBR" : "OSDMenu MBR updated", ret);
     }
     if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
     if (in->update_done) {
+        hddInstallPhase(HDD_INSTALL_PHASE_FINISH);
+        hddInstallStatus("Saving installed component versions", 0, 0);
         ret = hddInstallRecordVersions(in);
         if (ret < 0 && !failure) failure = ret;
     }

@@ -160,6 +160,9 @@ for version checks and downloads. Launchstation checks PSBBN system software,
 its installed language and Japanese channels when applicable, HOSDMenu, and
 OSDMenu MBR. It applies available updates and can restore missing boot binaries.
 Installations without a saved language prompt for the existing language.
+The updater uses the same scrolling log and final review as the APA-Jail
+installer. When update staging is available, the log is also saved to
+`ata0:/PSBBN_DP_UPDATE/INSTALLER.LOG`.
 
 The updater applies compatible archives to the existing PSBBN ext2 volumes and
 system files. It preserves game, save, media, and optional PS2 Linux volumes,
