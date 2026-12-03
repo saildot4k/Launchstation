@@ -2096,7 +2096,7 @@ static void partitionMenu(void)
 	if (p != NULL) {
 		if (p->type == HP_HDL)
 			ADD(DI_DISC, "Rename game...", NULL, 0, A_RENAME_GAME);
-		ADD(DI_TEXT, "Inject APA header...", NULL, p->type != HP_PFS, A_INJECT);
+		ADD(DI_INJECT_APA_HEADER, "Inject APA header...", NULL, p->type != HP_PFS, A_INJECT);
 		if (has_cnf)
 			ADD(DI_SETTINGS, "Edit SYSTEM.CNF...", NULL, 0, A_SYSCNF);
 	}

@@ -16,6 +16,7 @@
 #define SELECT_HALF_W 0.68f
 
 #include "dash_icon_cdvd_ripper.inc"
+#include "dash_icon_inject_apa_header.inc"
 
 /* Header shapes and action icons use the narrow right margin. Keep the
  * full-size public icon grid. Extra rows hold the small menu icons. */
@@ -983,9 +984,10 @@ void dashIconsInit(void)
 		int sx = (id % ICON_COLS) * ICON_SLOT + 2;
 		int sy = (id / ICON_COLS) * ICON_SLOT + 2;
 
-		if (id == DI_CDVD_RIPPER) {
+		if (id == DI_CDVD_RIPPER || id == DI_INJECT_APA_HEADER) {
+			const u8 (*alpha)[ICON_SIZE] = id == DI_CDVD_RIPPER ? cdvd_ripper_alpha : inject_apa_header_alpha;
 			for (y = 0; y < ICON_SIZE; y++)
-				memcpy(mem + (sy + y) * ICON_TEX_W + sx, cdvd_ripper_alpha[y], ICON_SIZE);
+				memcpy(mem + (sy + y) * ICON_TEX_W + sx, alpha[y], ICON_SIZE);
 			continue;
 		}
 
