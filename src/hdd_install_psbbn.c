@@ -23,7 +23,9 @@ static const char *const required_paths[] = {
 };
 enum {
     REQUIRED_PATHS = sizeof(required_paths) / sizeof(*required_paths),
-    REQUIRED_OSD = 7
+    REQUIRED_OSD = 7,
+    SYSTEM_REBUILD = (1u << 0) | (1u << 2) | (1u << 3), /* __linux.1, .4, .5 */
+    CHANNEL_REBUILD = 1u << 6 /* __linux.9 */
 };
 static uint32_t le32(const unsigned char *p)
 { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
@@ -96,8 +98,9 @@ typedef struct {
     InstallExt2 *fs[HDD_INSTALL_LINUX_PARTITIONS];
     PendingPfsFile *pending;
     int input, output, route, entry_finished;
-    unsigned mounted;
-    const HddFormatIo *update_io;
+    int updating, checking;
+    unsigned mounted, rebuild, full_volumes, touched;
+    const HddFormatIo *patch_io;
     char archive_path[MAX_PATH];
     unsigned entries, required, archive, linux_required;
     uint64_t archive_done, archive_total;
@@ -152,7 +155,7 @@ static int stagePfsFile(Payload *p, const char *path)
 }
 static int mountTargets(Payload *p)
 {
-    for (unsigned i = 0; i < 3; i++) {
+    for (unsigned i = 0; i < (p->updating ? 2u : 3u); i++) {
         unsigned bit = 1u << pfs_slots[i];
         if (p->mounted & bit) continue;
         char mount[8], partition[32];
@@ -240,7 +243,7 @@ static int begin(void *context, const InstallTarEntry *entry)
     if (p->archive == HI_PS2LINUX) { r = 8; relative = entry->name; }
     else r = routePath(entry->name, &relative);
     p->route = r;
-    if (p->update_io && r >= 0) {
+    if (p->updating && r >= 0) {
         int preserve = r == 5 || r == HDD_INSTALL_LINUX_PARTITIONS + 2;
         if (r == HDD_INSTALL_LINUX_PARTITIONS + 1)
             preserve = !strcmp(relative, "conf/system.ini") || !strncmp(relative, "etc/", 4) ||
@@ -248,17 +251,22 @@ static int begin(void *context, const InstallTarEntry *entry)
         if (r == HDD_INSTALL_LINUX_PARTITIONS)
             preserve = !strncmp(relative, "osdmenu/", 8) || !strncmp(relative, "launcher/", 9);
         /* A user-selected button mapping uses a matching kernel and textures. */
-        if (p->in->update_enter && p->in->update_enter != (!strcmp(p->in->language.code, "jpn") ? 'O' : 'X')) {
+        if (p->in->update_enter && p->in->update_enter != (hddInstallCircleConfirms(p->in) ? 'O' : 'X')) {
             if (r == HDD_INSTALL_LINUX_PARTITIONS && !strcmp(relative, "p2lboot/vmlinux")) preserve = 1;
             if (r == 2 && (!strcmp(relative, "bn/data/tex/btn_r.tm2") ||
-                           !strcmp(relative, "bn/data/tex/btn_d.tm2"))) preserve = 1;
+                           !strcmp(relative, "bn/data/tex/btn_d.tm2"))) {
+                /* On a fresh volume, use the language pack's two icons in reverse order. */
+                if (p->rebuild & (1u << r))
+                    relative = !strcmp(relative, "bn/data/tex/btn_r.tm2") ? "bn/data/tex/btn_d.tm2" : "bn/data/tex/btn_r.tm2";
+                else preserve = 1;
+            }
         }
         if (preserve) { p->route = -3; return 0; }
     }
     if (r == -1) return entry->type == '5' ? 0 : -EINVAL;
     if (r < 0 || r == 1 || r == 7 || (r < HDD_INSTALL_LINUX_PARTITIONS && !hddInstallPartitionMb(p->in, r))) return -EINVAL;
     if (p->archive != HI_PS2LINUX && (r == 8 || r == 9)) return -EINVAL;
-    if (r != previous) {
+    if (!p->checking && r != previous) {
         const char *destination = r < HDD_INSTALL_LINUX_PARTITIONS ? linux_names[r] : pfs_names[r - HDD_INSTALL_LINUX_PARTITIONS];
         hddInstallLog("Archive destination: %s (%s)", destination, r < HDD_INSTALL_LINUX_PARTITIONS ? "ext2/raw HDD" : "PFS");
         hddInstallLogFlush(p->in);
@@ -281,18 +289,30 @@ static int begin(void *context, const InstallTarEntry *entry)
          * and charge one inode plus two indirect blocks for every entry. */
         p->inodes[r]++;
         p->blocks[r] += (entry->size + 4095) / 4096 + (entry->type == '5') + 2;
-        if (!p->update_io && r < HDD_INSTALL_LINUX_PARTITIONS && (p->inodes[r] > (hddInstallPartitionMb(p->in, r) / 128) * 8192 - 10 ||
+        if (r < HDD_INSTALL_LINUX_PARTITIONS && (!p->updating || (p->rebuild & (1u << r))) &&
+            (p->inodes[r] > (hddInstallPartitionMb(p->in, r) / 128) * 8192 - 10 ||
             p->blocks[r] > (hddInstallPartitionMb(p->in, r) - 4) * 256 - (hddInstallPartitionMb(p->in, r) / 128) * 260)) return -ENOSPC;
         if (r >= HDD_INSTALL_LINUX_PARTITIONS && p->blocks[r] > 32u * 256) return -EFBIG;
+    }
+    if (p->checking) {
+        if (r < HDD_INSTALL_LINUX_PARTITIONS) {
+            unsigned volume = 1u << r;
+            p->touched |= volume;
+            if (entry->type == '0' && entry->size &&
+                ((p->archive == HI_SYSTEM && (volume & SYSTEM_REBUILD)) ||
+                 (p->archive == HI_CHANNELS && (volume & CHANNEL_REBUILD))))
+                p->full_volumes |= volume;
+        }
+        return 0;
     }
     p->file_done = 0; p->file_size = entry->size;
     hddInstallProgress(p->current, 0, p->file_size);
     if (r < HDD_INSTALL_LINUX_PARTITIONS) {
         memmove(e.name, relative, strlen(relative) + 1);
-        if (p->update_io && !p->fs[r]) {
+        if (p->updating && !p->fs[r]) {
             uint32_t start = p->in->linux[r].start, sectors = p->in->linux[r].sectors;
-            if (sectors <= 8192) return -EINVAL;
-            ret = installExt2Open(&p->fs[r], p->update_io, start + 8192, sectors - 8192, (uint32_t)time(NULL));
+            if (!p->patch_io || sectors <= 8192) return -EINVAL;
+            ret = installExt2Open(&p->fs[r], p->patch_io, start + 8192, sectors - 8192, (uint32_t)time(NULL));
             if (ret < 0) return ret;
         }
         return installExt2Begin(p->fs[r], &e);
@@ -312,6 +332,7 @@ static int begin(void *context, const InstallTarEntry *entry)
 static int data(void *context, const void *bytes, unsigned size)
 {
     Payload *p = context;
+    if (p->checking) return 0;
     unsigned done = 0;
     int check = hddInstallCancelPoint();
     if (check < 0) return check;
@@ -339,6 +360,10 @@ static int end(void *context)
     Payload *p = context;
     int ret = hddInstallCancelPoint();
     if (ret < 0) return ret;
+    if (p->checking) {
+        p->entry_finished = 1;
+        return 0;
+    }
     if (p->route >= 0 && p->route < HDD_INSTALL_LINUX_PARTITIONS)
         ret = installExt2End(p->fs[p->route]);
     else if (p->output >= 0) {
@@ -366,7 +391,9 @@ static int readArchive(void *context, uint32_t offset, void *bytes, unsigned siz
     }
     if (p->archive_total) {
         uint64_t completed = p->archive_done + offset + size;
-        hddInstallOverall(100 + 800 * completed / p->archive_total, 1000);
+        unsigned start = p->rebuild && !p->checking ? 300 : 100;
+        unsigned finish = p->checking ? 300 : 900;
+        hddInstallOverall(start + (finish - start) * completed / p->archive_total, 1000);
     }
     return 0;
 }
@@ -378,7 +405,7 @@ static int archives(Payload *p)
     unsigned assets[4] = {HI_SYSTEM, HI_LANGUAGE}, count = 2;
     if (hddInstallSelectedAsset(p->in, HI_CHANNELS)) assets[count++] = HI_CHANNELS;
     if (p->in->flags & HDD_INSTALL_PS2LINUX) assets[count++] = HI_PS2LINUX;
-    if (p->update_io) {
+    if (p->updating) {
         count = 0;
         for (unsigned i = HI_SYSTEM; i <= HI_LANGUAGE; i++)
             if (p->in->update_assets & (1u << i)) assets[count++] = i;
@@ -398,10 +425,15 @@ static int archives(Payload *p)
             snprintf(p->in->error, sizeof(p->in->error), "Could not open %s (error %d).", name, p->input);
             return p->input;
         }
-        hddInstallStatus("Installing PSBBN archives", a, count);
-        hddInstallLog("EXTRACT %s (%u compressed bytes)", p->archive_path, (unsigned)p->in->sizes[i]);
+        hddInstallStatus(p->checking ? "Validating PSBBN archives" : "Installing PSBBN archives", a, count);
+        hddInstallLog("%s %s (%u compressed bytes)", p->checking ? "CHECK" : "EXTRACT", p->archive_path, (unsigned)p->in->sizes[i]);
         hddInstallLogFlush(p->in);
-        ret = installTarGzip(&io, p->in->sizes[i], &sink);
+        if (p->checking) {
+            iox_stat_t st;
+            ret = genGetStat(p->archive_path, &st);
+            if (ret >= 0 && (!FIO_S_ISREG(st.mode) || st.size != p->in->sizes[i] || st.hisize)) ret = -EINVAL;
+        }
+        if (ret >= 0) ret = installTarGzip(&io, p->in->sizes[i], &sink);
         if (ret < 0 && ret != -ECANCELED && !*p->in->error) {
             if (!*p->current)
                 snprintf(p->in->error, sizeof(p->in->error), "Could not start extracting %s (error %d).", name, ret);
@@ -425,7 +457,7 @@ static int archives(Payload *p)
             if (ret >= 0) ret = closed;
         }
         /* The gzip trailer can reject an archive after all entries have closed. */
-        if (!p->update_io) ret = finishPfsFiles(p, ret);
+        if (!p->updating) ret = finishPfsFiles(p, ret);
         if (ret < 0) {
             if (ret != -ECANCELED && !*p->in->error)
                 snprintf(p->in->error, sizeof(p->in->error), "Could not close %s (error %d).", name, ret);
@@ -440,7 +472,9 @@ static int verifyRequired(const Payload *p)
     char osd_path[64];
     const char *missing = NULL;
     for (unsigned i = 0; i < REQUIRED_PATHS + REQUIRED_OSD; i++) {
-        if (p->required & (1u << i)) continue;
+        if ((p->required & (1u << i)) ||
+            (i == 1 && p->updating && p->in->update_enter &&
+             p->in->update_enter != (hddInstallCircleConfirms(p->in) ? 'O' : 'X'))) continue;
         if (i < REQUIRED_PATHS) missing = required_paths[i];
         else {
             snprintf(osd_path, sizeof(osd_path), "__system/osd100/%s", hddInstallOsdFiles[i - REQUIRED_PATHS]);
@@ -537,8 +571,7 @@ done:
     free(p); return ret;
 }
 
-/* The layout is also checked when recovering a staged write. Neither an APA
- * header nor the user volumes are writable through the ext2 overlay. */
+/* Validate every extent the update can touch, including on recovery. */
 static int updateExtents(HddInstall *in, const HddFormatIo *io)
 {
     static const unsigned volumes[] = {0, 2, 3, 4, 6};
@@ -577,7 +610,6 @@ int hddInstallPsbbnUpdatePayload(void *context, const HddFormatIo *io)
     HddInstall *in = context;
     HddInstallOverlay *overlay = NULL;
     HddFormatIo staged;
-    Payload *p = NULL;
     int ret = updateExtents(in, io);
     if (ret < 0) {
         snprintf(in->error, sizeof(in->error), "Could not validate the existing PSBBN partitions (error %d).", ret);
@@ -585,28 +617,48 @@ int hddInstallPsbbnUpdatePayload(void *context, const HddFormatIo *io)
     }
     ret = hddInstallOverlayReplay(in, io);
     if (ret < 0 || !(in->update_assets & HDD_INSTALL_UPDATE_ARCHIVES)) return ret;
-    p = calloc(1, sizeof(*p));
+    if ((in->update_assets & (1u << HI_SYSTEM)) && !(in->update_assets & (1u << HI_LANGUAGE))) return -EINVAL;
+    Payload *p = calloc(1, sizeof(*p));
     if (!p) return -ENOMEM;
     p->in = in;
+    p->updating = 1;
     p->input = p->output = -1;
-    ret = hddInstallOverlayOpen(&overlay, in, io, &staged);
-    if (ret >= 0) {
-        p->update_io = &staged;
-        for (unsigned i = 0; i < 2 && ret >= 0; i++) {
-            char path[32], mount[8];
-            snprintf(path, sizeof(path), "hdd0:%s", pfs_names[i]);
-            snprintf(mount, sizeof(mount), "pfs%u:", pfs_slots[i]);
-            ret = fileXioMount(mount, path, FIO_MT_RDWR);
-            if (ret >= 0) p->mounted |= 1u << pfs_slots[i];
+    if (in->update_assets & (1u << HI_SYSTEM)) p->rebuild |= SYSTEM_REBUILD;
+    if (in->update_assets & (1u << HI_CHANNELS)) p->rebuild |= CHANNEL_REBUILD;
+
+    unsigned rebuild = p->rebuild, patch = 1;
+    if (rebuild) {
+        p->checking = 1;
+        ret = archives(p);
+        if (ret >= 0 && (in->update_assets & (1u << HI_SYSTEM))) ret = verifyRequired(p);
+        if (ret >= 0 && (p->full_volumes & rebuild) != rebuild) {
+            snprintf(in->error, sizeof(in->error), "The archives lack a complete PSBBN filesystem payload.");
+            ret = -EINVAL;
         }
+        patch = p->touched & ~rebuild;
+        memset(p, 0, sizeof(*p));
+        p->in = in;
+        p->updating = 1;
+        p->input = p->output = -1;
+        p->rebuild = rebuild;
+    }
+    if (ret >= 0) ret = mountTargets(p);
+    if (ret >= 0 && patch) {
+        ret = hddInstallOverlayOpen(&overlay, in, io, &staged);
+        if (ret >= 0) p->patch_io = &staged;
+    }
+    if (ret >= 0 && rebuild) ret = hddInstallUpdateSaveRebuild(in);
+    if (ret >= 0 && rebuild) ret = io->flush(io->context);
+    for (unsigned i = 0; ret >= 0 && i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
+        if (!(rebuild & (1u << i))) continue;
+        hddInstallStatus("Rebuilding PSBBN filesystems", 0, 0);
+        hddInstallLog("Rebuilding ext2 in %s at its existing APA location", linux_names[i]);
+        hddInstallLogFlush(in);
+        ret = installExt2Create(&p->fs[i], io, in->linux[i].start + 8192,
+                                in->linux[i].sectors - 8192, (uint32_t)time(NULL));
     }
     if (ret >= 0) ret = archives(p);
-    if (ret >= 0 && (in->update_assets & (1u << HI_SYSTEM))) {
-        /* Three boot files and the OSD resources are required. A custom
-         * button mapping can intentionally keep its existing kernel. */
-        const unsigned required = ((1u << (REQUIRED_PATHS + REQUIRED_OSD)) - 1) & ~(1u << 1);
-        if ((p->required & required) != required) ret = -EINVAL;
-    }
+    if (ret >= 0 && (in->update_assets & (1u << HI_SYSTEM))) ret = verifyRequired(p);
     for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
         if (ret >= 0 && p->fs[i]) ret = installExt2Finish(p->fs[i]);
         installExt2Free(p->fs[i]);
@@ -614,10 +666,10 @@ int hddInstallPsbbnUpdatePayload(void *context, const HddFormatIo *io)
     ret = finishPfsFiles(p, ret);
     int closed = unmountTargets(p, ret);
     if (ret >= 0) ret = closed;
-    if (ret >= 0) ret = hddInstallOverlaySeal(overlay);
+    if (ret >= 0 && overlay) ret = hddInstallOverlaySeal(overlay);
     hddInstallOverlayFree(overlay);
     free(p);
-    if (ret >= 0) ret = hddInstallOverlayReplay(in, io);
+    if (ret >= 0 && patch) ret = hddInstallOverlayReplay(in, io);
     if (ret < 0 && !in->error[0])
         snprintf(in->error, sizeof(in->error), "Could not apply the PSBBN archives to the existing filesystems (error %d).", ret);
     return ret;

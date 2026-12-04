@@ -29,6 +29,8 @@ code = r'''
 #include "install_ext2.h"
 #define MAX_PATH 1025
 #define FIO_O_RDONLY 1
+#define FIO_S_ISREG(mode) ((mode)==1)
+typedef struct {unsigned mode, size, hisize;} iox_stat_t;
 '''
 a = source.index("typedef struct PendingPfsFile {")
 code += source[a:source.index("} Payload;", a) + len("} Payload;")]
@@ -41,6 +43,12 @@ static int genOpen(const char *path,int mode){
  assert(mode==FIO_O_RDONLY);opened++;
  for(unsigned i=HI_SYSTEM;i<HDD_INSTALL_ASSETS;i++)if(strstr(path,hddInstallAssetName(i))){pos[i]=0;return 100+i;}
  assert(0);return -1;
+}
+static int genGetStat(const char *path,iox_stat_t *out){
+ for(unsigned i=HI_SYSTEM;i<HDD_INSTALL_ASSETS;i++)if(strstr(path,hddInstallAssetName(i))){
+  *out=(iox_stat_t){.mode=1,.size=settings.sizes[i]};return 0;
+ }
+ return -ENOENT;
 }
 static int64_t genLseek(int fd,int offset,int whence){assert(fd>=100&&whence==SEEK_SET);pos[fd-100]=offset;return offset;}
 static int genRead(int fd,void *data,unsigned size){
@@ -86,6 +94,12 @@ int main(void){
   /* Reading compressed input must not replace the current installed file. */
   assert(!current_updates);
  }
+ settings.update_assets=(1u<<HI_SYSTEM)|(1u<<HI_LANGUAGE);
+ Payload rebuild={.in=&settings,.output=-1,.updating=1,.checking=1,.rebuild=1};
+ overall=opened=closed=0;
+ assert(archives(&rebuild)==0&&overall==300&&opened==2);
+ rebuild.checking=0;
+ assert(archives(&rebuild)==0&&overall==900&&opened==4&&closed==opened);
  Payload p={.in=&settings,.output=-1};overall=0;read_error=1;
  assert(archives(&p)==-EIO&&p.archive_done==100&&overall<1000);read_error=0;
  /* ext2 and PFS sinks report only the current file's uncompressed bytes. */

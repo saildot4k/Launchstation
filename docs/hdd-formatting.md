@@ -164,12 +164,19 @@ The updater uses the same scrolling log and final review as the APA-Jail
 installer. When update staging is available, the log is also saved to
 `ata0:/PSBBN_DP_UPDATE/INSTALLER.LOG`.
 
-The updater applies compatible archives to the existing PSBBN ext2 volumes and
-system files. It preserves game, save, media, and optional PS2 Linux volumes,
-plus local OSDMenu and network configuration. Changes to ext2 are staged on
-exFAT before writing to the PSBBN volumes. Launchstation can replay an interrupted
-commit the next time you select the update option. Older layouts that require
-partition migrations use the upstream updater.
+For a system update, Launchstation validates the archives and recreates ext2
+inside the existing `__linux.1`, `__linux.4`, and `__linux.5` partitions before
+extracting the system and its language pack. A full Japanese channel update
+rebuilds `__linux.9`. Rebuilt volumes lose their previous files and keep their
+APA partition locations. A language-only update replaces the affected files
+through exFAT staging. PFS updates replace individual files and preserve
+local OSDMenu and network configuration. Games, saves, music, and optional
+PS2 Linux keep their existing volumes.
+
+If a rebuild is interrupted, select **Update PSBBN DP...** again to retry
+from the cached downloads. PSBBN may be unable to boot until the rebuild
+finishes. Older layouts that require partition migrations use the upstream
+updater.
 
 ## Create game mini partitions
 
@@ -264,12 +271,12 @@ Progress counts bytes accepted by storage, including the final buffered flush.
   also gets an **8 MiB PFS launcher partition** with PATINFO and its HDD icon,
   using persistent `hdd0:__common:pfs:/APPS/...` paths. The two launchers add
   16 MiB of APA allocation. No PSBBN/Linux partitions are created.
-- **APA-Jail:** format only, or install English PSBBN DP, OSDMenu MBR,
+- **APA-Jail:** format only, or install PSBBN DP, OSDMenu MBR,
   HOSDMenu, WLE-R3Z, R3CONFIGURATOR, RiptOPL, Neutrino, and Ember. Apps live on exFAT under `ata0:/APPS`.
   WLE-R3Z, R3CONFIGURATOR and the game frontend each get an **8 MiB PFS
   launcher partition** with PATINFO, HDD icons and PSBBN browser metadata.
-  Their executables remain on exFAT or `__system`; they are not copied into
-  these small launcher partitions.
+  Current installs add a hidden 8 MiB launcher for the Navigator's HOSDMenu
+  shortcut. The executables live on exFAT or `__system`.
 
 APA-Jail software installs create DP's required Linux system/swap/data partitions.
 The user chooses Music and Contents sizes (both default to 1 GiB), whether to
@@ -307,9 +314,8 @@ Japanese also installs DP's Japanese PSBBN kernel and latest Japanese channel
 archive into `__linux.9`. Its download can approach 1 GiB and is included in
 overall/file progress and streaming archive validation. The metadata and tar
 reader share a 1 GiB compressed-archive limit for the Japanese channels.
-OSDMenu uses DP's corresponding
-supported language code (Japanese maps to `jap`; unsupported OSD languages use
-English). OPL selects the matching installed language file when available.
+`OSDMBR.CNF` uses DP's language mapping. Japanese maps to `jap`, and
+unsupported OSD languages use English.
 
 Enabling PS2 Linux downloads `PS2Linux.tar.gz` from the same Archive.org item,
 checks its metadata size and validates it during extraction along with
@@ -322,9 +328,19 @@ With Linux Off, its archive/kernels and both extra partitions are omitted.
 The system archive's Unix permissions, owners, hard links, symlinks and device
 nodes are preserved in ext2. The music volume is FAT32, matching DP's Linux
 layout; the external-facing APA-Jail partition remains exFAT with label `PS2`.
-Boot configuration is generated for the actual installed components and paths.
-Pure APA boots HOSDMenu; PSBBN installs boot PSBBN with `-dev9=NICHDD` and offer
-HOSDMenu on Cross. Start/Select hotkeys launch the included apps when present.
+The installer follows the PSBBN DP [system installer](https://github.com/CosmicScale/PSBBN-Definitive-Project/blob/main/scripts/PSBBN-Installer.sh)
+and [game installer](https://github.com/CosmicScale/PSBBN-Definitive-Project/blob/main/scripts/Game-Installer.sh)
+defaults using the installed components and paths. Pure APA boots HOSDMenu.
+PSBBN installs boot PSBBN with `-dev9=NICHDD`, with Cross for HOSDMenu,
+Square for RiptOPL, Start for wLaunchELF-R3Z, and Select for R3CONFIGURATOR.
+Circle at boot launches PS2 Linux when installed. HOSDMenu lists RiptOPL,
+BB Navigator, and the supporting apps with upstream title IDs.
+
+Fresh PSBBN installs generate `LAUNCHELF.CNF`, `r3configurator.cnf`, and
+`settings_riptopl.cfg` using the upstream language and button mappings. Circle
+confirms for Japanese installs and Cross confirms for the other languages. The
+R3CONFIGURATOR preset shows OSDMenu MBR and HOSDMenu. An app's supplied
+configuration takes precedence over the generated defaults.
 
 New PSBBN installations follow DP's November 2026 runtime layout. RiptOPL
 is the game frontend, with **Neutrino (RiptOPL)** listed first/default and

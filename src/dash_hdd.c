@@ -322,7 +322,7 @@ static void pfsRun(HddJob *j)
 	j->ret = 0;
 }
 
-enum { HDD_MENU_HOSDMENU = 1, HDD_MENU_PSBBN_DP = 2 };
+enum { HDD_MENU_HOSDMENU = 1, HDD_MENU_PSBBN_DP = 2, HDD_MENU_PSBBN_REBUILD = 4 };
 
 static int systemAppExists(int slot, const char *relative_path)
 {
@@ -339,6 +339,12 @@ static void systemAppsRun(HddJob *j)
     int slot = pfsMountForInfo("hdd0:__system");
 
     j->ret = 0;
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
+    iox_stat_t rebuild;
+    if ((hm.filesystem & (HDD_FS_APA | HDD_FS_EXFAT)) == (HDD_FS_APA | HDD_FS_EXFAT) &&
+        genGetStat(HDD_INSTALL_UPDATE_REBUILD, &rebuild) >= 0 && FIO_S_ISREG(rebuild.mode))
+        j->ret |= HDD_MENU_PSBBN_REBUILD;
+#endif
     if (slot < 0) return;
     if (systemAppExists(slot, "osdmenu/hosdmenu.elf")) j->ret |= HDD_MENU_HOSDMENU;
     if (systemAppExists(slot, "p2lboot/osdboot.elf")) j->ret |= HDD_MENU_PSBBN_DP;
@@ -2000,8 +2006,10 @@ static void actUpdatePsbbn(void)
     int log_open = hddInstallLogEnabled();
     int ret = runUpdateJob(in, HOP_UPDATE_READ, "Reading PSBBN installation");
     if (ret >= 0 && in->update_pending) {
+        int rebuilding = in->update_rebuild;
         ret = dashHddInstallPrepareExtraction(in);
         if (ret >= 0) ret = runUpdateJob(in, HOP_UPDATE_APPLY, "Resuming PSBBN filesystem update");
+        if (rebuilding) goto report;
     }
     if (ret >= 0 && !in->language.code[0]) {
         dashModalMessage(DI_INFO, "Confirm installed language",
@@ -2027,6 +2035,7 @@ static void actUpdatePsbbn(void)
             ret = dashHddInstallPrepareExtraction(in);
         if (ret >= 0) ret = runUpdateJob(in, HOP_UPDATE_APPLY, "Updating PS2 system software");
     }
+report:
     if (log_open) {
         dashHddInstallDebugEnd(in, ret);
     } else if (ret >= 0 && in->update_done) {
@@ -2096,13 +2105,13 @@ static void partitionMenu(void)
 	    (installed & HDD_MENU_PSBBN_DP))
 		ADD(DI_ARCHIVE_EXTRACT, "Install apps from PSU...", "8 MiB launcher; Internet required", 0, A_INSTALL_APP);
 #endif
-	if (installed)
+	if (installed & (HDD_MENU_HOSDMENU | HDD_MENU_PSBBN_DP))
 		ADD(DI_CDVD_RIPPER, "Create game mini partitions...", "8 MiB launcher per game", 0, A_CREATE_GAME_MINI);
 	if (hm.formatted)
 		ADD(DI_CLOCK, "Partition dates...", NULL, 0, A_PARTITION_DATES);
 #if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
 	if (!console_is_PSX && (hm.filesystem & (HDD_FS_APA | HDD_FS_EXFAT)) == (HDD_FS_APA | HDD_FS_EXFAT) &&
-	    (installed & HDD_MENU_PSBBN_DP))
+	    (installed & (HDD_MENU_PSBBN_DP | HDD_MENU_PSBBN_REBUILD)))
 		ADD(DI_UPDATE, "Update PSBBN DP...", NULL, 0, A_UPDATE_PSBBN);
 #endif
 	if (p != NULL) {

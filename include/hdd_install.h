@@ -15,11 +15,16 @@
 #define HDD_INSTALL_HOME_MAX_MB 16384u
 #define HDD_INSTALL_LAUNCHER_FILES 160
 #define HDD_INSTALL_APP_MB 8u
+#define HDD_INSTALL_RIPTOPL_TITLE "Open PS2 Loader: RiptOPL"
+#define HDD_INSTALL_HOSD_PARTITION "PP.HOSDMENU.HIDDEN"
+#define HDD_INSTALL_HOSD_ICON "icons/ico/APP_DEFAULT_LST.ico"
+#define HDD_INSTALL_HOSD_ART "icons/art/SYS_OSDMENU.png"
 #define HDD_INSTALL_APA_TEMP_DIR "PSBBN_DP_TEMP"
 #define HDD_INSTALL_PFS_TEMP_DIR "tmp"
 #define HDD_INSTALL_PFS_TEMP "hdd0:__common:pfs:/" HDD_INSTALL_PFS_TEMP_DIR
 #define HDD_INSTALL_ATA_TEMP "ata0:/tmp"
 #define HDD_INSTALL_UPDATE_STAGE "ata0:/PSBBN_DP_UPDATE"
+#define HDD_INSTALL_UPDATE_REBUILD HDD_INSTALL_UPDATE_STAGE "/REBUILD.BIN"
 #define HDD_INSTALL_UPDATE_OSD ((1u << HI_HOSD) | (1u << HI_MBR))
 #define HDD_INSTALL_UPDATE_ARCHIVES ((1u << HI_SYSTEM) | (1u << HI_LANGUAGE) | (1u << HI_CHANNELS))
 
@@ -63,7 +68,7 @@ typedef struct {
     unsigned apa_sectors;
     unsigned resumed;
     /* Existing-drive update state. Fresh-install journals do not contain it. */
-    unsigned update_assets, update_done, update_pending;
+    unsigned update_assets, update_done, update_pending, update_rebuild;
     uint32_t update_serial;
     char update_enter;
     char update_have[3][24]; /* PSBBN, language pack and channels */
@@ -109,6 +114,11 @@ int hddInstallLinuxMetadata(const char *json, uint32_t *size);
 int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, uint32_t, int), void *context);
 const char *hddInstallGameName(unsigned launcher);
 const char *hddInstallGameElf(unsigned launcher);
+/* Both artwork files must be present before adding the HOSDMenu shortcut. */
+int hddInstallHosdShortcut(const HddInstall *install);
+int hddInstallCircleConfirms(const HddInstall *install);
+enum { HDD_CONFIG_WLE, HDD_CONFIG_R3CONFIG, HDD_CONFIG_GAME_LAUNCHER };
+int hddInstallAppConfig(const HddInstall *install, unsigned app, char *out, size_t capacity);
 int hddInstallGameShortcut(const HddInstall *install, char *text, size_t capacity);
 /* Config generation is based on installed components and the actual layout. */
 int hddInstallConfig(const HddInstall *install, int mbr, char *text, size_t capacity);
@@ -143,6 +153,7 @@ int hddEnableBootFlag(void);
 int hddInstallPsbbnPartitions(HddInstall *install);
 int hddInstallPsbbnPayload(void *install, const HddFormatIo *io);
 int hddInstallPsbbnUpdatePayload(void *install, const HddFormatIo *io);
+int hddInstallUpdateSaveRebuild(HddInstall *);
 int hddInstallUpdateReadInstalled(HddInstall *);
 int hddInstallUpdateDownload(HddInstall *);
 int hddInstallUpdateApply(HddInstall *);

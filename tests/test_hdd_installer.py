@@ -141,7 +141,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
         text = config.value.decode()
         assert ('boot_auto = $PSBBN\n' in text) == bool(jail)
         assert ('-dev9=NICHDD' in text) == bool(jail)
-        assert ('ata0:/APPS/' in text) == bool(jail)
+        assert ('ata:/APPS/' in text) == bool(jail)
         assert ('hdd0:__common:pfs:/APPS/' in text) == bool(flags & 2 and not jail)
         assert lib.hddInstallConfig(c.byref(settings), 0, config, 12) < 0
     print('PASS: commit/asset/version metadata bounds and layout-specific boot settings')
