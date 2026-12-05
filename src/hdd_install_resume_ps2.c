@@ -105,8 +105,9 @@ static int verifyDisk(HddInstall *in, const HddFormatPlan *plan)
                 st.size != mb * 2048u || st.private_5 != in->linux[i].start || st.size != in->linux[i].sectors ||
                 st.private_5 < 2048 || st.size > limit || st.private_5 > limit - st.size) return -EINVAL;
         }
-        static const char *const pfs[] = {"__contents", "PP.APP_WLE-R3Z", "PP.SYS_R3CONFIGURATOR", "PP.LAUNCHER"};
-        for (unsigned i = 0; i < 4; i++) {
+        static const char *const pfs[] = {"__contents", "PP.APP_WLE-R3Z", "PP.SYS_R3CONFIGURATOR", "PP.LAUNCHER", HDD_INSTALL_HOSD_PARTITION};
+        unsigned partitions = hddInstallHosdShortcut(in) ? 5 : 4;
+        for (unsigned i = 0; i < partitions; i++) {
             char path[64]; iox_stat_t st; unsigned mb = i ? HDD_INSTALL_APP_MB : in->contents_mb;
             snprintf(path, sizeof(path), "hdd0:%s", pfs[i]);
             if (fileXioGetStat(path, &st) < 0 || st.mode != 0x100 || st.attr || st.private_0 ||

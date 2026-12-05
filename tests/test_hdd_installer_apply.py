@@ -8,7 +8,7 @@ import tempfile
 import zipfile
 
 root = Path(__file__).resolve().parents[1]
-native = (root / 'src/hdd_install_ps2.c').read_text().replace('#include "launchelf.h"', '').replace('#include "dash_internal.h"', '')
+native = (root / 'src/hdd_install_ps2.c').read_text().replace('#include "launchelf.h"', '').replace('#include "dash_internal.h"', '').split('#define PSBBN_VERSION_PATH', 1)[0]
 code = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
@@ -140,8 +140,13 @@ static int InjectHddAppLauncher(const char*p,const char*elf,const char*title,con
     injected++;return 0;
 }
 static int InjectHddAppLauncherWithArg(const char*p,const char*elf,const char*title,const void*icon,unsigned size,const char*arg){
-    assert(!strcmp(p,"PP.LAUNCHER")&&title&&icon&&size&&(replay||partitions==injected+1));
-    assert(strstr(elf,"hdd0:__system:pfs:/launcher/"));
+    assert(title&&icon&&size&&(replay||partitions==injected+1));
+    if (!strcmp(p,HDD_INSTALL_HOSD_PARTITION)) {
+        assert(!strcmp(elf,"hdd0:__system:pfs:/osdmenu/hosdmenu.elf")&&!strcmp(title,"HOSDMenu")&&!arg);
+        injected++;
+        return 0;
+    }
+    assert(!strcmp(p,"PP.LAUNCHER")&&strstr(elf,"hdd0:__system:pfs:/launcher/"));
     if(strstr(elf,"nhddl"))assert(arg&&!strcmp(arg,"-mode=ata"));else assert(!arg&&(strstr(elf,"OPNPS2LD.ELF")||strstr(elf,"RIPTOPL-RA-UNPAKT.ELF")));
     injected++;return 0;
 }
@@ -165,6 +170,7 @@ int main(int argc,char**argv){
     HddInstall in={0};FILE*f;char path[4096],hash[41];unsigned i,size;int ret;
     assert(argc==6);snprintf(work,sizeof(work),"%s",argv[1]);in.flags=atoi(argv[2]);in.jail=!!(in.flags&4);in.game_launcher=atoi(argv[4]);jail_install=in.jail;
     in.stage_on_ata=atoi(argv[5]);in.ready=in.owned=1;
+    if(in.jail)strcpy(in.language.code,"fre");
     strcpy(in.stage,in.stage_on_ata?"ata0:/tmp":in.jail?"pfs2:/tmp":"pfs2:/PSBBN_DP_TEMP");memset(in.commit,'a',40);
     snprintf(path,sizeof(path),"%s/manifest",work);f=fopen(path,"r");assert(f);
     while(fscanf(f,"%u %u %40s",&i,&size,hash)==3){assert(i<HDD_INSTALL_ASSETS);in.sizes[i]=size;strcpy(in.hashes[i],hash);}fclose(f);
@@ -229,7 +235,8 @@ int main(int argc,char**argv){
         assert(!fileXioUmount("pfs1:")&&!fileXioUmount("pfs0:"));
     }
     assert(attrcalls==(!in.jail&&(in.flags&2)?3:0));
-    assert(partitions==(in.flags&2?(in.jail?3:2):0)&&injected==partitions&&psbbn_parts==(unsigned)in.jail);
+    unsigned expected_partitions=(in.flags&2?(in.jail?3:2):0)+hddInstallHosdShortcut(&in);
+    assert(partitions==expected_partitions&&injected==partitions&&psbbn_parts==(unsigned)in.jail);
     if(in.flags&2){snprintf(path,sizeof(path),"%s/%s/APPS/APP_WLE-R3Z/WLE-R3Z.ELF",work,in.jail?"ata":"__common");assert(!access(path,F_OK));}
     if(in.flags&1){snprintf(path,sizeof(path),"%s/__system/osdmenu/hosdmenu.elf",work);assert(!access(path,F_OK));}
     if(!in.jail&&(in.flags&1)){snprintf(path,sizeof(path),"%s/__sysconf/osdmenu/OSDMBR.CNF",work);assert(!access(path,F_OK));}
@@ -237,11 +244,11 @@ int main(int argc,char**argv){
      * reuses only installer-owned partitions, without creating duplicates. */
     in.recovery_attempts=1;in.apa_sectors=131072u*2048;replay=1;
     assert(hddInstallApply(&in)==0&&!mounts);
-    assert(partitions==(in.flags&2?(in.jail?3:2):0)&&injected==partitions*2);
+    assert(partitions==expected_partitions&&injected==partitions*2);
     if(in.jail&&in.game_launcher==HDD_GAME_RIPTOPL_NEUTRINO){
         /* Resuming an old install preserves its existing larger volumes. */
         legacy_launcher_mb=128;
-        assert(!hddInstallApply(&in)&&!mounts&&partitions==3&&injected==9);
+        assert(!hddInstallApply(&in)&&!mounts&&partitions==expected_partitions&&injected==3*expected_partitions);
         const unsigned bad[]={16,32,64,256};
         for(unsigned k=0;k<sizeof(bad)/sizeof(*bad);k++){
             legacy_launcher_mb=bad[k];
@@ -339,6 +346,8 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
                 (work/'manifest').write_text(''.join(manifest))
             package = selected_launchers + [('icons/ico/APP_RIPTOPL_LST.ico' if launcher>=2 else 'icons/ico/APP_NHDDL_LST.ico' if launcher else 'icons/ico/APP_OPL_LST.ico', b'launcher icon'),
                                    ('icons/art/APP_RIPTOPL.png' if launcher>=2 else 'icons/art/APP_NHDDL.png' if launcher else 'icons/art/APP_OPL.png', b'launcher art')]
+            if launcher >= 2 and ata:
+                package += [('icons/ico/APP_DEFAULT_LST.ico', b'HOSDMenu icon'), ('icons/art/SYS_OSDMENU.png', b'HOSDMenu art')]
             manifest = []
             for i, (remote, data) in enumerate(package):
                 if remote.startswith('scripts/assets/'):
@@ -424,12 +433,19 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
             assert (work / 'ata/neutrino/config/system.toml').read_bytes() == b'Neutrino configuration'
             assert (work / 'ata/neutrino/udpfs_server/compressed_iso/__init__.py').read_bytes() == b'UDPFS helper'
             assert (work / 'ata/LNG/lang_French.lng').read_bytes() == b'French translation'
+            assert (work/'ata/APPS/APP_WLE-R3Z/LAUNCHELF.CNF').read_text() == 'language = french\nGUI_Swap_Keys = 1\n'
+            r3config = (work/'ata/APPS/SYS_R3CONFIGURATOR/r3configurator.cnf').read_text()
+            assert 'default_language = fr\n' in r3config and 'swap_buttons = 0\n' in r3config
+            assert 'show_hosdmenu = 1\n' in r3config and 'show_freemcboot = 0\n' in r3config
+            if launcher >= 2 and ata:
+                assert (work/'PP.HOSDMENU.HIDDEN/res/jkt_001.png').read_bytes() == b'HOSDMenu art'
+
             assert b'enable_bdm_hdd=1' in (work / 'ata' / ('settings_riptopl.cfg' if launcher>=2 else 'conf_opl.cfg')).read_bytes()
             if launcher>=2:
                 assert f'default_core={int(launcher==3)}'.encode() in (work/'ata/settings_riptopl.cfg').read_bytes()
             assert not (work/'__system/launcher/licenses').exists()
             config = (work / '__sysconf/osdmenu/OSDMENU.CNF').read_bytes()
-            assert b'name_OSDSYS_ITEM_1 = ' + (b'RiptOPL (Neutrino)' if launcher==3 else b'Open PS2 Loader: RiptOPL' if launcher>=2 else b'Neutrino (NHDDL)' if launcher else b'Open PS2 Loader') in config
+            assert b'name_OSDSYS_ITEM_1 = ' + (b'Open PS2 Loader: RiptOPL' if launcher>=2 else b'Neutrino (NHDDL)' if launcher else b'Open PS2 Loader') in config
         if flags & 2 and not flags & 4 and failure in ('ok','hash-ignored'):
             assert (work/'PP.APP_WLE-R3Z').is_dir() and (work/'PP.SYS_R3CONFIGURATOR').is_dir()
             assert not (work/'PP.LAUNCHER').exists()

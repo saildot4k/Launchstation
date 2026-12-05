@@ -15,10 +15,18 @@
 #define HDD_INSTALL_HOME_MAX_MB 16384u
 #define HDD_INSTALL_LAUNCHER_FILES 160
 #define HDD_INSTALL_APP_MB 8u
+#define HDD_INSTALL_RIPTOPL_TITLE "Open PS2 Loader: RiptOPL"
+#define HDD_INSTALL_HOSD_PARTITION "PP.HOSDMENU.HIDDEN"
+#define HDD_INSTALL_HOSD_ICON "icons/ico/APP_DEFAULT_LST.ico"
+#define HDD_INSTALL_HOSD_ART "icons/art/SYS_OSDMENU.png"
 #define HDD_INSTALL_APA_TEMP_DIR "PSBBN_DP_TEMP"
 #define HDD_INSTALL_PFS_TEMP_DIR "tmp"
 #define HDD_INSTALL_PFS_TEMP "hdd0:__common:pfs:/" HDD_INSTALL_PFS_TEMP_DIR
 #define HDD_INSTALL_ATA_TEMP "ata0:/tmp"
+#define HDD_INSTALL_UPDATE_STAGE "ata0:/PSBBN_DP_UPDATE"
+#define HDD_INSTALL_UPDATE_REBUILD HDD_INSTALL_UPDATE_STAGE "/REBUILD.BIN"
+#define HDD_INSTALL_UPDATE_OSD ((1u << HI_HOSD) | (1u << HI_MBR))
+#define HDD_INSTALL_UPDATE_ARCHIVES ((1u << HI_SYSTEM) | (1u << HI_LANGUAGE) | (1u << HI_CHANNELS))
 
 /* Keep legacy values for existing installation journals. */
 enum { HDD_GAME_OPL, HDD_GAME_NEUTRINO, HDD_GAME_RIPTOPL, HDD_GAME_RIPTOPL_NEUTRINO };
@@ -29,8 +37,8 @@ typedef struct {
 typedef struct { char code[4], name[48]; } HddInstallLanguage;
 
 enum { HDD_INSTALL_HOSD = 1, HDD_INSTALL_APPS = 2, HDD_INSTALL_PSBBN = 4, HDD_INSTALL_PS2LINUX = 8 };
-/* The retired HOSDMenu version asset keeps its slot in existing journals. */
-enum { HI_MBR, HI_HOSD, HI_WLE, HI_R3CONFIG, HI_EXTRAS, HI_LEGACY_VERSION, HI_SYSTEM, HI_LANGUAGE, HI_WLE_ART, HI_R3_ART,
+/* Keep the asset slots stable for existing journals. */
+enum { HI_MBR, HI_HOSD, HI_WLE, HI_R3CONFIG, HI_EXTRAS, HI_HOSD_VERSION, HI_SYSTEM, HI_LANGUAGE, HI_WLE_ART, HI_R3_ART,
        HI_PS2LINUX, HI_KERNEL_NTSC, HI_KERNEL_VGA, HI_CHANNELS, HI_KERNEL_JPN };
 
 typedef struct {
@@ -59,6 +67,12 @@ typedef struct {
     unsigned applied, populated, committed;
     unsigned apa_sectors;
     unsigned resumed;
+    /* Existing-drive update state. Fresh-install journals do not contain it. */
+    unsigned update_assets, update_done, update_pending, update_rebuild;
+    uint32_t update_serial;
+    char update_enter;
+    char update_have[3][24]; /* PSBBN, language pack and channels */
+    char update_osd[2][24];  /* HOSDMenu and OSDMenu MBR */
     int stage_on_ata; /* APA-Jail default for new installs, checkpoint location on resume. */
 } HddInstall;
 
@@ -100,6 +114,11 @@ int hddInstallLinuxMetadata(const char *json, uint32_t *size);
 int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, uint32_t, int), void *context);
 const char *hddInstallGameName(unsigned launcher);
 const char *hddInstallGameElf(unsigned launcher);
+/* Both artwork files must be present before adding the HOSDMenu shortcut. */
+int hddInstallHosdShortcut(const HddInstall *install);
+int hddInstallCircleConfirms(const HddInstall *install);
+enum { HDD_CONFIG_WLE, HDD_CONFIG_R3CONFIG, HDD_CONFIG_GAME_LAUNCHER };
+int hddInstallAppConfig(const HddInstall *install, unsigned app, char *out, size_t capacity);
 int hddInstallGameShortcut(const HddInstall *install, char *text, size_t capacity);
 /* Config generation is based on installed components and the actual layout. */
 int hddInstallConfig(const HddInstall *install, int mbr, char *text, size_t capacity);
@@ -133,6 +152,12 @@ enum { HDD_BOOT_ENABLED, HDD_BOOT_ALREADY_ENABLED };
 int hddEnableBootFlag(void);
 int hddInstallPsbbnPartitions(HddInstall *install);
 int hddInstallPsbbnPayload(void *install, const HddFormatIo *io);
+int hddInstallPsbbnUpdatePayload(void *install, const HddFormatIo *io);
+int hddInstallUpdateSaveRebuild(HddInstall *);
+int hddInstallUpdateReadInstalled(HddInstall *);
+int hddInstallUpdateDownload(HddInstall *);
+int hddInstallUpdateApply(HddInstall *);
+int hddInstallRecordVersions(HddInstall *);
 int hddInstallClaimStage(HddInstall *install);
 int hddInstallFindStage(HddInstall *install);
 int hddInstallPfsPartition(HddInstall *install, unsigned mb, const char *name);
@@ -172,6 +197,7 @@ void hddInstallRawTrace(int command, uint32_t lba, unsigned count, int pending, 
 void hddInstallLogSnapshot(HddInstallLogSnapshot *snapshot);
 int hddInstallLogRead(unsigned index, char line[HDD_INSTALL_LOG_COLS]);
 void hddInstallLogFlush(HddInstall *install);
+/* A NULL plan opens the shared log for an existing-drive update. */
 void dashHddInstallDebugBegin(HddInstall *install, const HddFormatPlan *plan);
 void dashHddInstallDebugEnd(HddInstall *install, int result);
 int dashHddInstallAwait(int id, const char *title, int show_fault_log);

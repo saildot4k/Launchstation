@@ -36,7 +36,6 @@ void hddInstallLogStart(void)
     if (log_sema < 0) return;
     lock(); memset(&log_state, 0, sizeof(log_state));
     log_state.active = 1; log_state.started = log_state.changed = Timer(); unlock();
-    hddInstallLog("PSBBN DP installation started");
 }
 void hddInstallLogStop(void) { lock(); log_state.stopped = Timer(); log_state.active = 0; unlock(); }
 void hddInstallLogPauseElapsed(int paused)

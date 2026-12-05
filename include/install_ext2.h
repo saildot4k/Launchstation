@@ -6,6 +6,9 @@ typedef struct InstallExt2 InstallExt2;
 /* Single APA extent, with its 4 MiB attribute area already excluded. */
 int installExt2Create(InstallExt2 **out, const HddFormatIo *io,
                       uint32_t start, uint32_t sectors, uint32_t serial);
+/* Open a clean existing volume with the PSBBN ext2 geometry. */
+int installExt2Open(InstallExt2 **out, const HddFormatIo *, uint32_t start,
+                    uint32_t sectors, uint32_t serial);
 int installExt2Begin(InstallExt2 *, const InstallTarEntry *relative);
 int installExt2Data(InstallExt2 *, const void *, unsigned);
 int installExt2End(InstallExt2 *);

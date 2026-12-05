@@ -40,7 +40,7 @@ typedef struct {unsigned pressed;} DashInput;
 #define DASH_VW 640
 #define DASH_VH view_h
 static float view_h=448;
-static int debug_review,debug_result,debug_rows=8,debug_top=-1,debug_fault;
+static int debug_review,debug_result,debug_rows=8,debug_top=-1,debug_fault,debug_update;
 static HddInstallLogSnapshot snapshot;
 static unsigned first_drawn,drawn;
 static int clipped,closed_hint,cancel_hint,cancel_state;
@@ -181,9 +181,9 @@ finish = r'''
 typedef struct {unsigned pressed;} DashInput;
 typedef void (*DashLoadingView)(const char *);
 static DashLoadingView debug_previous_view;
-static int debug_open=1,debug_review,debug_result,debug_top;
-static int drivers,saves,fail_driver,phase,stopped;
-static char last_line[256],saved_line[256];
+static int debug_open=1,debug_review,debug_result,debug_top,debug_update;
+static int drivers,saves,fail_driver,phase,stopped,polls;
+static char last_line[256],saved_line[256],review_title[80];
 static int loadHddModules(void){drivers=1;return !fail_driver;}
 void hddInstallLog(const char *fmt,...){va_list args;va_start(args,fmt);vsnprintf(last_line,sizeof(last_line),fmt,args);va_end(args);}
 void hddInstallProgress(const char *s,int done,int total){assert(s&&!done&&!total);}
@@ -196,10 +196,10 @@ void hddInstallPhase(unsigned p){assert(p==HDD_INSTALL_PHASE_COMPLETE);phase++;}
 void hddInstallLogStop(void){stopped++;}
 static void dashLoadingEnd(void){}
 static void dashInputFlush(void){}
-static void dashInputPoll(DashInput*in){in->pressed=DASH_IN_OK;}
+static void dashInputPoll(DashInput*in){in->pressed=polls++?DASH_IN_OK:0;}
 static void debugInput(DashInput*in){assert(in);}
 static void dashVisualUpdate(void){}
-static void debugDraw(const char*s){assert(s);}
+static void debugDraw(const char*s){snprintf(review_title,sizeof(review_title),"%s",s);}
 static void dashLoadingSetView(DashLoadingView view){assert(view==debug_previous_view);}
 static void dashGfxSetPopup(int value){assert(!value);}
 '''
@@ -207,7 +207,7 @@ log_source=(root/'src/hdd_install_log.c').read_text()
 finish+=function('void hddInstallLogResult(',log_source)
 finish+=function('static void debugSave(')+function('void dashHddInstallDebugEnd(')
 finish+=r'''
-static void reset(void){debug_open=1;drivers=saves=phase=stopped=fail_driver=0;last_line[0]=saved_line[0]=0;}
+static void reset(void){debug_open=1;drivers=saves=phase=stopped=fail_driver=debug_update=polls=0;last_line[0]=saved_line[0]=review_title[0]=0;}
 int main(void){
  HddInstall in={0};in.owned=in.stage_ready=in.jail=1;
  reset();dashHddInstallDebugEnd(&in,0);assert(drivers==1&&saves==1&&phase==1&&stopped==1&&!debug_open);
@@ -217,7 +217,18 @@ int main(void){
  reset();fail_driver=1;dashHddInstallDebugEnd(&in,0);assert(!saves&&!strcmp(last_line,HDD_INSTALL_LOG_COMPLETE));
  reset();dashHddInstallDebugEnd(&in,-502);assert(!drivers&&!saves&&!strcmp(last_line,"Installation incomplete."));
  reset();in.owned=0;dashHddInstallDebugEnd(&in,-ECANCELED);assert(!drivers&&!saves&&!strcmp(last_line,"Installation cancelled."));
- puts("PASS: final success/failure/cancel log lines and PFS/HDD restoration before final log save after IOP reset");
+ in.owned=1;in.stage_on_ata=1;in.update_done=1u<<HI_SYSTEM;
+ reset();debug_update=1;dashHddInstallDebugEnd(&in,0);
+ assert(saves==1&&phase==1&&!strcmp(saved_line,"Update finished successfully."));
+ assert(!strcmp(review_title,"PSBBN DP update complete"));
+ in.update_done=0;in.owned=0;
+ reset();debug_update=1;dashHddInstallDebugEnd(&in,0);
+ assert(!saves&&phase==1&&!strcmp(last_line,"PS2 system software is up to date.")&&!debug_open);
+ reset();debug_update=1;dashHddInstallDebugEnd(&in,-EIO);
+ assert(!phase&&!strcmp(last_line,"Update incomplete.")&&!strcmp(review_title,"PSBBN DP update failed"));
+ reset();debug_update=1;dashHddInstallDebugEnd(&in,-ECANCELED);
+ assert(!review_title[0]&&!strcmp(last_line,"Update cancelled.")&&!debug_open);
+ puts("PASS: shared log finalizes and restores HDD access for installation and update reviews");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='hdd-log-finish-') as directory:

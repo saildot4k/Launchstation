@@ -51,6 +51,7 @@ int hddInstallUnmountStage(HddInstall *in){assert(in);return hddInstallRecoveryF
 int hddInstallCreateStage(HddInstall *in){assert(!in->stage_ready);creates++;in->stage_ready=in->owned=1;return 0;}
 int hddInstallFindStage(HddInstall *in){assert(in->stage_ready&&in->owned);finds++;return 0;}
 int hddInstallDownload(HddInstall *in){assert(in);downloads++;if(scenario==2&&downloads==1){hddInstallRecoveryObserve(-502);return -502;}return 0;}
+int hddInstallRecordVersions(HddInstall *in) { assert(in); return 0; }
 int hddInstallApply(HddInstall *in){assert(in&&!in->applied);applies++;return 0;}
 int hddInstallPsbbnPayload(void *context,const HddFormatIo *io){
  HddInstall *in=context;(void)io;populates++;

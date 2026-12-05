@@ -25,7 +25,7 @@ typedef struct { uint32_t start, size; } hddSetOsdMBR_t;
 #define HF_ZERO 5
 #define HF_INSTALL_BEGIN 6
 static struct { uint32_t sectors, write_limit; } packet;
-static unsigned char payload[66048], disk[66048], header[1024];
+static unsigned char payload[66048], disk[66048], alternate[66048], header[1024];
 static unsigned offset, activated, recovered, populated, flushed, reads, writes;
 static unsigned zeroed, zero_calls;
 static int zero_error;
@@ -52,15 +52,19 @@ static int call(int cmd, uint32_t lba, unsigned count, unsigned send, unsigned r
 static int readDisk(void *ctx, uint32_t lba, unsigned count, void *data) {
     (void)ctx; assert(session); reads++;
     if(lba == 0) { assert(count == 2); if(fail_pointer_read) return -EIO; memcpy(data, header, 1024); return 0; }
-    assert(lba >= 8192 && (lba - 8192 + count) * 512 <= sizeof(disk));
+    uint32_t base = lba >= 10240 ? 10240 : 8192;
+    assert(lba >= base && (lba - base + count) * 512 <= sizeof(disk));
     if(fail_payload_read) return -EIO;
-    memcpy(data, disk + (lba - 8192) * 512, count * 512);
+    memcpy(data, (base == 8192 ? disk : alternate) + (lba - base) * 512, count * 512);
     if(bad_read) ((char *)data)[0] ^= 1;
     return 0;
 }
 static int writeDisk(void *ctx, uint32_t lba, unsigned count, const void *data) {
-    (void)ctx; assert(session && !activated && lba >= 8192 && (lba - 8192 + count) * 512 <= sizeof(disk)); writes++;
-    memcpy(disk + (lba - 8192) * 512, data, count * 512); return 0;
+    (void)ctx;
+    uint32_t base = lba >= 10240 ? 10240 : 8192;
+    assert(session && !activated && lba >= base && (lba - base + count) * 512 <= sizeof(disk));
+    writes++;
+    memcpy((base == 8192 ? disk : alternate) + (lba - base) * 512, data, count * 512); return 0;
 }
 
 static int flushDisk(void *ctx) { (void)ctx; assert(session); flushed++; return bad_flush ? -EIO : 0; }
@@ -74,7 +78,7 @@ int hddApaLimit(HddFsReadSector read, void *ctx, uint32_t total, uint32_t *limit
 static int fileXioDevctl(const char *path, int cmd, const void *data, unsigned size, void *out, unsigned outsize) {
     const hddSetOsdMBR_t *info = data;
     assert(!strcmp(path,"hdd0:") && cmd == HDIOC_SETOSDMBR && size == sizeof(*info) && !out && !outsize);
-    assert(flushed && writes && !memcmp(disk,payload,sizeof(disk)));
+    assert(flushed && writes && !memcmp(info->start == 8192 ? disk : alternate,payload,sizeof(disk)));
     activated++;
     if(!fail_pointer_write){memcpy(header + 304,&info->start,4); memcpy(header + 308,&info->size,4);}
     return 0;
@@ -99,7 +103,7 @@ void hddInstallPhase(unsigned phase) { assert(phase==HDD_INSTALL_PHASE_FINISH&&!
 code += function
 code += r'''
 static void clear(void) {
-    memset(header,0,sizeof(header)); memset(disk,0,sizeof(disk)); memset(payload,0x5a,sizeof(payload));
+    memset(header,0,sizeof(header)); memset(disk,0,sizeof(disk)); memset(alternate,0,sizeof(alternate)); memset(payload,0x5a,sizeof(payload));
     memcpy(payload,"\x01\x00\x00\x04",4);
     offset=activated=recovered=populated=flushed=reads=writes=0;
     session=begun=finished=bad_read=bad_flush=bad_limit=populate_error=0;
@@ -150,6 +154,13 @@ int main(void) {
     assert(started && !writes && !activated && recovered==1 && finished==1);
     clear(); assert(hddFormatPlan(&plan,HDD_FORMAT_APA,100u*1024*2048,0,1)==0);
     assert(hddInstallFinish(&plan,"mbr",&started,NULL,NULL)==0 && activated==1 && !recovered && begun==1 && finished==1);
+    clear(); existingBootPayload();
+    uint32_t span = 262144, active;
+    memcpy(header + 68, &span, 4);
+    disk[0] = 0xa5;
+    assert(hddInstallFinishExisting(&plan,"mbr",&started,NULL,NULL)==0);
+    memcpy(&active, header + 304, 4);
+    assert(active==10240 && disk[0]==0xa5 && !memcmp(alternate,payload,sizeof(payload)) && !recovered);
     puts("PASS: verify and skip active MBR, repair changed payload or pointer, readback checks, software before activation and recovery refresh");
 }
 '''

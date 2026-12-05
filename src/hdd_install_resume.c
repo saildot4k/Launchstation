@@ -65,7 +65,8 @@ static int runtimePath(const char *path)
         strncmp(path, "scripts/assets/neutrino/", 24) && strcmp(path, "scripts/licenses/OPL") &&
         strcmp(path, "scripts/licenses/nhddl") && strcmp(path, "scripts/licenses/neutrino") &&
         strcmp(path, "icons/ico/APP_OPL_LST.ico") && strcmp(path, "icons/ico/APP_NHDDL_LST.ico") &&
-        strcmp(path, "icons/art/APP_OPL.png") && strcmp(path, "icons/art/APP_NHDDL.png")) return 0;
+        strcmp(path, "icons/art/APP_OPL.png") && strcmp(path, "icons/art/APP_NHDDL.png") && strcmp(path, HDD_INSTALL_HOSD_ICON) &&
+        strcmp(path, HDD_INSTALL_HOSD_ART)) return 0;
     for (const char *p = path; *p;) {
         const char *end = strchr(p, '/'); unsigned n = end ? (unsigned)(end - p) : strlen(p);
         if (!n || (n == 1 && *p == '.') || (n == 2 && !memcmp(p, "..", 2)) || (end && !end[1])) return 0;

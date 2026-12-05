@@ -113,6 +113,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
     lib.installZipExtract.argtypes = [c.POINTER(ArchiveIo), c.c_uint32, c.c_char_p, c.c_uint32, c.c_void_p]
     lib.installTarGzip.argtypes = [c.POINTER(ArchiveIo), c.c_uint32, c.POINTER(Sink)]
     lib.installExt2Create.argtypes = [c.c_void_p, c.POINTER(DiskIo), c.c_uint32, c.c_uint32, c.c_uint32]
+    lib.installExt2Open.argtypes = lib.installExt2Create.argtypes
     lib.installExt2Begin.argtypes = [c.c_void_p, c.POINTER(Entry)]
     lib.installExt2Data.argtypes = [c.c_void_p, c.c_void_p, c.c_uint]
     for n in ('End', 'Finish', 'Free'): getattr(lib, 'installExt2' + n).argtypes = [c.c_void_p]
@@ -140,10 +141,45 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
         text = config.value.decode()
         assert ('boot_auto = $PSBBN\n' in text) == bool(jail)
         assert ('-dev9=NICHDD' in text) == bool(jail)
-        assert ('ata0:/APPS/' in text) == bool(jail)
+        assert ('ata:/APPS/' in text) == bool(jail)
         assert ('hdd0:__common:pfs:/APPS/' in text) == bool(flags & 2 and not jail)
         assert lib.hddInstallConfig(c.byref(settings), 0, config, 12) < 0
     print('PASS: commit/asset/version metadata bounds and layout-specific boot settings')
+
+    # Both Launchstation and the upstream PC tool create supported ext2 volumes.
+    for upstream in (False, True):
+        if upstream and not shutil.which('mke2fs'):
+            continue
+        path = d / ('upstream.img' if upstream else 'existing.img')
+        disk = Disk(path, 508)
+        fs = c.c_void_p()
+        if upstream:
+            subprocess.run(['mke2fs', '-qF', '-t', 'ext2', '-b', '4096', '-I', '128', '-O',
+                            '^large_file,^dir_index,^extent,^huge_file,^flex_bg,^has_journal,^ext_attr,^resize_inode',
+                            str(path)], capture_output=True, check=True)
+            assert lib.installExt2Open(c.byref(fs), c.byref(disk.io), 0, disk.size // 512, 1) == 0
+        else:
+            assert lib.installExt2Create(c.byref(fs), c.byref(disk.io), 0, disk.size // 512, 1) == 0
+        for name, data in ((b'keep', b'data'), (b'update', b'before')):
+            entry = Entry(name=name, type=b'0', mode=0o644, size=len(data))
+            assert lib.installExt2Begin(fs, c.byref(entry)) == 0
+            assert lib.installExt2Data(fs, data, len(data)) == 0 and lib.installExt2End(fs) == 0
+        assert lib.installExt2Finish(fs) == 0
+        lib.installExt2Free(fs)
+        assert lib.installExt2Open(c.byref(fs), c.byref(disk.io), 0, disk.size // 512, 2) == 0
+        entry = Entry(name=b'update', type=b'0', mode=0o644, size=5)
+        assert lib.installExt2Begin(fs, c.byref(entry)) == 0
+        assert lib.installExt2Data(fs, b'after', 5) == 0 and lib.installExt2End(fs) == 0
+        assert lib.installExt2Finish(fs) == 0
+        lib.installExt2Free(fs)
+        disk.close()
+        if shutil.which('e2fsck'):
+            subprocess.run(['e2fsck', '-fn', str(path)], capture_output=True, check=True)
+        if shutil.which('debugfs'):
+            for name, expected in (('keep', b'data'), ('update', b'after')):
+                assert subprocess.check_output(['debugfs', '-R', f'cat /{name}', str(path)], stderr=subprocess.DEVNULL) == expected
+        path.unlink()
+    print('PASS: existing Launchstation and mke2fs ext2 volumes accept replacements and preserve other files')
 
     # Public writer API: payload sectors are written once, in existing-RPC-sized
     # batches. A partial final block includes zero padding in that same write.

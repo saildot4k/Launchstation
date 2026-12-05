@@ -133,6 +133,7 @@ jobs:
           python3 tests/test_hdd_installer_launchers.py
           python3 tests/test_hdd_installer_progress.py
           python3 tests/test_hdd_installer_streaming.py
+          python3 tests/test_hdd_installer_overlay.py
           python3 tests/test_hdd_installer_recovery.py
           python3 tests/test_hdd_installer_retry.py
           python3 tests/test_hdd_installer_resume.py

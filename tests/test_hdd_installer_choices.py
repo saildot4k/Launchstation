@@ -62,7 +62,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-install-choices-') as directory:
     out=c.create_string_buffer(4096)
     assert lib.hddInstallConfig(c.byref(in_),1,out,len(out))>0
     assert b'boot_circle = $PSBBN\n' in out.value and b'pfs0:/p2lboot/ps2-linux-ntsc' in out.value
-    in_.flags=7;assert lib.hddInstallConfig(c.byref(in_),1,out,len(out))>0 and b'boot_circle' not in out.value
+    in_.flags=7;assert lib.hddInstallConfig(c.byref(in_),1,out,len(out))>0 and b'boot_circle = \n' in out.value
     for choice, elf, label in ((0,b'OPNPS2LD.ELF',b'Open PS2 Loader'),(1,b'nhddl.elf',b'Neutrino (NHDDL)')):
         in_.game_launcher=choice
         assert lib.hddInstallConfig(c.byref(in_),1,out,len(out))>0
@@ -70,16 +70,20 @@ with tempfile.TemporaryDirectory(prefix='hdd-install-choices-') as directory:
         assert (b'boot_square_arg1 = -mode=ata' in out.value)==bool(choice)
         assert lib.hddInstallConfig(c.byref(in_),0,out,len(out))>0
         assert b'name_OSDSYS_ITEM_1 = '+label+b'\n' in out.value
-        assert b'OPNPS2LD.ELF' in out.value and b'nhddl.elf' in out.value and b'name_OSDSYS_ITEM_3 = wLaunchELF-R3Z' in out.value
+        assert b'OPNPS2LD.ELF' in out.value and b'nhddl.elf' in out.value and b'name_OSDSYS_ITEM_3 = BB Navigator' in out.value
     in_.game_launcher=2
     assert lib.hddInstallConfig(c.byref(in_),1,out,len(out))>0 and b'RIPTOPL-RA-UNPAKT.ELF' in out.value
     assert b'boot_square_arg1' not in out.value
     assert lib.hddInstallConfig(c.byref(in_),0,out,len(out))>0
     assert b'name_OSDSYS_ITEM_1 = Open PS2 Loader: RiptOPL' in out.value
     assert b'arg_OSDSYS_ITEM_1 = -titleid=APP_RIPTOPL' in out.value
-    assert b'name_OSDSYS_ITEM_2 = wLaunchELF-R3Z' in out.value and b'nhddl.elf' not in out.value
-    assert lib.hddInstallGameShortcut(c.byref(in_),out,len(out))>0 and out.value.startswith(b'RiptOPL ')
-    in_.game_launcher=3;assert lib.hddInstallConfig(c.byref(in_),0,out,len(out))>0 and b'RiptOPL (Neutrino)' in out.value
+    assert b'name_OSDSYS_ITEM_2 = BB Navigator\n' in out.value
+    assert b'arg_OSDSYS_ITEM_2 = -titleid=SCPN-601.60\n' in out.value
+    assert b'name_OSDSYS_ITEM_3 = R3CONFIGURATOR\n' in out.value and b'arg_OSDSYS_ITEM_3 = -titleid=SYS_R3CONFIG\n' in out.value
+    assert b'name_OSDSYS_ITEM_4 = wLaunchELF_R3Z\n' in out.value and b'arg_OSDSYS_ITEM_4 = -titleid=APP_WLER3Z\n' in out.value
+    assert b'nhddl.elf' not in out.value
+    assert lib.hddInstallGameShortcut(c.byref(in_),out,len(out))>0 and out.value.startswith(b'Open%20PS2%20Loader%3A%20RiptOPL ')
+    in_.game_launcher=3;assert lib.hddInstallConfig(c.byref(in_),0,out,len(out))>0 and b'Open PS2 Loader: RiptOPL' in out.value
     in_.game_launcher=4;assert lib.hddInstallConfig(c.byref(in_),0,out,len(out))<0
     in_.game_launcher=0
     size=c.c_uint32()

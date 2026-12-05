@@ -93,7 +93,10 @@ enum {
 	HOP_SYSTEM_APPS,
 	HOP_ENABLE_BOOT_FLAG,
 	HOP_READ_BOOT_FLAG,
-	HOP_PARTITION_DATES
+	HOP_PARTITION_DATES,
+	HOP_UPDATE_READ,
+	HOP_UPDATE_DOWNLOAD,
+	HOP_UPDATE_APPLY
 };
 
 typedef struct
@@ -319,7 +322,7 @@ static void pfsRun(HddJob *j)
 	j->ret = 0;
 }
 
-enum { HDD_MENU_HOSDMENU = 1, HDD_MENU_PSBBN_DP = 2 };
+enum { HDD_MENU_HOSDMENU = 1, HDD_MENU_PSBBN_DP = 2, HDD_MENU_PSBBN_REBUILD = 4 };
 
 static int systemAppExists(int slot, const char *relative_path)
 {
@@ -336,6 +339,12 @@ static void systemAppsRun(HddJob *j)
     int slot = pfsMountForInfo("hdd0:__system");
 
     j->ret = 0;
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
+    iox_stat_t rebuild;
+    if ((hm.filesystem & (HDD_FS_APA | HDD_FS_EXFAT)) == (HDD_FS_APA | HDD_FS_EXFAT) &&
+        genGetStat(HDD_INSTALL_UPDATE_REBUILD, &rebuild) >= 0 && FIO_S_ISREG(rebuild.mode))
+        j->ret |= HDD_MENU_PSBBN_REBUILD;
+#endif
     if (slot < 0) return;
     if (systemAppExists(slot, "osdmenu/hosdmenu.elf")) j->ret |= HDD_MENU_HOSDMENU;
     if (systemAppExists(slot, "p2lboot/osdboot.elf")) j->ret |= HDD_MENU_PSBBN_DP;
@@ -452,6 +461,22 @@ static void hddJobRun(void *arg)
 		case HOP_RESUME_LOOKUP:
 			j->ret = hddInstallResumeLoad(j->installer, &j->format_plan, &j->resume_sequence);
 			break;
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
+		case HOP_UPDATE_READ:
+			releaseMounts();
+			j->ret = hddInstallUpdateReadInstalled(j->installer);
+			hddInstallLogFlush(j->installer);
+			break;
+		case HOP_UPDATE_DOWNLOAD:
+			j->ret = hddInstallUpdateDownload(j->installer);
+			hddInstallLogFlush(j->installer);
+			break;
+		case HOP_UPDATE_APPLY:
+			releaseMounts();
+			j->ret = hddInstallUpdateApply(j->installer);
+			hddInstallLogFlush(j->installer);
+			break;
+#endif
 		case HOP_DOWNLOAD_INSTALLER:
 			hddInstallLog("JOB download: opening temporary storage");
 			j->ret = hddInstallMountStage(j->installer);
@@ -492,6 +517,7 @@ static void hddJobRun(void *arg)
 				}
 				j->ret = j->installer->committed ? 0 : hddInstallFinish(&j->format_plan, payload, &j->format_started,
 				                     (j->installer->flags & HDD_INSTALL_PSBBN) && !j->installer->populated ? hddInstallPsbbnPayload : NULL, j->installer);
+				if (j->ret >= 0 && !j->installer->committed) j->ret = hddInstallRecordVersions(j->installer);
 				if (j->ret >= 0 && !j->installer->committed) j->ret = hddInstallEnableBoot(j->installer);
 				if (j->ret >= 0) { j->installer->committed = 1; j->ret = hddInstallResumeSave(j->installer); }
 				hddInstallLog("JOB install finished rc=%d raw-started=%d", j->ret, j->format_started);
@@ -1948,11 +1974,98 @@ static void actEnableBootFlag(void)
 	}
 }
 
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
+static int runUpdateJob(HddInstall *in, int op, const char *title)
+{
+    HddJob *j = jobNew(op);
+    if (!j) return -ENOMEM;
+    j->installer = in;
+    hddInstallStatus(title, 0, 0);
+    hddInstallRecoveryBegin();
+    int completed = runJob(j, title, 0);
+    int fault = hddInstallRecoveryFault(), reset = hddInstallRecoveryWasReset();
+    hddInstallRecoveryEnd();
+    if (!completed) return -EBUSY;
+    int ret = j->ret;
+    hddJobFree(j);
+    if (fault) {
+        if ((!reset && !resetInstallerIopTransport()) || !reloadInstallerCoreAfterReset() || !loadHddModules())
+            dashHddInstallRecoveryFailed();
+        return HDD_INSTALL_ATA_TIMEOUT;
+    }
+    return ret;
+}
+
+static void actUpdatePsbbn(void)
+{
+    HddInstall *in = calloc(1, sizeof(*in));
+    if (!in) return;
+    in->jail = in->stage_on_ata = 1;
+    in->flags = HDD_INSTALL_PSBBN | HDD_INSTALL_HOSD;
+    dashHddInstallDebugBegin(in, NULL);
+    int log_open = hddInstallLogEnabled();
+    int ret = runUpdateJob(in, HOP_UPDATE_READ, "Reading PSBBN installation");
+    if (ret >= 0 && in->update_pending) {
+        int rebuilding = in->update_rebuild;
+        ret = dashHddInstallPrepareExtraction(in);
+        if (ret >= 0) ret = runUpdateJob(in, HOP_UPDATE_APPLY, "Resuming PSBBN filesystem update");
+        if (rebuilding) goto report;
+    }
+    if (ret >= 0 && !in->language.code[0]) {
+        dashModalMessage(DI_INFO, "Confirm installed language",
+                         "This installation has no saved PSBBN language. Select the language it uses now.", NULL);
+        int prepared = dashHddInstallPrepare(in);
+        if (prepared <= 0) {
+            dashHddInstallDebugEnd(in, prepared < 0 ? prepared : -EIO);
+            goto done;
+        }
+    } else if (ret >= 0) {
+        hddInstallLog("Preparing the network for update checks");
+        dashHttpsCaPath(in->ca_path, sizeof(in->ca_path));
+        ret = hddInstallLoadCa(in);
+        if (ret >= 0 && !ensureDashboardIpNetworkReady()) {
+            snprintf(in->error, sizeof(in->error), "%s", dashboardIpNetworkError());
+            ret = -EIO;
+        }
+    }
+    if (ret >= 0 && !loadHddModules()) ret = -ENODEV;
+    if (ret >= 0) ret = runUpdateJob(in, HOP_UPDATE_DOWNLOAD, "Checking for PSBBN DP updates");
+    if (ret >= 0 && in->update_assets) {
+        if (in->update_assets & (HDD_INSTALL_UPDATE_ARCHIVES | (1u << HI_MBR)))
+            ret = dashHddInstallPrepareExtraction(in);
+        if (ret >= 0) ret = runUpdateJob(in, HOP_UPDATE_APPLY, "Updating PS2 system software");
+    }
+report:
+    if (log_open) {
+        dashHddInstallDebugEnd(in, ret);
+    } else if (ret >= 0 && in->update_done) {
+        char components[72];
+        snprintf(components, sizeof(components), "%s%s%s",
+                 in->update_done & HDD_INSTALL_UPDATE_ARCHIVES ? "PSBBN DP\n" : "",
+                 in->update_done & (1u << HI_HOSD) ? "HOSDMenu\n" : "",
+                 in->update_done & (1u << HI_MBR) ? "OSDMenu MBR" : "");
+        dashModalMessage(DI_CHECK, "System software updated", components, NULL);
+    } else if (ret >= 0) {
+        dashToast(DASH_TOAST_OK, "PS2 system software is up to date");
+    } else {
+        char error[128];
+        snprintf(error, sizeof(error), "The update could not finish (error %d).", ret);
+        dashModalMessage(DI_WARNING, "PSBBN DP update incomplete", in->error[0] ? in->error : error,
+                         in->update_done ? "Some components were already installed. Run the update again to finish." : NULL);
+    }
+done:
+    hddInstallRelease(in);
+    free(in);
+    dashSoundMaintain();
+    dashBgmStart();
+}
+#endif
+
 static void partitionMenu(void)
 {
 	HddPart *p = (hm.n > 0 && sel < hm.n) ? &hm.parts[sel] : NULL;
-	DashMenuItem items[15];
-	int ids[15], n = 0, r, has_cnf = 0;
+	DashMenuItem items[16];
+	int ids[16], n = 0, r, has_cnf = 0;
 	int system = (p == NULL || p->type == HP_SYSTEM);
 	int reserved = (p != NULL && !strncmp(p->name, "__", 2));
 	int installed = hm.formatted ? installedSystemApps() : 0;
@@ -1971,7 +2084,8 @@ static void partitionMenu(void)
 		A_CREATE_GAME_MINI,
 		A_VISIBILITY,
 		A_ENABLE_BOOT_FLAG,
-		A_PARTITION_DATES
+		A_PARTITION_DATES,
+		A_UPDATE_PSBBN
 	};
 
 	if (p != NULL && !system && dashWorkerAwaitAll("Finishing up"))
@@ -1991,14 +2105,19 @@ static void partitionMenu(void)
 	    (installed & HDD_MENU_PSBBN_DP))
 		ADD(DI_ARCHIVE_EXTRACT, "Install apps from PSU...", "8 MiB launcher; Internet required", 0, A_INSTALL_APP);
 #endif
-	if (installed)
+	if (installed & (HDD_MENU_HOSDMENU | HDD_MENU_PSBBN_DP))
 		ADD(DI_CDVD_RIPPER, "Create game mini partitions...", "8 MiB launcher per game", 0, A_CREATE_GAME_MINI);
 	if (hm.formatted)
 		ADD(DI_CLOCK, "Partition dates...", NULL, 0, A_PARTITION_DATES);
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
+	if (!console_is_PSX && (hm.filesystem & (HDD_FS_APA | HDD_FS_EXFAT)) == (HDD_FS_APA | HDD_FS_EXFAT) &&
+	    (installed & (HDD_MENU_PSBBN_DP | HDD_MENU_PSBBN_REBUILD)))
+		ADD(DI_UPDATE, "Update PSBBN DP...", NULL, 0, A_UPDATE_PSBBN);
+#endif
 	if (p != NULL) {
 		if (p->type == HP_HDL)
 			ADD(DI_DISC, "Rename game...", NULL, 0, A_RENAME_GAME);
-		ADD(DI_TEXT, "Inject APA header...", NULL, p->type != HP_PFS, A_INJECT);
+		ADD(DI_INJECT_APA_HEADER, "Inject APA header...", NULL, p->type != HP_PFS, A_INJECT);
 		if (has_cnf)
 			ADD(DI_SETTINGS, "Edit SYSTEM.CNF...", NULL, 0, A_SYSCNF);
 	}
@@ -2046,6 +2165,11 @@ static void partitionMenu(void)
 		case A_RENAME_GAME:
 			actRenameGame(p);
 			break;
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
+		case A_UPDATE_PSBBN:
+			actUpdatePsbbn();
+			break;
+#endif
 		case A_PARTITION_DATES:
 			actPartitionDates();
 			break;
