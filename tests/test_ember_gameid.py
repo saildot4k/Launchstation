@@ -83,6 +83,15 @@ int main(int argc,char **argv){
  assert(buildEmberGameID(argv[1],cue,sizeof(cue)) && !opened);
  assert(buildPopstarterVcdGameID(argv[2],vcd,sizeof(vcd)) && !opened);
  assert(!strcmp(cue,vcd) && !strcmp(cue,argv[3]));
+ int from_disc = -1;
+ int expected_from_disc = strcmp(argv[3],"SLUS_987.65") != 0;
+ assert(buildPopstarterVcdGameIDWithSource(argv[2],vcd,sizeof(vcd),&from_disc)
+        && !strcmp(vcd,argv[3]) && from_disc == expected_from_disc && !opened);
+ if (strstr(argv[1],"SLUS_987.65.cue")) {
+  from_disc = -1;
+  assert(buildEmberLauncherGameID(argv[1],NULL,cue,sizeof(cue),&from_disc)
+         && !strcmp(cue,argv[3]) && from_disc == expected_from_disc && !opened);
+ }
  read_limit=7;
  assert(buildEmberGameID(argv[1],cue,sizeof(cue)) && !strcmp(cue,vcd) && !opened);
  assert(buildPopstarterVcdGameID(argv[2],vcd,sizeof(vcd)) && !strcmp(cue,vcd) && !opened);
@@ -135,4 +144,9 @@ with tempfile.TemporaryDirectory(prefix='ember-gameid-') as td:
  cue=folder/'SLUS_987.65.cue';cue.write_text('FILE "fallback.bin" BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n')
  vcd=folder/'SLUS_987.65.VCD';vcd.write_bytes(bytes(0x100000)+image(logical,2352))
  subprocess.run([str(binary),cue.as_posix(),vcd.as_posix(),'SLUS_987.65',*[p.as_posix() for p in bad]],check=True,timeout=15)
+ # A plausible but wrong filename must not override the ID stored on the disc.
+ logical=sectors()
+ raw.write_bytes(image(logical,2352))
+ vcd.write_bytes(bytes(0x100000)+image(logical,2352))
+ subprocess.run([str(binary),cue.as_posix(),vcd.as_posix(),'SLUS_123.45',*[p.as_posix() for p in bad]],check=True,timeout=15)
 print('PASS: actual CUE/raw BIN and VCD IDs match across MODE1/MODE2, 2048/2336/2352, INDEX/pregap, timestamp fallback, fragmented/error IO and malformed cues')

@@ -835,6 +835,7 @@ static struct
 	int n;
 	int mode;
 	const char *ext;
+	int (*folder_filter)(const char *);
 	/* device list */
 	DashDevice devs[DASH_MAX_DEVICES];
 	int ndevs;
@@ -864,6 +865,22 @@ static void pickListRun(void *arg)
 
 static void pickOpen(const char *dir);
 
+static int pickMatchesExtension(const char *name, const char *choices)
+{
+    if (!choices) return 1;
+    while (*choices) {
+        char ext[16];
+        size_t length = strcspn(choices, " ");
+        if (length >= sizeof(ext)) return 0;
+        memcpy(ext, choices, length);
+        ext[length] = '\0';
+        if (genCmpFileExt(name, ext)) return 1;
+        choices += length;
+        if (*choices) choices++;
+    }
+    return 0;
+}
+
 static void pickListDone(void *arg)
 {
 	PickListJob *j = (PickListJob *)arg;
@@ -884,7 +901,7 @@ static void pickListDone(void *arg)
 
 			if (f->name[0] == '\0' || !strcmp(f->name, ".") || !strcmp(f->name, ".."))
 				continue;
-			if (!is_dir && (pk.mode == DASH_PICK_FOLDER || (pk.ext != NULL && !genCmpFileExt(f->name, pk.ext))))
+			if (!is_dir && (pk.mode == DASH_PICK_FOLDER || !pickMatchesExtension(f->name, pk.ext)))
 				continue;
 			if (!is_dir && pk.mode == DASH_PICK_LAUNCH && !genCmpFileExt(f->name, "ELF"))
 				continue;
@@ -914,12 +931,20 @@ static void pickOpen(const char *dir)
 {
 	PickListJob *j;
 
+	if (dir[0] && pk.folder_filter && !pk.folder_filter(dir))
+		dir = "";
 	pk.gen++;
 	pk.n = 0;
 	dashStrCopy(pk.dir, dir, sizeof(pk.dir));
 	if (dir[0] == '\0') {
 		/* device list: no IO, straight from the device model */
 		pk.ndevs = dashDevicesList(pk.devs, DASH_MAX_DEVICES - 1);
+        if (pk.folder_filter) {
+            int count = 0;
+            for (int i = 0; i < pk.ndevs; i++)
+                if (pk.folder_filter(pk.devs[i].browse)) pk.devs[count++] = pk.devs[i];
+            pk.ndevs = count;
+        }
 		if (pk.mode == DASH_PICK_LAUNCH) {
 			DashDevice *d = &pk.devs[pk.ndevs++];
 			memset(d, 0, sizeof(*d));
@@ -1058,7 +1083,7 @@ static int pickToggle(const char *path)
 	pk.selected[pk.selected_count++] = copy;
 	return 1;
 }
-static int pickPath(const char *title, const char *start_dir, int mode, const char *ext, char *out, int out_size, char ***multiple)
+static int pickPath(const char *title, const char *start_dir, int mode, const char *ext, char *out, int out_size, char ***multiple, int (*folder_filter)(const char *))
 {
 	int sel = 0, top = 0, result = 0;
 	const int rows = 10;
@@ -1080,12 +1105,14 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 	pk.active = 1;
 	pk.mode = mode;
 	pk.ext = ext;
+	pk.folder_filter = folder_filter;
 	pickOpen((start_dir != NULL && strchr(start_dir, ':') != NULL &&
 	          (!strncmp(start_dir, "mc0:", 4) || !strncmp(start_dir, "mc1:", 4) || dashDevicePathReady(start_dir))) ? start_dir : "");
 	dashInputFlush();
 
 	while (1) {
-		int n_rows, has_use = (mode == DASH_PICK_FOLDER && pk.dir[0] != '\0');
+		int n_rows, has_use = (mode == DASH_PICK_FOLDER && pk.dir[0] &&
+		                       (!pk.folder_filter || pk.folder_filter(pk.dir) == 2));
 		int first_entry; /* index of the first listing row */
 		int wrapped = 0;
 
@@ -1192,7 +1219,7 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 				}
 			}
 		}
-		if ((in.pressed & DASH_IN_SELECT) && mode == DASH_PICK_FOLDER && pk.dir[0]) {
+		if ((in.pressed & DASH_IN_SELECT) && has_use && !pk.starting && !pk.loading) {
 			dashStrCopy(out, pk.dir, out_size);
 			result = 1;
 			break;
@@ -1328,7 +1355,7 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 					hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), "Select", DASH_FS_SMALL, DASH_C_TEXT2) + 14;
 					hx += dashDrawButton(hx, hy, DI_BTN_START, NULL) + 4;
 					hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), "Install", DASH_FS_SMALL, DASH_C_TEXT2) + 14;
-				} else if (mode == DASH_PICK_FOLDER && pk.dir[0]) {
+				} else if (has_use) {
 					hx += dashDrawButton(hx, hy, -1, "SELECT") + 4;
 					hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), "Use this folder", DASH_FS_SMALL, DASH_C_TEXT2) + 14;
 				} else if (mode != DASH_PICK_FOLDER) {
@@ -1360,11 +1387,15 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 }
 int dashPickPath(const char *title, const char *start_dir, int mode, const char *ext, char *out, int out_size)
 {
-	return pickPath(title, start_dir, mode, ext, out, out_size, NULL);
+	return pickPath(title, start_dir, mode, ext, out, out_size, NULL, NULL);
 }
 int dashPickFiles(const char *title, const char *start_dir, const char *ext, char ***paths)
 {
-	return pickPath(title, start_dir, DASH_PICK_FILE, ext, NULL, 0, paths);
+	return pickPath(title, start_dir, DASH_PICK_FILE, ext, NULL, 0, paths, NULL);
+}
+int dashPickFolderFiltered(const char *title, int (*filter)(const char *), char *out, int out_size)
+{
+    return pickPath(title, "", DASH_PICK_FOLDER, NULL, out, out_size, NULL, filter);
 }
 //--------------------------------------------------------------
 //End of file: dash_widgets.c

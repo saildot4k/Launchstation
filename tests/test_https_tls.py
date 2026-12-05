@@ -58,10 +58,15 @@ program = r'''
 #include <string.h>
 typedef unsigned char u8;
 typedef uint32_t u32;
+typedef int64_t s64;
+#define FIO_O_RDONLY 1
 typedef struct { int sock, ssl, conf, ca, ctr, entropy; } HttpsTls;
 #define MBEDTLS_ERR_X509_CERT_VERIFY_FAILED -9984
 #define MBEDTLS_ERR_SSL_WANT_READ -10
 #define MBEDTLS_ERR_SSL_WANT_WRITE -11
+#define MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY -12
+#define MBEDTLS_ERR_SSL_CONN_EOF -13
+#define MBEDTLS_ERR_SSL_TIMEOUT -14
 #define MBEDTLS_X509_BADCERT_EXPIRED 0x01u
 #define MBEDTLS_X509_BADCERT_REVOKED 0x02u
 #define MBEDTLS_X509_BADCERT_CN_MISMATCH 0x04u
@@ -74,7 +79,7 @@ typedef struct { int sock, ssl, conf, ca, ctr, entropy; } HttpsTls;
 typedef int (*RngFn)(void *,unsigned char *,size_t);
 static int handshake_result, parse_result, want_once, timeout;
 static int required_mode, hostname_set, frees, handshakes, waits, verifies, connects, disconnects;
-static int file_unavailable, file_reads;
+static int file_unavailable, file_reads,connect_failure;
 static const char *expected_ca;
 static uint32_t verify_flags;
 static u32 https_entropy_network_ticks;
@@ -88,17 +93,26 @@ static u32 cpu_ticks(void) { return 17; }
 static void mbedtls_strerror(int code,char *out,size_t cap) {
     snprintf(out,cap,"mock TLS error %d",code);
 }
-static unsigned char *read_file(const char *path,int *size) {
-    assert(!strcmp(path,"WLE-UPDATE-CA.PEM"));
-    file_reads++;
-    if(file_unavailable)return NULL;
-    unsigned char *out=malloc(3);assert(out);memcpy(out,"CA",3);*size=2;return out;
+static unsigned read_offset;
+static int genOpen(const char *path,int mode) {
+    assert(!strcmp(path,"WLE-UPDATE-CA.PEM") && mode==FIO_O_RDONLY);
+    file_reads++;read_offset=0;
+    return file_unavailable?-1:3;
 }
+static s64 genLseek(int fd,s64 offset,int whence){
+    assert(fd==3&&!offset&&(whence==SEEK_END||whence==SEEK_SET));
+    return whence==SEEK_END?2:0;
+}
+static int genRead(int fd,void *out,int size){
+    assert(fd==3&&size==(int)(2-read_offset)&&size>0);
+    *(char *)out="CA"[read_offset++];return 1;
+}
+static int genClose(int fd){assert(fd==3);return 0;}
 static int mbedtls_x509_crt_parse(int *ca,const unsigned char *pem,size_t n) {
     assert(*ca && n==strlen(expected_ca)+1 && !strcmp((const char *)pem,expected_ca));return parse_result;
 }
 static int ps2_tcp_connect(int *sock,const char *host) {
-    assert(!strcmp(host,"api.github.com"));*sock=42;connects++;return 0;
+    assert(!strcmp(host,"api.github.com"));*sock=42;connects++;return connect_failure?-1:0;
 }
 static int mbedtls_entropy_func(void *ctx,unsigned char *out,size_t n) {
     (void)ctx;(void)out;(void)n;return 0;
@@ -166,6 +180,10 @@ program += (root / "include/https_client.h").read_text()
 program += source[source.index('static HttpsStatusCallback https_status_callback;'):
                   source.index('mbedtls_ms_time_t mbedtls_ms_time(')]
 program += function("static void set_error(")
+embedded = source[source.index("static const unsigned char embedded_ca[]"):source.index("unsigned char *httpsLoadCaBundle(")]
+pem = (root / "res/WLE-UPDATE-CA.PEM").read_bytes()
+embedded = re.sub(r'^#embed .*$', lambda _: ",".join(map(str, pem + b"\0")), embedded, flags=re.M)
+program += embedded + function("unsigned char *httpsLoadCaBundle(")
 program += function("static void tls_free(")
 program += function("static void tls_verify_error(")
 program += source[source.index('static const unsigned char *https_ca_bundle;'):
@@ -174,7 +192,7 @@ program += function("static int tls_open(")
 program += r'''
 static void reset(int result,uint32_t flags) {
     handshake_result=result;verify_flags=flags;
-    parse_result=want_once=timeout=0;
+    parse_result=want_once=timeout=connect_failure=https_retryable=0;
     file_unavailable=file_reads=0;expected_ca="CA";
     required_mode=hostname_set=frees=handshakes=waits=verifies=connects=disconnects=0;
 }
@@ -183,7 +201,7 @@ static void expect_failure(uint32_t flags,const char *detail) {
     reset(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,flags);
     assert(tls_open(&tls,"api.github.com","WLE-UPDATE-CA.PEM",error,sizeof(error))<0);
     assert(required_mode==1 && hostname_set==1 && verifies && frees==1);
-    assert(strstr(error,detail));
+    assert(strstr(error,detail)&&!httpsFailureRetryable());
 }
 static int status_updates;
 static void observe_status(const char *text,void *arg) {
@@ -240,13 +258,21 @@ int main(void) {
     assert(handshakes==2 && waits==1 && !frees);
     reset(0,0);want_once=timeout=1;
     assert(tls_open(&tls,"api.github.com","WLE-UPDATE-CA.PEM",error,sizeof(error))<0);
-    assert(strstr(error,"handshake timed out") && frees==1);
+    assert(strstr(error,"handshake timed out") && frees==1 && httpsFailureRetryable());
     reset(0,0);parse_result=-1;
     assert(tls_open(&tls,"api.github.com","WLE-UPDATE-CA.PEM",error,sizeof(error))<0);
     assert(strstr(error,"parse HTTPS CA") && !connects && !handshakes && frees==1);
+    reset(0,0);expected_ca=(const char *)embedded_ca;file_unavailable=1;
+    assert(!tls_open(&tls,"api.github.com","",error,sizeof(error)));
+    assert(!file_reads && required_mode==1 && verifies==1);tls_free(&tls);
     reset(0,0);
-    assert(tls_open(&tls,"api.github.com","",error,sizeof(error))<0);
+    assert(tls_open(&tls,"api.github.com",NULL,error,sizeof(error))<0);
     assert(strstr(error,"CA bundle is required") && !connects && frees==1);
+    reset(0,0);connect_failure=1;
+    assert(tls_open(&tls,"api.github.com","WLE-UPDATE-CA.PEM",error,sizeof(error))<0&&httpsFailureRetryable());
+    assert(strstr(error,"TCP connection")&&disconnects==1&&frees==1);
+    reset(MBEDTLS_ERR_SSL_CONN_EOF,0);
+    assert(tls_open(&tls,"api.github.com","WLE-UPDATE-CA.PEM",error,sizeof(error))<0&&httpsFailureRetryable());
     /* Repeated fatal sessions release TCP and every TLS context before retry. */
     for(int i=0;i<100;i++) {
         reset(-29056,(uint32_t)-1);

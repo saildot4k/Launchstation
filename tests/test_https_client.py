@@ -80,6 +80,8 @@ c = r'''
 #define MBEDTLS_ERR_SSL_WANT_READ -10
 #define MBEDTLS_ERR_SSL_WANT_WRITE -11
 #define MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY -12
+#define MBEDTLS_ERR_SSL_CONN_EOF -13
+#define MBEDTLS_ERR_SSL_TIMEOUT -14
 typedef struct { int ssl, waiting; } HttpsTls;
 static const unsigned char *https_ca_bundle;
 static unsigned https_ca_size;
@@ -159,7 +161,8 @@ c += http[http.index('typedef struct {\n    char line[40];'):
           http.index('static int download_write(')]
 c += http[http.index('/* Only a scoped download batch'):http.index('static int downloadOnce(')]
 for signature in ('static int download_write(', 'static int download_chunked_consume(',
-                  'static int downloadOnce(', 'int httpsDownloadFd('):
+                  'static int downloadOnce(', 'int httpsDownloadFdControlled(', 'int httpsDownloadFd(',
+                  'int httpsDownloadMemory('):
     c += function(signature)
 c += r'''
 #define FIO_O_WRONLY 1
@@ -188,6 +191,10 @@ static int download(int limit,int *size,unsigned char *hash,char *error) {
     progress_calls=progress_done=progress_total=0;
     return httpsDownloadFd("https://github.com/release",5,"WLE-UPDATE-CA.PEM",
                            limit,size,hash,observe_download,&progress_calls,error,256);
+}
+static int cancel_download(void *arg) {
+    int *remaining=arg;
+    return --*remaining ? 0 : -ECANCELED;
 }
 static int status_updates;
 static void observe_status(const char *text,void *arg) {
@@ -236,6 +243,20 @@ int main(void) {
     assert(connections==1&&!closed&&request_number==3);
     assert(strstr(requests[0],"Connection: keep-alive"));
     httpsDownloadBatchEnd();assert(closed==1);
+    /* Artwork uses a bounded buffer and never writes to a temporary file. */
+    reset();httpsDownloadBatchBegin();
+    replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nABC";
+    replies[1]="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nDEF\r\n0\r\n\r\n";
+    unsigned char asset[4] = {0, 0, 0, 123};
+    read_step=1;
+    assert(!httpsDownloadMemory("https://github.com/a",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error)));
+    assert(size==3&&!memcmp(asset,"ABC",3)&&asset[3]==123);
+    assert(!httpsDownloadMemory("https://github.com/b",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error)));
+    assert(size==3&&!memcmp(asset,"DEF",3)&&asset[3]==123&&!output_at&&connections==1);
+    httpsDownloadBatchEnd();assert(closed==1);
+    reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nABCD";
+    assert(httpsDownloadMemory("https://github.com/a",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error))<0);
+    assert(!size&&asset[3]==123&&!output_at);
     /* Cached peer closes before the next headers: one bounded, fresh GET. */
     reset();httpsDownloadBatchBegin();
     replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nABC";
@@ -349,20 +370,26 @@ int main(void) {
 
     reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABC";
     assert(download(100,&size,hash,error)<0 && size==0);
-    assert(strstr(error,"Truncated HTTPS download") && closed==1);
+    assert(strstr(error,"Truncated HTTPS download") && closed==1 && httpsFailureRetryable());
     assert(progress_done==0 && progress_total==6); /* Incomplete buffered bytes are not committed. */
     reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";
     assert(download(5,&size,hash,error)<0 && !output_at);
-    assert(strstr(error,"size limit") && closed==1);
+    assert(strstr(error,"size limit") && closed==1 && !httpsFailureRetryable());
     reset();replies[0]="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nAB";
     assert(download(100,&size,hash,error)<0 && size==0);
-    assert(strstr(error,"Truncated chunked HTTPS download"));
+    assert(strstr(error,"Truncated chunked HTTPS download") && httpsFailureRetryable());
     reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";fail_write=1;
     assert(download(100,&size,hash,error)<0 && size==0 && closed==1);
-    assert(strstr(error,"Could not write downloaded update"));
+    assert(strstr(error,"Could not write downloaded update") && !httpsFailureRetryable());
+
+    reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";read_step=1;
+    int cancel_in=3;
+    assert(httpsDownloadFdControlled("https://github.com/release",5,"WLE-UPDATE-CA.PEM",
+                                     100,&size,hash,NULL,&cancel_in,cancel_download,error,256)==-ECANCELED);
+    assert(closed==1&&size==0&&!httpsFailureRetryable());
 
     reset();replies[0]="HTTP/1.1 404 Missing\r\n\r\n";
-    assert(download(100,&size,hash,error)==-ENOENT && strstr(error,"HTTP 404"));
+    assert(download(100,&size,hash,error)==-ENOENT && strstr(error,"HTTP 404") && !httpsFailureRetryable());
     reset();replies[0]="HTTP/1.1 302 Found\r\nLocation: http://example.com/insecure\r\n\r\n";
     assert(download(100,&size,hash,error)<0 && connections==1);
     assert(strstr(error,"Unsupported HTTPS redirect"));
@@ -371,7 +398,7 @@ int main(void) {
     assert(strstr(error,"Too many HTTPS redirects"));
     reset();want_read=timeout=1;
     assert(download(100,&size,hash,error)<0 && closed==1);
-    assert(strstr(error,"HTTPS download timed out"));
+    assert(strstr(error,"HTTPS download timed out") && httpsFailureRetryable());
     reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";
     read_step=3;write_step=2;
     assert(download_file("https://github.com/release","stage.psu","WLE-UPDATE-CA.PEM",100,hash,error,256)==6);
@@ -382,6 +409,15 @@ int main(void) {
         assert(download_file("https://github.com/release","stage.psu","WLE-UPDATE-CA.PEM",100,hash,error,256)<0);
         assert(download_closes==1 && download_removes==1);
     }
+    const int transient[]={408,502,503,504};
+    for(unsigned j=0;j<sizeof(transient)/sizeof(*transient);j++){
+        char reply[128];snprintf(reply,sizeof(reply),"HTTP/1.1 %d Temporary\r\n\r\n",transient[j]);
+        reset();replies[0]=reply;assert(download(100,&size,NULL,error)<0&&httpsFailureRetryable());
+    }
+    reset();replies[0]="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\ninvalid\r\n";
+    assert(download(100,&size,NULL,error)<0&&!httpsFailureRetryable());
+    reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nABC";
+    assert(!download(100,&size,NULL,error)&&!httpsFailureRetryable());
     puts("PASS: updater HTTPS byte progress and real download UI adapter, redirects, chunked streaming, checksums, short writes and failure cleanup");
     return 0;
 }

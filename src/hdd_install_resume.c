@@ -58,11 +58,15 @@ static int text(const char *s, unsigned capacity, const char *allowed, int empty
 static int runtimePath(const char *path)
 {
     if (!text(path, 192, SAFE "/", 0)) return 0;
-    if (strncmp(path, "scripts/assets/OPL/", 19) && strncmp(path, "scripts/assets/NHDDL/", 21) &&
+    if (strncmp(path, "scripts/assets/Ember/", sizeof("scripts/assets/Ember/") - 1) &&
+        strcmp(path, "scripts/licenses/EMBER-LICENSE-BETA.txt") && strcmp(path, "scripts/licenses/RiptOPL.txt") &&
+        strcmp(path, "scripts/licenses/neutrino.txt") && strcmp(path, "icons/ico/APP_RIPTOPL_LST.ico") &&
+        strcmp(path, "icons/art/APP_RIPTOPL.png") && strncmp(path, "scripts/assets/OPL/", 19) && strncmp(path, "scripts/assets/NHDDL/", 21) &&
         strncmp(path, "scripts/assets/neutrino/", 24) && strcmp(path, "scripts/licenses/OPL") &&
         strcmp(path, "scripts/licenses/nhddl") && strcmp(path, "scripts/licenses/neutrino") &&
         strcmp(path, "icons/ico/APP_OPL_LST.ico") && strcmp(path, "icons/ico/APP_NHDDL_LST.ico") &&
-        strcmp(path, "icons/art/APP_OPL.png") && strcmp(path, "icons/art/APP_NHDDL.png")) return 0;
+        strcmp(path, "icons/art/APP_OPL.png") && strcmp(path, "icons/art/APP_NHDDL.png") && strcmp(path, HDD_INSTALL_HOSD_ICON) &&
+        strcmp(path, HDD_INSTALL_HOSD_ART)) return 0;
     for (const char *p = path; *p;) {
         const char *end = strchr(p, '/'); unsigned n = end ? (unsigned)(end - p) : strlen(p);
         if (!n || (n == 1 && *p == '.') || (n == 2 && !memcmp(p, "..", 2)) || (end && !end[1])) return 0;
@@ -77,7 +81,7 @@ static int valid(const HddInstall *in, const HddFormatPlan *p)
         memcmp(p, &expected, sizeof(expected)) || in->jail != (p->kind == HDD_FORMAT_APA_JAIL) ||
         !in->flags || (in->flags & ~15u) || ((in->flags & HDD_INSTALL_PS2LINUX) && !(in->flags & HDD_INSTALL_PSBBN)) ||
         ((in->flags & HDD_INSTALL_PSBBN) && (!in->jail || (in->flags & 7) != 7)) ||
-        in->game_launcher > HDD_GAME_NEUTRINO || in->stage_ready != 1 || in->manifest_ready > 1 ||
+        in->game_launcher > HDD_GAME_RIPTOPL_NEUTRINO || in->stage_ready != 1 || in->manifest_ready > 1 ||
         in->ready > 1 || in->applied > 1 || in->populated > 1 || in->committed > 1 ||
         (in->downloaded_assets >> HDD_INSTALL_ASSETS) || in->launcher_count > HDD_INSTALL_LAUNCHER_FILES ||
         in->downloaded_launchers > in->launcher_count || (in->launcher_count && !in->launcher_files) ||
@@ -96,12 +100,12 @@ static int valid(const HddInstall *in, const HddFormatPlan *p)
          in->reserved_mb > 131072 || (in->reserved_mb & 127))) return 0;
     for (unsigned i = 0; i < 2; i++) if (!text(in->archives[i], sizeof(in->archives[i]), SAFE, 1)) return 0;
     for (unsigned i = 0; i < HDD_INSTALL_ASSETS; i++)
-        if (in->sizes[i] > 1024u * 1024 * 1024 || !text(in->hashes[i], sizeof(in->hashes[i]), "0123456789abcdefABCDEF", 1)) return 0;
+        if (in->sizes[i] > 1024u * 1024 * 1024) return 0;
     uint64_t total = 0;
     for (unsigned i = 0; i < in->launcher_count; i++) {
         const HddInstallFile *f = &in->launcher_files[i];
         total += f->size;
-        if (total > 64u * 1024 * 1024 || !runtimePath(f->path) || !text(f->hash, sizeof(f->hash), "0123456789abcdefABCDEF", 1)) return 0;
+        if (total > 64u * 1024 * 1024 || !runtimePath(f->path)) return 0;
         for (unsigned j = 0; j < i; j++) if (!strcmp(f->path, in->launcher_files[j].path)) return 0;
     }
     return 1;

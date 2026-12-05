@@ -43,6 +43,7 @@
 #include <speedregs.h>
 #endif
 #include <atahw.h>
+#include "../../../include/hdd_format_rpc.h"
 
 #define MODNAME "atad"
 // TODO: last sdk 3.1.0 has ATAD module version 2.9 with significant changes.
@@ -227,6 +228,54 @@ static int ata_bd_stop(struct block_device *bd);
 #endif
 
 extern struct irx_export_table _exp_atad;
+extern struct irx_export_table _exp_lsatdbg;
+extern struct irx_export_table _exp_lsattrc;
+
+static HddAtaTimeout ata_timeout;
+static int ata_timeout_thread = -1;
+static unsigned int ata_command;
+static volatile unsigned int *raw_trace;
+static int raw_trace_thread;
+
+void ata_bind_raw_trace(volatile unsigned int *word)
+{
+    raw_trace_thread = GetThreadId();
+    raw_trace = word;
+}
+
+volatile unsigned int *ata_get_raw_trace(void)
+{
+    return raw_trace && raw_trace_thread == GetThreadId() ? raw_trace : NULL;
+}
+
+void ata_take_timeout(HddAtaTimeout *timeout)
+{
+    /* The formatter retrieves its own failure on the same RPC thread. */
+    if (ata_timeout_thread != GetThreadId())
+        return;
+    *timeout = ata_timeout;
+    ata_timeout_thread = -1;
+}
+
+static void ata_record_timeout(unsigned int stage)
+{
+#ifdef ATA_USE_DEV9
+    USE_ATA_REGS;
+    USE_SPD_REGS;
+    ata_timeout.irq_status = SPD_REG16(SPD_R_INTR_STAT);
+    ata_timeout.irq_mask = SPD_REG16(SPD_R_INTR_MASK);
+    ata_timeout.dma_status = SPD_REG16(0x38);
+#endif
+#ifdef ATA_USE_AIFDEV9
+    USE_AIF_ATA_REGS;
+#endif
+    ata_timeout.stage = stage;
+    ata_timeout.command = ata_command;
+    /* Alternate status does not acknowledge the ATA interrupt. */
+    ata_timeout.status = ata_hwport->r_control & 0xff;
+    ata_timeout.error = ata_hwport->r_error & 0xff;
+    ata_timeout_thread = GetThreadId();
+}
 
 #ifdef ATA_USE_DEV9
 // In v1.04, DMA was enabled in ata_set_dir() instead.
@@ -380,6 +429,10 @@ int _start(int argc, char *argv[])
         goto out;
     }
 
+    if (RegisterLibraryEntries(&_exp_lsatdbg) != 0)
+        M_PRINTF("Timeout diagnostics unavailable.\n");
+    if (RegisterLibraryEntries(&_exp_lsattrc) != 0)
+        M_PRINTF("Raw I/O stage diagnostics unavailable.\n");
     res = MODULE_RESIDENT_END;
     M_PRINTF("Driver loaded.\n");
 out:
@@ -479,6 +532,7 @@ static int gen_ata_wait_busy(int bits)
         DelayThread(delay);
     }
 
+    ata_record_timeout(bits == ATA_WAIT_BUSBUSY ? HDD_ATA_WAIT_BUS : HDD_ATA_WAIT_DEVICE);
     M_PRINTF("Timeout while waiting on busy (0x%02x).\n", bits);
     return ATA_RES_ERR_TIMEOUT;
 }
@@ -544,11 +598,13 @@ int sceAtaExecCmd(void *buf, u32 blkcount, u16 feature, u16 nsector, u16 sector,
     int using_timeout, device = (select >> 4) & 1;
     u8 searchcmd;
 
+    hddRawTraceMark(ata_get_raw_trace(), HDD_RAW_ATA_COMMAND);
     ClearEventFlag(ata_evflg, 0);
 
     if (!atad_devinfo[device].exists)
         return ATA_RES_ERR_NODEV;
 
+    ata_command = command;
     if ((res = ata_device_select(device)) != 0)
         return res;
 
@@ -728,8 +784,10 @@ static int ata_dma_complete(void *buf, u32 blkcount, int dir)
     u32 bits, count, nbytes;
     int i, res;
     u16 dma_stat;
+    volatile unsigned int *trace = ata_get_raw_trace();
 
     while (blkcount) {
+        hddRawTraceMark(trace, HDD_RAW_ATA_DATA_WAIT);
         for (i = 0; i < 20; i++)
             if ((dma_stat = SPD_REG16(0x38) & 0x1f))
                 goto next_transfer;
@@ -742,6 +800,7 @@ static int ata_dma_complete(void *buf, u32 blkcount, int dir)
         WaitEventFlag(ata_evflg, ATA_EV_TIMEOUT | ATA_EV_COMPLETE, WEF_CLEAR | WEF_OR, &bits);
 
         if (bits & ATA_EV_TIMEOUT) { /* Timeout.  */
+            ata_record_timeout(HDD_ATA_WAIT_DMA_DATA);
             M_PRINTF("Error: DMA timeout.\n");
             return ATA_RES_ERR_TIMEOUT;
         }
@@ -763,7 +822,10 @@ static int ata_dma_complete(void *buf, u32 blkcount, int dir)
     next_transfer:
         count  = (blkcount < dma_stat) ? blkcount : dma_stat;
         nbytes = count * 512;
-        if ((res = SpdDmaTransfer(0, buf, (nbytes << 9) | 32, dir)) < 0)
+        hddRawTraceMark(trace, HDD_RAW_DEV9_DMA_ENTER);
+        res = SpdDmaTransfer(0, buf, (nbytes << 9) | 32, dir);
+        hddRawTraceMark(trace, HDD_RAW_DEV9_DMA_RETURN);
+        if (res < 0)
             return res;
 
         buf = (void *)((u8 *)buf + nbytes);
@@ -790,8 +852,10 @@ int sceAtaWaitResult(void)
     u16 stat;
 
     if (type == 1 || type == 6) { /* Non-data commands.  */
+        hddRawTraceMark(ata_get_raw_trace(), HDD_RAW_ATA_COMPLETION_WAIT);
         WaitEventFlag(ata_evflg, ATA_EV_TIMEOUT | ATA_EV_COMPLETE, WEF_CLEAR | WEF_OR, &bits);
         if (bits & ATA_EV_TIMEOUT) { /* Timeout.  */
+            ata_record_timeout(HDD_ATA_WAIT_NON_DATA);
             M_PRINTF("Error: ATA timeout on a non-data command.\n");
             return ATA_RES_ERR_TIMEOUT;
         }
@@ -807,9 +871,11 @@ int sceAtaWaitResult(void)
             if ((stat = SPD_REG16(SPD_R_INTR_STAT) & 0x01))
                 break;
         if (!stat) {
+            hddRawTraceMark(ata_get_raw_trace(), HDD_RAW_ATA_COMPLETION_WAIT);
             SpdIntrEnable(SPD_INTR_ATA0);
             WaitEventFlag(ata_evflg, ATA_EV_TIMEOUT | ATA_EV_COMPLETE, WEF_CLEAR | WEF_OR, &bits);
             if (bits & ATA_EV_TIMEOUT) {
+                ata_record_timeout(HDD_ATA_WAIT_DMA_COMPLETE);
                 M_PRINTF("Error: ATA timeout on DMA completion, buffer stat %04x\n", SPD_REG16(0x38));
                 M_PRINTF("Error: istat %x, ienable %x\n", SPD_REG16(SPD_R_INTR_STAT), SPD_REG16(SPD_R_INTR_MASK));
                 res = ATA_RES_ERR_TIMEOUT;
@@ -1549,22 +1615,38 @@ static void ata_shutdown_cb(void)
 //
 // Block device interface
 //
+static int ata_bd_transfer_unaligned(int device, u64 sector, u8 *buffer, u16 count, int direction)
+{
+    u32 scratch[ATA_BD_SECTOR_SIZE / sizeof(u32)];
+
+    for (unsigned i = 0; i < count; i++, buffer += ATA_BD_SECTOR_SIZE) {
+        if (direction == ATA_DIR_WRITE)
+            memcpy(scratch, buffer, ATA_BD_SECTOR_SIZE);
+        if (ata_device_sector_io64(device, scratch, sector + i, 1, direction) != 0)
+            return -EIO;
+        if (direction == ATA_DIR_READ)
+            memcpy(buffer, scratch, ATA_BD_SECTOR_SIZE);
+    }
+    return count;
+}
+
+static int ata_bd_transfer(int device, u64 sector, void *buffer, u16 count, int direction)
+{
+    /* FatFs can advance the caller's pointer by a partial sector before
+       handing off the bulk transfer. DEV9 DMA needs a word-aligned buffer. */
+    if ((uiptr)buffer & 3)
+        return ata_bd_transfer_unaligned(device, sector, buffer, count, direction);
+    return ata_device_sector_io64(device, buffer, sector, count, direction) == 0 ? count : -EIO;
+}
+
 static int ata_bd_read(struct block_device *bd, u64 sector, void *buffer, u16 count)
 {
-    if (ata_device_sector_io64(bd->devNr, buffer, sector, count, ATA_DIR_READ) != 0) {
-        return -EIO;
-    }
-
-    return count;
+    return ata_bd_transfer(bd->devNr, sector, buffer, count, ATA_DIR_READ);
 }
 
 static int ata_bd_write(struct block_device *bd, u64 sector, const void *buffer, u16 count)
 {
-    if (ata_device_sector_io64(bd->devNr, (void *)buffer, sector, count, ATA_DIR_WRITE) != 0) {
-        return -EIO;
-    }
-
-    return count;
+    return ata_bd_transfer(bd->devNr, sector, (void *)buffer, count, ATA_DIR_WRITE);
 }
 
 static void ata_bd_flush(struct block_device *bd)

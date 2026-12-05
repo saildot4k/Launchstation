@@ -34,6 +34,8 @@ typedef struct { HddFormatPlan format_plan; HddInstall *installer; int format_st
 #define HDIOC_MAXSECTOR 7
 static int console_is_PSX, ftp, selected, reserve, total;
 static int confirms, cancel_confirm, loaded, load_error, jobs, started, job_error, queue_error;
+static int elapsed_paused;
+void hddInstallLogPauseElapsed(int paused) { assert(paused != elapsed_paused); elapsed_paused = paused; }
 static unsigned install_flags;
 static int downloads, installed, download_error, install_error, cache_kept;
 static int messages, toasts, reset, reloaded, maintained, bgm, stopped, changed, freed;
@@ -47,7 +49,7 @@ static int fileXioDevctl(const char *dev, int op, void *a, int alen, void *b, in
 }
 static int dashModalSelect(const char *title, const char *const *options, int count, int current) {
     assert(!strcmp(title, "Format HDD") && count == 3 && current == 0);
-    assert(!strcmp(options[0], "APA") && !strcmp(options[1], "exFAT") && strstr(options[2], "APA Jail"));
+    assert(!strcmp(options[0], "APA") && !strcmp(options[1], "exFAT") && strstr(options[2], "APA-Jail"));
     return selected;
 }
 static int pickSize(const char *title, int min, int max, int initial) {
@@ -62,7 +64,7 @@ static void dashModalMessage(int icon, const char *title, const char *body, cons
     assert(icon == DI_WARNING); if(detail) cache_kept++; messages++;
 }
 static int dashModalConfirm(const char *title, const char *body, const char *button, int danger) {
-    assert(title && body && button && danger == 1);
+    assert(title && body && button && danger == 1 && elapsed_paused);
     confirms++;
     assert(confirms == 2 && strstr(body,"Every partition") && !strcmp(button,"Format"));
     assert(!strcmp(title,"Are you sure?"));
@@ -74,40 +76,41 @@ static const char *reviewValue(const DashTableRow *rows,int count,const char *la
 }
 static int dashModalConfirmTable(const char *title,const DashTableRow *rows,int count,const char *button,int danger) {
     assert(strstr(title,"Review HDD format") && count>2 && count<=18 && !strcmp(button,"Continue") && danger==1);
-    assert(!strcmp(title,"Review HDD format"));
+    assert(!strcmp(title,"Review HDD format") && elapsed_paused);
     assert(!strcmp(rows[0].label,"Format")&&!strcmp(rows[1].label,"Drive Capacity"));
     if(selected!=HDD_FORMAT_EXFAT)assert(!strcmp(rows[2].label,"APA total space"));
     assert(!confirms);confirms++;
-    assert(!strcmp(reviewValue(rows,count,"Format"),selected==0?"APA":selected==1?"exFAT":"APA Jail (APA + exFAT)"));
+    assert(!strcmp(reviewValue(rows,count,"Format"),selected==0?"APA":selected==1?"exFAT":"APA-Jail (APA + exFAT)"));
     if(selected!=HDD_FORMAT_APA)assert(!strcmp(reviewValue(rows,count,"exFAT label / cluster"),"PS2 / 32 KiB"));
     if(selected==HDD_FORMAT_APA_JAIL)assert(!strcmp(reviewValue(rows,count,"Recovery"),"32 MiB"));
     if(install_flags&HDD_INSTALL_PSBBN){
         assert(!strcmp(reviewValue(rows,count,"PSBBN language"),"French"));
         assert(!strcmp(reviewValue(rows,count,"Music"),"1024 MiB"));
+        assert(!strcmp(reviewValue(rows,count,"Download temp location"),"ata0:/tmp"));
         assert(!strcmp(reviewValue(rows,count,"Console HDD boot"),"Enable"));
     }
     return confirms!=cancel_confirm;
 }
 void dashHddInstallDebugBegin(HddInstall *in,const HddFormatPlan *p) { (void)in;(void)p; }
-void dashHddInstallDebugEnd(HddInstall *in,int ret) { (void)in;(void)ret; }
+void dashHddInstallDebugEnd(HddInstall *in,int ret) { (void)in;(void)ret; assert(!elapsed_paused); }
 void hddInstallLog(const char *format,...) { (void)format; }
 void hddInstallPhase(unsigned phase) { assert(phase==HDD_INSTALL_PHASE_FORMAT||phase==HDD_INSTALL_PHASE_DOWNLOAD); }
 int dashHddInstallChoose(HddInstall *in, int jail) { in->jail = jail; in->flags = install_flags; return 1; }
 int dashHddInstallConfigure(HddInstall *in,unsigned max) { assert(max>=2048); in->music_mb=in->contents_mb=1024; return 1; }
 int dashHddInstallPrepare(HddInstall *in) { assert(!confirms && !jobs); strcpy(in->language.name,"French"); return 1; }
-int dashHddInstallPrepareStorage(HddInstall *in) { assert(confirms == 2 && reset == 1 && jobs == 1); strcpy(in->stage, in->jail ? "ata0:/PSBBN_DP_TEMP" : "pfs2:/PSBBN_DP_TEMP"); return 0; }
+int dashHddInstallPrepareStorage(HddInstall *in) { assert(confirms == 2 && reset == 1 && jobs == 1); in->stage_on_ata = in->jail; strcpy(in->stage, in->stage_on_ata ? "ata0:/tmp" : "pfs2:/PSBBN_DP_TEMP"); return 0; }
 void hddInstallResumeBegin(HddInstall *in,const HddFormatPlan *p,unsigned n){assert(in&&p&&!n);}
 void hddInstallResumeEnd(void){}
 void hddInstallRelease(HddInstall *in) { (void)in; }
 void hddInstallCleanup(HddInstall *in) { in->stage[0] = 0; }
 static HddJob *jobNew(int operation) { HddJob *j = calloc(1, sizeof(HddJob)); j->op = operation; return j; }
 static void hddJobFree(HddJob *j) { freed++; free(j); }
-int hddFormatLoad(void) { assert(confirms == 2); loaded++; return load_error; }
+int hddFormatLoad(void) { assert(confirms == 2 && !elapsed_paused); loaded++; return load_error; }
 static void dashSoundShutdown(void) { assert(loaded); stopped++; }
 static int runJob(HddJob *j, const char *title, int cancelable) {
     assert(title && cancelable == 0);
-    if (j->op == HOP_DOWNLOAD_INSTALLER) { assert(confirms == 2 && stopped && reset == 1 && jobs == 1); assert(strstr(j->installer->stage, "/PSBBN_DP_TEMP")); downloads++; j->ret = download_error; return 1; }
-    if (j->op == HOP_INSTALL_SOFTWARE) { assert(reset && confirms == 2); installed++; j->ret = install_error; j->format_started = 1; return 1; }
+    if (j->op == HOP_DOWNLOAD_INSTALLER) { assert(confirms == 2 && stopped && reset == 1 && jobs == 1); assert(!strcmp(j->installer->stage, selected == HDD_FORMAT_APA_JAIL ? "ata0:/tmp" : "pfs2:/PSBBN_DP_TEMP")); downloads++; j->ret = download_error; return 1; }
+    if (j->op == HOP_INSTALL_SOFTWARE) { assert(reset && confirms == 2); assert(hddFormatLoad()==0); installed++; j->ret = install_error; j->format_started = 1; return 1; }
     assert(stopped); jobs++;
     actual = j->format_plan;
     if (queue_error) { hddJobFree(j); return 0; }

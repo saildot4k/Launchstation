@@ -5,6 +5,7 @@
 
 #define NEUTRINO_GAME_ID_SIZE 12
 
+int parseNeutrinoSystemCnf(const char *cnf, char *gameID);
 /* Read from ISO9660 SYSTEM.CNF without switching or loading drivers. */
 int prepareNeutrinoGameID(const char *iso_path, char *gameID, size_t gameID_len);
 

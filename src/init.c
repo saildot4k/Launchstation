@@ -1905,9 +1905,9 @@ static void stopDs34Input(void)
 }
 #endif
 
-/* Fault-only reset. No calls to dead storage, PAD, audio or card servers.
- * The UI can run this while the installer keeps an outstanding RPC's buffers
- * pinned. Its EE clients are rebuilt only after that worker has unwound. */
+/* Installer reset with bounded queue/boot waits. It does not call storage,
+ * PAD, audio or card servers. A faulted worker keeps its RPC buffers pinned
+ * until the reset is acknowledged. */
 static const char *installer_recovery_error = "IOP recovery failed. Restart the console.";
 const char *installerIopRecoveryError(void) { return installer_recovery_error; }
 static void installerResetTrace(const char *phase)
@@ -1954,7 +1954,7 @@ int resetInstallerIopTransport(void)
 }
 int reloadInstallerCoreAfterReset(void)
 {
-	/* Worker is finished; its old library mutexes and RPC buffers are free. */
+	/* The worker has unwound. Its old library mutexes and buffers are free. */
 	installer_recovery_error = "IOP core services could not be loaded. Restart the console.";
 	hddInstallLog("IOP recovery: rebuilding EE file and heap clients");
 	fileXioExit(); SifLoadFileExit(); clearIopModuleState();
@@ -2033,6 +2033,18 @@ void rebootIopAndReloadCoreStack(void)
 void rebootIopAndReloadCoreStackSilent(void)
 {
 	resetRuntimeDeviceState(FALSE);
+}
+
+void rebootInstallerIopForExtraction(void)
+{
+#ifdef UDPTTY
+    int previous = network_stack_switching;
+    network_stack_switching = 1;
+#endif
+    resetRuntimeDeviceState(FALSE);
+#ifdef UDPTTY
+    network_stack_switching = previous;
+#endif
 }
 
 void ensureMemoryCardPortAccessible(int port)

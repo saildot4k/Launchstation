@@ -22,6 +22,7 @@
 //the IOP).
 //--------------------------------------------------------------
 #include "dash_internal.h"
+#include "hdd_install_recovery.h"
 #include "init.h"
 #include <kernel.h>
 #include <delaythread.h>
@@ -75,17 +76,23 @@ static int park_depth;
 static int sem_parked = -1;
 
 //--------------------------------------------------------------
+static void runCurrentJob(void)
+{
+	/* The UI marks this job running before waking us, preventing new
+	 * status polls. Finish a pending libmc request before filesystem I/O. */
+	if (!(cur.flags & DASH_JOB_SKIP_MC_WAIT))
+		filerRootMcPollIdle();
+	if (cur.run != NULL)
+		cur.run(cur.arg);
+	cur_state = CUR_FINISHED;
+}
+
 static void workerMain(void *unused)
 {
 	(void)unused;
 	while (1) {
 		WaitSema(sem_go);
-		/* The UI marks this job running before waking us, preventing new
-		 * status polls. Drain the previous libmc request off the UI thread. */
-		filerRootMcPollIdle();
-		if (cur.run != NULL)
-			cur.run(cur.arg);
-		cur_state = CUR_FINISHED;
+		runCurrentJob();
 	}
 }
 
@@ -209,7 +216,7 @@ void dashWorkerGetStatus(char *out, int size, int *done, int *total)
 //--------------------------------------------------------------
 static void dispatch(void)
 {
-	if (cur_state != CUR_IDLE || q_count == 0)
+	if (cur_state != CUR_IDLE || q_count == 0 || hddInstallRecoveryFault())
 		return;
 	cur = queue[q_head];
 	q_head = (q_head + 1) % JOB_QUEUE;
@@ -317,8 +324,8 @@ int dashWorkerAwait(int id, const char *title, int cancelable)
 		}
 		/* A NULL title keeps the scene visible for the whole wait.
 		 * Reuse a caller's overlay without restarting its animation or closing it.
-		 * Otherwise, titled jobs show progress after 150ms. */
-		if (title != NULL && !shown && Timer() - start >= 150) {
+		 * Only a named job can open a new overlay. */
+		if (title != NULL && !shown && cur_state != CUR_IDLE && cur.label[0] && Timer() - start >= 150) {
 			dashLoadingBegin(title);
 			shown = owns_loading = 1;
 		}

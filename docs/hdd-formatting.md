@@ -8,9 +8,9 @@ format and its capacity summary have been selected.
 | --- | --- |
 | APA | Existing APA formatter and PFS system partitions |
 | exFAT | MBR, one partition starting at 1 MiB, label `PS2`, 32 KiB clusters |
-| APA Jail (APA + exFAT) | A2 marker, MBR APA area, 32 MiB ext2 `RECOVERY`, then exFAT `PS2` with 32 KiB clusters |
+| APA-Jail (APA + exFAT) | A2 marker, MBR APA area, 32 MiB ext2 `RECOVERY`, then exFAT `PS2` with 32 KiB clusters |
 
-The APA Jail size selector reserves **additional** space after the standard
+The APA-Jail size selector reserves **additional** space after the standard
 APA system partitions. It uses 128 MiB increments and permits zero additional
 space. The maximum keeps the APA area within half of the drive. The system
 partition sizes follow the existing driver's capacity-dependent size cap;
@@ -28,7 +28,7 @@ PSX/DESR internal-drive formatting remains unavailable.
 
 Formatting preserves the HDD and ATA driver ABIs. The HDD driver also enables
 its existing 8 MiB allocation mode while retaining the OSD access policy. The small, separately
-loaded `iop/hdd_format` service provides checked raw transfers in 32 KiB chunks.
+loaded `iop/hdd_format` service provides checked raw transfers of up to 64 KiB.
 Before writing, Launchstation stops audio, checks VMC/PFS unmount results,
 refuses an active FTP server, and detaches the ATA0 BDM root and its mounted
 volumes. The normal runtime IOP reset reloads controllers and the storage stack
@@ -69,13 +69,13 @@ buttons use the same choices; a non-aligned free-space limit is rounded down
 to a selectable size. Existing volumes retain their original size as the
 minimum when expanding them. Internal create/grow requests still support
 8 MiB increments so allocation can split/reuse smaller free extents without
-exposing those details in the picker. The APA Jail outer reservation and
+exposing those details in the picker. The APA-Jail outer reservation and
 system partition layout retain their existing 128 MiB alignment. Other apps
 must also support mini APA layouts before managing these disks.
 
 ## Install an app PSU
 
-On an APA Jail HDD with HOSDMenu installed, choose **Install apps from PSU...**
+On an APA-Jail HDD with HOSDMenu installed, choose **Install apps from PSU...**
 in HDD Manager Options, or **Install app to HDD...** on a PSU in File Browser.
 HDD Manager's **Install apps from PSU...** picker accepts several PSUs: Square
 or Confirm toggles a file, and Start begins the selected queue (or the focused
@@ -152,6 +152,52 @@ staged app/backup directories are retained when no valid journal survives.
 Failures identify the operation, error code and affected device/path instead
 of combining PSU validation, HDD detection and ownership into one message.
 
+## Update PSBBN DP
+
+On an APA-Jail A2 drive with PSBBN installed, open **HDD Manager → Options →
+Update PSBBN DP...** below **Partition dates...**. Internet access is required
+for version checks and downloads. Launchstation checks PSBBN system software,
+its installed language and Japanese channels when applicable, HOSDMenu, and
+OSDMenu MBR. It applies available updates and can restore missing boot binaries.
+Installations without a saved language prompt for the existing language.
+The updater uses the same scrolling log and final review as the APA-Jail
+installer. When update staging is available, the log is also saved to
+`ata0:/PSBBN_DP_UPDATE/INSTALLER.LOG`.
+
+For a system update, Launchstation validates the archives and recreates ext2
+inside the existing `__linux.1`, `__linux.4`, and `__linux.5` partitions before
+extracting the system and its language pack. A full Japanese channel update
+rebuilds `__linux.9`. Rebuilt volumes lose their previous files and keep their
+APA partition locations. A language-only update replaces the affected files
+through exFAT staging. PFS updates replace individual files and preserve
+local OSDMenu and network configuration. Games, saves, music, and optional
+PS2 Linux keep their existing volumes.
+
+If a rebuild is interrupted, select **Update PSBBN DP...** again to retry
+from the cached downloads. PSBBN may be unable to boot until the rebuild
+finishes. Older layouts that require partition migrations use the upstream
+updater.
+
+## Create game mini partitions
+
+Open **HDD Manager → Options → Create game mini partitions...** just below
+**Install apps from PSU...** when that entry is available. The game option
+appears when either executable is present.
+
+- **HOSDMenu** uses `hdd0:__system:pfs:/osdmenu/hosdmenu.elf`.
+- **PSBBN DP** uses `hdd0:__system:pfs:/p2lboot/osdboot.elf`.
+
+Select PS2 ISOs, POPStarter VCDs, or Ember BIN/CUE images to create an 8 MiB
+APA launcher for each game.
+
+With Internet access, Launchstation uses the game ID read from the disc image
+to look up the display title, HDD Browser icon, and PSBBN cover. The title
+comes from the PSBBN Definitive Project, with icons and covers from its
+[HDD-OSD Icon Database](https://github.com/CosmicScale/HDD-OSD-Icon-Database)
+and [PSBBN Art Database](https://github.com/CosmicScale/psbbn-art-database).
+A missing title uses the local filename or Ember folder name. Missing assets
+and offline installs use the built-in icon and platform cover.
+
 ## Recovery volume
 
 The A2 recovery partition contains a creation-time snapshot of the first
@@ -183,14 +229,33 @@ reload. No test opens a physical disk. PS2 hardware validation is still needed.
 
 Native HTTPS builds offer software installation as part of formatting. All
 application binaries, icons and system resources are downloaded; none are
-bundled in Launchstation. A working network connection and
-`WLE-UPDATE-CA.PEM` are required. After the two erase confirmations the HDD is
-formatted, then installer files are downloaded to `ata0:/PSBBN_DP_TEMP` for
-APA-Jail. Pure APA uses `__common/PSBBN_DP_TEMP` through a temporary PFS mount.
+bundled in Launchstation. A working network connection is required. Launchstation
+uses its embedded HTTPS CA bundle unless `WLE-UPDATE-CA.PEM` is beside the ELF.
+After the two erase confirmations, the installer formats the HDD. APA-Jail
+downloads installer files to `ata0:/tmp` automatically.
+Pure APA downloads to `hdd0:__common:pfs:/PSBBN_DP_TEMP`, mounted on `pfs2:`.
+The installer streams archives directly from the cache into their final
+filesystems. For PFS staging, it fetches metadata first and checks available
+space against the remaining downloads plus 4 MiB for metadata, logs and
+journals. Completed cached downloads are excluded from this check. If the
+downloads exceed the available space, the installer reports the required and
+available space. The `__contents` extraction target uses `pfs3:`, which keeps
+the cache mounted on `pfs2:` when resuming an older APA-Jail install staged in
+`__common`. Installed APA-Jail apps and launcher runtimes go to their configured
+`ata0:` destinations.
 No USB or MMCE download folder is needed. The CA bundle is held in EE memory
 before erasing and written to the new temporary folder, so it also works when
 the original CA file was on the formatted HDD. Use the matching release CA
 bundle; it includes the Go Daddy G2 root required by Archive.org.
+
+Installer file downloads make up to three attempts for transient TCP/TLS
+transport failures, interrupted responses, and HTTP 408/502/503/504. Delays are
+2 seconds before attempt 2 and another 2 seconds before attempt 3, shown as a GUI
+countdown and logged with the file and error. Each attempt reconnects and
+reopens only that file with truncation; completed downloads remain cached.
+Certificate, malformed-response, size-limit and storage errors stop immediately.
+These network retries do not reset the IOP. Metadata requests retain their
+existing behavior.
 
 The HTTPS downloader combines arbitrary TLS/HTTP fragments into 16 KiB file
 writes from a 64-byte-aligned buffer. Writes start at sector boundaries and use
@@ -199,14 +264,19 @@ the final partial sector. Short writes finish the current sector before continui
 This avoids the one-to-three-byte shifts caused by unaligned ATA DMA pointers.
 Progress counts bytes accepted by storage, including the final buffered flush.
 
-- **Pure APA:** format only, install WLE-R3Z/R3CONFIGURATOR, install OSDMenu MBR
-  and HOSDMenu, or install both. Apps share `__common/APPS`, with the HDD-OSD
-  visibility attribute `0xc4a7` on APPS and each application folder. No separate
-  app partitions or PSBBN/Linux partitions are created.
-- **APA Jail:** format only, or install English PSBBN DP, OSDMenu MBR,
-  HOSDMenu, WLE-R3Z, R3CONFIGURATOR, OPL, and NHDDL with Neutrino. Apps live on exFAT under `ata0:/APPS`.
-  Each has a standard 128 MiB PFS launcher with PATINFO, HDD icons, and PSBBN
-  browser metadata. The installer does not enable 8 MiB APA partitions.
+- **Pure APA:** **No software, format only** or **Install HOSDMenu and supporting
+  apps**. The software option installs OSDMenu MBR, HOSDMenu, WLE-R3Z and
+  R3CONFIGURATOR. App files share `__common/APPS`, with the HDD-OSD
+  visibility attribute `0xc4a7` on APPS and each application folder. Each app
+  also gets an **8 MiB PFS launcher partition** with PATINFO and its HDD icon,
+  using persistent `hdd0:__common:pfs:/APPS/...` paths. The two launchers add
+  16 MiB of APA allocation. No PSBBN/Linux partitions are created.
+- **APA-Jail:** format only, or install PSBBN DP, OSDMenu MBR,
+  HOSDMenu, WLE-R3Z, R3CONFIGURATOR, RiptOPL, Neutrino, and Ember. Apps live on exFAT under `ata0:/APPS`.
+  WLE-R3Z, R3CONFIGURATOR and the game frontend each get an **8 MiB PFS
+  launcher partition** with PATINFO, HDD icons and PSBBN browser metadata.
+  Current installs add a hidden 8 MiB launcher for the Navigator's HOSDMenu
+  shortcut. The executables live on exFAT or `__system`.
 
 APA-Jail software installs create DP's required Linux system/swap/data partitions.
 The user chooses Music and Contents sizes (both default to 1 GiB), whether to
@@ -214,7 +284,7 @@ install standalone PS2 Linux (default Off), and additional APA space to leave
 free for future use (default zero). The required allocation is calculated from
 the selected volumes, app launchers and standard APA allocator alignment, then
 the future reserve is added. The default PSBBN/media/apps layout requires
-**6528 MiB beyond the standard APA system partitions**, before any future reserve.
+**6272 MiB beyond the standard APA system partitions**, before any future reserve.
 The APA region is capped at 128 GiB for PSBBN. The existing driver must support a
 single 2 GiB APA extent (checked before download/format); smaller-capacity
 configurations are refused rather than inventing a subpartition mapping.
@@ -234,7 +304,8 @@ to the lesser of 16 GiB and the driver's single-extent limit. The limits keep
 the PS2 Linux mapping to one validated APA extent per filesystem. Oversized
 combinations return to the size choices before any erase confirmation.
 The review is a borderless two-column table containing the format, capacity,
-software, language, default launcher, media/Linux sizes and future reserve.
+software, language, download location, default launcher, media/Linux sizes
+and future reserve.
 It uses 24-pixel rows and scrolls with Up/Down or Left/Right for a visible page
 when the current video mode cannot fit every row. The separate final erase
 confirmation remains.
@@ -243,9 +314,8 @@ Japanese also installs DP's Japanese PSBBN kernel and latest Japanese channel
 archive into `__linux.9`. Its download can approach 1 GiB and is included in
 overall/file progress and streaming archive validation. The metadata and tar
 reader share a 1 GiB compressed-archive limit for the Japanese channels.
-OSDMenu uses DP's corresponding
-supported language code (Japanese maps to `jap`; unsupported OSD languages use
-English). OPL selects the matching installed language file when available.
+`OSDMBR.CNF` uses DP's language mapping. Japanese maps to `jap`, and
+unsupported OSD languages use English.
 
 Enabling PS2 Linux downloads `PS2Linux.tar.gz` from the same Archive.org item,
 checks its metadata size and validates it during extraction along with
@@ -258,40 +328,73 @@ With Linux Off, its archive/kernels and both extra partitions are omitted.
 The system archive's Unix permissions, owners, hard links, symlinks and device
 nodes are preserved in ext2. The music volume is FAT32, matching DP's Linux
 layout; the external-facing APA-Jail partition remains exFAT with label `PS2`.
-Boot configuration is generated for the actual installed components and paths.
-Pure APA boots HOSDMenu; PSBBN installs boot PSBBN with `-dev9=NICHDD` and offer
-HOSDMenu on Cross. Start/Select hotkeys launch the included apps when present.
+The installer follows the PSBBN DP [system installer](https://github.com/CosmicScale/PSBBN-Definitive-Project/blob/main/scripts/PSBBN-Installer.sh)
+and [game installer](https://github.com/CosmicScale/PSBBN-Definitive-Project/blob/main/scripts/Game-Installer.sh)
+defaults using the installed components and paths. Pure APA boots HOSDMenu.
+PSBBN installs boot PSBBN with `-dev9=NICHDD`, with Cross for HOSDMenu,
+Square for RiptOPL, Start for wLaunchELF-R3Z, and Select for R3CONFIGURATOR.
+Circle at boot launches PS2 Linux when installed. HOSDMenu lists RiptOPL,
+BB Navigator, and the supporting apps with upstream title IDs.
 
-PSBBN installs ask for a default game launcher: **Open PS2 Loader (OPL)** or
-**Neutrino (NHDDL)**. Both launchers are downloaded from the same pinned DP
-commit. Their ELFs are installed in `__system/launcher`; the complete Neutrino
-runtime (including config files and IRX modules) goes to `ata0:/neutrino` and
-OPL's language assets go to `ata0:/LNG`. Matching licenses and version files are
-included. The generated OPL configuration enables BDM HDD, apps, and cover art.
-These binaries are copied after archive extraction to replace any older copies.
+Fresh PSBBN installs generate `LAUNCHELF.CNF`, `r3configurator.cnf`, and
+`settings_riptopl.cfg` using the upstream language and button mappings. Circle
+confirms for Japanese installs and Cross confirms for the other languages. The
+R3CONFIGURATOR preset shows OSDMenu MBR and HOSDMenu. An app's supplied
+configuration takes precedence over the generated defaults.
 
-The choice controls the Square boot shortcut, the first HOSDMenu launcher entry,
-and DP's standard `PP.LAUNCHER` partition, including its icon, artwork, and PSBBN
-Navigator shortcut. NHDDL receives `-mode=ata`. The other launcher remains in the
-HOSDMenu menu. The extra launcher uses a standard 128 MiB APA partition and is
-included in allocation calculations. Pure APA profiles are unchanged.
+New PSBBN installations follow DP's November 2026 runtime layout. RiptOPL
+is the game frontend, with **Neutrino (RiptOPL)** listed first/default and
+**OPL (RiptOPL)** as the alternative PS2 core. Both selections install the same
+commit-pinned RiptOPL, Neutrino and Ember packages. RiptOPL's ELF goes to
+`__system/launcher/RIPTOPL-RA-UNPAKT.ELF`; Neutrino's complete runtime goes to
+`ata0:/neutrino`, language assets to `ata0:/LNG`, and Ember to `ata0:/Ember`,
+with `ata0:/Ember/games` created for PS1 titles. `settings_riptopl.cfg` enables
+BDM HDD, apps and cover art, selects the installed language, and sets
+`default_core=1` for Neutrino or `0` for OPL.
+
+Ember's unmodified ELF and version come from DP's pinned commit, with a README crediting
+[Gageformer and linking the official releases](https://github.com/Gageformer/Ember/releases).
+Like DP, the installer downloads `dep.zip` from the
+`psbbn-definitive-project-dependencies` Archive.org item and extracts only
+`dep/bios.bin` to `ata0:/Ember/bios.bin`. Metadata supplies the bounded archive
+size; extraction checks ZIP CRC and requires a 512 KiB BIOS. The shared dependency
+asset retains its legacy `extras.zip` cache filename, but contains `dep.zip`
+for this profile. Pure APA profiles retain their HDD-OSD resources and do not
+install these game runtimes. No game images or PS1 save conversions are installed.
+
+Launcher downloads retain their original names and subfolders under
+`__common:/tmp/OPL`, `Ember` and `Neutrino`. Shared artwork/icons use
+`tmp/Icons/art` and `tmp/Icons/ico`. License files are not downloaded or installed.
+Old checkpoints may still list them; those entries are skipped without changing
+runtime indices or requiring the cached license files to exist. Retries adopt
+completed numbered files from older caches by renaming them into the app folders.
+Cleanup removes manifest files and their empty parents, leaving unrelated files
+and retained diagnostics alone.
+
+Square boot, the first HOSDMenu launcher entry, and DP's `PP.LAUNCHER` partition
+all launch RiptOPL with matching DP artwork, icon, title ID and Navigator shortcut.
+The launcher uses an 8 MiB APA partition included in allocation calculations.
+The installer reuses/splits free APA extents through the existing mini-partition
+allocator, and rounds the outer APA reservation to 128 MiB. Recovery accepts
+existing installer-owned 8 MiB launchers and preserves older 128 MiB launchers
+without resizing their extents; other unexpected sizes are rejected. Existing journals preserve their older OPL/NHDDL enum values,
+runtime paths and configuration generation; newly prepared installations no
+longer request those removed upstream assets.
 
 ### Download and failure behavior
 
 Repository assets come from
 [PSBBN DP](https://github.com/CosmicScale/PSBBN-Definitive-Project) at one
-resolved Git commit. File content hashes are not calculated or compared. HDD-OSD-only installs
-fetch DP's referenced `extras.zip`. PSBBN installations fetch the newest
-complete system and selected language versions from DP's
-[Archive.org collection](https://archive.org/details/psbbn-definitive-patch-v4.1),
-using its published sizes. Archive decompression, CRCs, paths,
-required boot files and capacity bounds are checked during installation. Each
-archive is decompressed once, with no separate preflight option. Invalid archives
-can leave a partial installation; boot activation remains conditional on complete
-success. Staged file sizes are checked immediately before
-copying installed files. Downloads and verification report file progress; DNS,
-connection, TLS and response-header stages are also shown so connection setup
-does not appear as an unexplained static download screen. The HTTPS idle
+resolved Git commit. HDD-OSD-only installs fetch DP's referenced `extras.zip`.
+PSBBN installations fetch the newest complete system and selected language
+versions from DP's
+[Archive.org collection](https://archive.org/details/psbbn-definitive-patch-v4.1).
+The installer checks downloaded byte counts against the published sizes.
+The installer decompresses each archive once and checks CRCs, paths, required
+boot files and capacity during installation. Invalid archives can leave a
+partial installation. Boot activation requires a complete install. The installer
+checks the size of staged files before copying them and displays download
+progress and DNS, connection, TLS and response-header stages. The HTTPS idle
 budget also bounds repeated ready-but-no-progress socket retries; actual
 transferred bytes reset that budget.
 
@@ -305,8 +408,8 @@ stop the operation, preserving the existing staging/error behavior. Metadata
 requests and updater downloads outside this scope retain their close behavior.
 
 The ext2 writer supplies complete, zero-padded data blocks and initializes
-pointer blocks separately. Adjacent file-data blocks are batched into up to
-32 KiB per raw RPC, without a preliminary zero write. Pending data must be
+pointer blocks separately. Each raw RPC can write up to sixteen adjacent
+4 KiB file-data blocks (64 KiB). Pending data must be
 written successfully before publishing the completed inode or marking the
 filesystem clean. Raw I/O errors propagate through the installation failure path.
 
@@ -355,7 +458,9 @@ asset metadata and the Linux boot hotkey.
 downloads against a local HTTPS facade, checking pinned URLs, recursive runtime
 trees, quick size/ELF-header checks without full-file reads, short I/O, missing files, duplicate/traversal/symlink
 metadata, and network/storage failures. Apply tests cover both defaults, archive
-replacement, runtime modules/configuration, OPL settings, and launcher resources.
+replacement, runtime modules/configuration, both RiptOPL core settings, Ember
+ELF/BIOS installation and launcher resources. Legacy OPL/NHDDL packages
+and installation journals remain covered.
 The stage test checks internal folder creation,
 CA preservation and ownership-checked cleanup. `tests/test_hdd_installer_finish.py` verifies software
 and flush/readback checks precede MBR activation, with failure cleanup.
@@ -403,22 +508,21 @@ The log records the Launchstation build, disk layout and LBAs, Git revision,
 downloaded files, partition creation, filesystem setup, archive completion,
 MBR activation, recovery and errors. Byte counters and transient DNS/TLS/header
 status update the live display without adding history entries or disk checkpoints.
-Repeated status counters and sampled archive-entry records are omitted.
-It never records certificate contents, credentials,
-request headers or response bodies.
+During extraction, the installer saves diagnostics when opening or completing
+an archive or switching destinations. Current file and raw I/O progress appear
+in the live view. Certificate contents, credentials, request headers and response
+bodies are excluded from the log.
 
-After the temporary folder exists, checkpoints append diagnostics to
-`ata0:/PSBBN_DP_TEMP/INSTALLER.LOG`. Successful installs remove downloaded
-payloads but retain this log and its ownership marker. Failed installs retain
+For new APA-Jail installs, checkpoints append diagnostics to
+`ata0:/tmp/INSTALLER.LOG` after the temporary folder is created. Successful
+installs remove downloaded payloads and keep the log and its ownership marker. Failed installs retain
 the entire temporary folder. If the drive cannot write the log, the GUI reports
 the write error and keeps the latest 256 display lines in RAM. Before a log
 file can be created, diagnostics are available in the GUI only.
 
-File SHA-1 comparisons and their full-file read passes are omitted. The HTTPS
-downloader also skips SHA-256 when no digest is requested, as in this installer;
-callers requesting a digest, including the app updater, still receive one.
-TLS validation, transfer/file-size bounds, archive CRC/format checks and
-MBR/NVRAM readback checks remain in place.
+Installer downloads use TLS validation and transfer/file-size bounds.
+Archive CRC and format checks run during extraction. The final MBR and NVRAM
+checks read back the results.
 
 `tests/test_hdd_installer_log.py` checks the bounded history, timestamps,
 progress/idle snapshots, raw command snapshots, file checkpoints, short writes
@@ -429,19 +533,41 @@ and without Linux, individual file-write progress, and I/O errors. Log/view test
 check both bars, large byte counters, phase transitions, file resets and the
 success-only completion rule.
 
-### Recovery from ATA timeouts
+### IOP preparation before PSBBN extraction
 
-During installer download and software installation jobs, ATA timeout `-502`
-stops further IOP calls, including disk-log writes, unmounts and flushes. An
-installer RPC or server binding that does not complete within 60 seconds also
-requests recovery. The UI performs an emergency IOP reset without first calling
-unresponsive storage, audio or controller servers. Outstanding RPC buffers stay
-alive until the reset is acknowledged; only after the worker unwinds are the EE
-clients recreated and controller, network and storage drivers reloaded. This
-does not depend on the controller responding. The DS34 polling thread is also
-stopped before its clients and buffers are reused.
+After successful downloads/cache checks, the worker saves its checkpoint
+and log, unmounts staging if it uses `__common`, and flushes the HDD. Before queueing the local
+PSBBN installation job, the UI performs one normal IOP reboot and reloads the
+core/controller, HDD/PFS/ATA and raw-install services. It does not reload the
+download network stack; optional UDP debug networking is suppressed during
+this reset too. Both fresh and resumed installs use this path when filesystem
+population is still pending. Already populated or committed checkpoints skip
+the planned reboot. Preparation failures leave cached downloads intact and
+stop before the installation worker runs. This is a diagnostic mitigation,
+not evidence that IOP memory pressure causes the observed extraction failures.
 
-There are at most two automatic retries across the installation. Completed,
+Extraction streams each archive in one pass after the pre-install IOP reboot.
+The ext2 volumes remain unclean until every archive passes validation.
+ATA and RPC timeouts during software installation open the failure log in place.
+
+`tests/test_hdd_installer_retry.py` covers preparation ordering/failures,
+completed-stage skips, durable download handoff and storage-only recovery.
+`tests/test_hdd_installer_streaming.py` covers destination changes and revisits.
+
+### ATA and RPC timeouts
+
+An ATA timeout (`-502`) or a 60-second RPC watchdog timeout stops further
+installer storage calls. During PSBBN software installation, the dashboard
+opens the newest in-memory log entries in place and keeps the last file and
+raw disk operation visible. Outstanding DMA buffers stay alive until the
+console is restarted. The D-pad and Square scroll through existing wired pad
+data when it is still updating. Restart the console to resume from the saved
+installation checkpoint.
+
+The download, resume-probe and other HDD installer paths still use the
+emergency IOP reset. The worker keeps outstanding buffers until reset is
+acknowledged. Drivers and clients are reloaded once the worker unwinds.
+Downloads also restore networking and can retry up to two times. Completed,
 closed downloads are retained after checking their sizes; a partial download is
 truncated and downloaded again. The pinned manifest and staging ownership marker
 remain in use. The drive is never formatted again by recovery. A partially
@@ -451,8 +577,8 @@ reinitialized before copying their files again, including when their first PFS
 format was interrupted. The staging volume is preserved.
 
 An interrupted PSBBN filesystem population rebuilds its ext2 filesystems from
-the cached archives and reapplies PFS overlays and generated settings. It does
-not resume an arbitrary tar entry or a buffered filesystem write. Completed
+the cached archives and reapplies PFS overlays and generated settings.
+Resume checkpoints cover completed installation stages. Completed
 population is retained if the later MBR/boot stage needs retrying, and completed
 boot setup is not repeated for a cleanup retry. RAM diagnostics survive resets
 and disk logging resumes once storage is available again.
@@ -492,23 +618,27 @@ launcher and space choices. This action cannot format the drive. Cancellation
 and failed validation preserve the cache.
 
 Two alternating `RESUME0.BIN` / `RESUME1.BIN` files live in the owned
-`PSBBN_DP_TEMP` folder, on `ata0:` for APA Jail or `__common` for pure APA.
-They contain a versioned little-endian record of the layout, owner, pinned
+staging folder. New APA-Jail installs use `ata0:/tmp` and pure APA installs use
+`hdd0:__common:pfs:/PSBBN_DP_TEMP`. Older APA-Jail installs staged in
+`hdd0:__common:pfs:/tmp` can resume there. Resume detection, saved certificates
+and timeout retries use the staging folder associated with the checkpoint.
+The journal files contain a versioned little-endian record of the layout, owner, pinned
 repository revision, selected software, metadata and completed operations.
 Records are bounded to 64 KiB and checked with CRC32. If a checkpoint write is
 interrupted, the previous valid record remains available. Completed payloads
 are flushed before publishing their checkpoint, and the checkpoint itself is
-closed and flushed before advancing its sequence number. Journals are removed
-after successful cleanup. The CRC checks the checkpoint, not downloaded files;
-payload content hashing remains disabled.
+closed and flushed before advancing its sequence number. PFS metadata is
+synced before the HDD cache flush; log appends also sync PFS before reporting
+that diagnostics have been saved. Journals are removed
+after successful cleanup. The journal CRC covers the checkpoint itself.
 
 Resume verifies the staging owner, actual drive capacity and APA boundary.
-APA Jail also verifies the exFAT offset, size and volume serial. If software
+APA-Jail also verifies the exFAT offset, size and volume serial. If software
 setup completed, PSBBN partition types, extents and sizes must still match.
 Paths in saved launcher metadata must remain inside the permitted repository
-trees. Valid closed downloads are retained; interrupted files are downloaded
-again. Interrupted filesystem population is rebuilt from cached archives,
-while completed population and boot stages can be skipped. Normal HTTPS trust,
+trees. Resume reuses completed downloads that match the expected file size
+and fetches a fresh copy if a file is missing or has a different size.
+Interrupted filesystem population starts from the beginning. Completed population and boot stages can be skipped. Normal HTTPS trust,
 archive CRC/bounds and final MBR/NVRAM checks remain enabled.
 
 The saved certificate is read before changing network stacks. Fresh installer
@@ -555,12 +685,13 @@ rewrite PSBBN entries or other saved paths referring to the old partition ID.
 The PSBBN DP installer is labeled **Experimental** in its software choice,
 review and installer-log popups. Format/install choice lists use
 only the cursor to indicate focus; initial defaults do not receive check marks.
-The APA Jail software menu offers **No software, format only** and
+The APA-Jail software menu offers **No software, format only** and
 **PSBBN DP, HOSDMenu**, with **EXPERIMENTAL** in the second row's detail column.
 Selecting PSBBN immediately shows the Sony Network Adapter / GameStar warning,
-then defaults the game launcher to **Neutrino (NHDDL)**, listed before OPL.
+then asks for the default PS2 game core: **Neutrino (RiptOPL)**, listed before
+**OPL (RiptOPL)**.
 After the unnumbered compatibility notice, its six numbered dialogs cover
-the game launcher, Music size, Contents size, standalone PS2 Linux, future APA
+the PS2 game core, Music size, Contents size, standalone PS2 Linux, future APA
 reserve and language. The format review and final erase confirmation are
 unnumbered. The Linux dialog
 lists **Do not install PS2 Linux**, then **1 GiB**, **2 GiB**, **4 GiB** and

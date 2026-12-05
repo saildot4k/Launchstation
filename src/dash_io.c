@@ -36,12 +36,12 @@ void dashIoInit(void)
 
 int dashIoBusy(void)
 {
-	return io_waiting;
+	return io_waiting || hddInstallRecoveryFault();
 }
 
 int DashIoBusy(void)
 {
-	return io_waiting || dashWorkerIoBusy() || dashIopParked() ||
+	return dashIoBusy() || dashWorkerIoBusy() || dashIopParked() ||
 	       (io_owner >= 0 && DashIsActive() && !dashGfxCanYield());
 }
 
@@ -89,6 +89,12 @@ static int installerRpcWait(SifRpcClientData_t *cd, u64 started)
 	}
 }
 
+static void cooperativeRpcWait(SifRpcClientData_t *cd)
+{
+	while (SifCheckStatRpc(cd))
+		waitFrame();
+}
+
 int __wrap_sceSifCallRpc(SifRpcClientData_t *cd, int number, int mode,
                        void *send, int send_size, void *receive, int receive_size,
                        SifRpcEndFunc_t complete, void *arg)
@@ -122,7 +128,7 @@ int __wrap_sceSifCallRpc(SifRpcClientData_t *cd, int number, int mode,
 	                            send, send_size, receive, receive_size,
 	                            complete ? complete : rpcComplete, arg);
 	if (result >= 0)
-		while (SifCheckStatRpc(cd)) waitFrame();
+		cooperativeRpcWait(cd);
 	io_waiting--;
 	return result;
 }
@@ -145,7 +151,7 @@ int __wrap_sceSifBindRpc(SifRpcClientData_t *cd, int server, int mode)
 	io_waiting++;
 	result = __real_sceSifBindRpc(cd, server, mode | SIF_RPC_M_NOWAIT);
 	if (result >= 0)
-		while (SifCheckStatRpc(cd)) waitFrame();
+		cooperativeRpcWait(cd);
 	io_waiting--;
 	return result;
 }

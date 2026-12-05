@@ -62,6 +62,10 @@ enum DashIcon {
 	DI_ARCHIVE_CREATE, /* closed package: create save archive */
 	DI_ARCHIVE_EXTRACT, /* open package: extract/install archive */
 	DI_SHOW,    /* open eye for showing hidden items */
+	DI_BOOT_FLAG,
+	DI_BOOT_FLAG_ENABLED,
+	DI_CDVD_RIPPER,
+	DI_INJECT_APA_HEADER,
 	DI_CUT,     /* first small icon in the atlas margin, after the grid icons */
 	DI_COPY,
 	DI_PASTE_RENAME, /* pencil with a small upper-right plus */

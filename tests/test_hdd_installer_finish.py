@@ -6,7 +6,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / 'src/hdd_format_ps2.c').read_text()
 zero = source[source.index('static int zeroDisk('):source.index('static int flushDisk(')]
-function = zero + source[source.index('int hddInstallFinish('):]
+function = zero + source[source.index('static int mbrPointerMatches('):]
 code = r'''
 #include <assert.h>
 #include <errno.h>
@@ -25,18 +25,22 @@ typedef struct { uint32_t start, size; } hddSetOsdMBR_t;
 #define HF_ZERO 5
 #define HF_INSTALL_BEGIN 6
 static struct { uint32_t sectors, write_limit; } packet;
-static unsigned char payload[66048], disk[66048], header[1024];
+static unsigned char payload[66048], disk[66048], alternate[66048], header[1024];
 static unsigned offset, activated, recovered, populated, flushed, reads, writes;
 static unsigned zeroed, zero_calls;
 static int zero_error;
 static int session, begun, finished, bad_read, bad_flush, bad_limit, populate_error;
+static int mbr_open, mbr_opens;
+static int fail_pointer_read, fail_payload_read, fail_pointer_write;
 static HddFormatPlan plan;
-static int genOpen(const char *name, int mode) { assert(name && mode == FIO_O_RDONLY); offset = 0; return 9; }
+static int genOpen(const char *name, int mode) {
+    assert(name && mode == FIO_O_RDONLY && !mbr_open); mbr_open = 1; mbr_opens++; offset = 0; return 9;
+}
 static s64 genLseek(int fd, int pos, int whence) { assert(fd == 9 && pos == 0); if(whence == SEEK_END) return sizeof(payload); offset = 0; return 0; }
 static int genRead(int fd, void *buf, unsigned n) {
-    assert(fd == 9); if(n > 37) n = 37; assert(offset + n <= sizeof(payload)); memcpy(buf, payload + offset, n); offset += n; return n;
+    assert(fd == 9 && mbr_open); if(n > 37) n = 37; assert(offset + n <= sizeof(payload)); memcpy(buf, payload + offset, n); offset += n; return n;
 }
-static int genClose(int fd) { assert(fd == 9); return 0; }
+static int genClose(int fd) { assert(fd == 9 && mbr_open); mbr_open = 0; return 0; }
 static int call(int cmd, uint32_t lba, unsigned count, unsigned send, unsigned receive) {
     assert(send == 64 && receive == 64);
     if(cmd == HF_ZERO) { assert(count && count <= 2048); zero_calls++; if(zero_error) return -EIO; zeroed += count; return 0; }
@@ -47,15 +51,20 @@ static int call(int cmd, uint32_t lba, unsigned count, unsigned send, unsigned r
 }
 static int readDisk(void *ctx, uint32_t lba, unsigned count, void *data) {
     (void)ctx; assert(session); reads++;
-    if(lba == 0) { assert(count == 2); memcpy(data, header, 1024); return 0; }
-    assert(lba >= 8192 && (lba - 8192 + count) * 512 <= sizeof(disk));
-    memcpy(data, disk + (lba - 8192) * 512, count * 512);
+    if(lba == 0) { assert(count == 2); if(fail_pointer_read) return -EIO; memcpy(data, header, 1024); return 0; }
+    uint32_t base = lba >= 10240 ? 10240 : 8192;
+    assert(lba >= base && (lba - base + count) * 512 <= sizeof(disk));
+    if(fail_payload_read) return -EIO;
+    memcpy(data, (base == 8192 ? disk : alternate) + (lba - base) * 512, count * 512);
     if(bad_read) ((char *)data)[0] ^= 1;
     return 0;
 }
 static int writeDisk(void *ctx, uint32_t lba, unsigned count, const void *data) {
-    (void)ctx; assert(session && !activated && lba >= 8192 && (lba - 8192 + count) * 512 <= sizeof(disk)); writes++;
-    memcpy(disk + (lba - 8192) * 512, data, count * 512); return 0;
+    (void)ctx;
+    uint32_t base = lba >= 10240 ? 10240 : 8192;
+    assert(session && !activated && lba >= base && (lba - base + count) * 512 <= sizeof(disk));
+    writes++;
+    memcpy((base == 8192 ? disk : alternate) + (lba - base) * 512, data, count * 512); return 0;
 }
 
 static int flushDisk(void *ctx) { (void)ctx; assert(session); flushed++; return bad_flush ? -EIO : 0; }
@@ -69,11 +78,17 @@ int hddApaLimit(HddFsReadSector read, void *ctx, uint32_t total, uint32_t *limit
 static int fileXioDevctl(const char *path, int cmd, const void *data, unsigned size, void *out, unsigned outsize) {
     const hddSetOsdMBR_t *info = data;
     assert(!strcmp(path,"hdd0:") && cmd == HDIOC_SETOSDMBR && size == sizeof(*info) && !out && !outsize);
-    assert(flushed && writes && !memcmp(disk,payload,sizeof(disk)));
-    memcpy(header + 304,&info->start,4); memcpy(header + 308,&info->size,4); activated++; return 0;
+    assert(flushed && writes && !memcmp(info->start == 8192 ? disk : alternate,payload,sizeof(disk)));
+    activated++;
+    if(!fail_pointer_write){memcpy(header + 304,&info->start,4); memcpy(header + 308,&info->size,4);}
+    return 0;
 }
 int hddFormatRecovery(const HddFormatPlan *p, const HddFormatIo *io) { assert(p == &plan && io && session); recovered++; return 0; }
-static int populate(void *ctx, const HddFormatIo *io) { assert(ctx == &plan && io && !activated && !writes && session); populated++; return populate_error; }
+static int populate(void *ctx, const HddFormatIo *io) {
+    assert(ctx == &plan && io && mbr_open && !activated && !writes && session);
+    populated++;
+    return populate_error;
+}
 '''
 code += r'''
 
@@ -88,11 +103,19 @@ void hddInstallPhase(unsigned phase) { assert(phase==HDD_INSTALL_PHASE_FINISH&&!
 code += function
 code += r'''
 static void clear(void) {
-    memset(header,0,sizeof(header)); memset(disk,0,sizeof(disk)); memset(payload,0x5a,sizeof(payload));
+    memset(header,0,sizeof(header)); memset(disk,0,sizeof(disk)); memset(alternate,0,sizeof(alternate)); memset(payload,0x5a,sizeof(payload));
     memcpy(payload,"\x01\x00\x00\x04",4);
     offset=activated=recovered=populated=flushed=reads=writes=0;
     session=begun=finished=bad_read=bad_flush=bad_limit=populate_error=0;
+    fail_pointer_read=fail_payload_read=fail_pointer_write=0;
+    assert(!mbr_open);
+    mbr_opens=0;
     assert(hddFormatPlan(&plan,HDD_FORMAT_APA_JAIL,100u*1024*2048,8192,1)==0);
+}
+static void existingBootPayload(void) {
+    const uint32_t lba=8192, sectors=sizeof(payload)/512;
+    memcpy(header+304,&lba,4);memcpy(header+308,&sectors,4);
+    memcpy(disk,payload,sizeof(disk));
 }
 int main(void) {
     int started = 8;
@@ -100,7 +123,21 @@ int main(void) {
     zero_error=1; assert(zeroDisk(NULL,100,5000)==-EIO && zero_calls==4 && zeroed==5000);
     zero_error=0;
     clear(); assert(hddInstallFinish(&plan,"mbr",&started,populate,&plan)==0);
-    assert(started && begun==1 && finished==1 && activated==1 && recovered==1 && populated==1 && !session);
+    assert(started && begun==1 && finished==1 && activated==1 && recovered==1 && populated==1 && mbr_opens==1 && !session);
+    clear(); existingBootPayload();
+    assert(hddInstallFinish(&plan,"mbr",&started,populate,&plan)==0);
+    assert(started&&populated==1&&reads==4&&!writes&&!activated&&recovered==1&&finished==1);
+    clear(); existingBootPayload();disk[sizeof(disk)-1]^=1;
+    assert(hddInstallFinish(&plan,"mbr",&started,NULL,NULL)==0);
+    assert(started&&writes==1&&activated==1&&recovered==1&&finished==1&&!memcmp(disk,payload,sizeof(disk)));
+    clear(); existingBootPayload();memset(header+308,0,4);
+    assert(hddInstallFinish(&plan,"mbr",&started,NULL,NULL)==0&&writes==3&&activated==1);
+    clear(); existingBootPayload();fail_pointer_read=1;
+    assert(hddInstallFinish(&plan,"mbr",&started,NULL,NULL)==-EIO&&!writes&&!activated&&!recovered&&finished==1);
+    clear(); existingBootPayload();fail_payload_read=1;
+    assert(hddInstallFinish(&plan,"mbr",&started,NULL,NULL)==-EIO&&!writes&&!activated&&!recovered&&finished==1);
+    clear(); fail_pointer_write=1;
+    assert(hddInstallFinish(&plan,"mbr",&started,NULL,NULL)==-EIO&&activated==1&&!recovered&&finished==1);
     clear(); populate_error=-EIO; assert(hddInstallFinish(&plan,"mbr",&started,populate,&plan)==-EIO);
     assert(started && populated==1 && !writes && !activated && !recovered && finished==1);
     clear(); bad_read=1; assert(hddInstallFinish(&plan,"mbr",&started,NULL,NULL)==-EIO);
@@ -117,7 +154,14 @@ int main(void) {
     assert(started && !writes && !activated && recovered==1 && finished==1);
     clear(); assert(hddFormatPlan(&plan,HDD_FORMAT_APA,100u*1024*2048,0,1)==0);
     assert(hddInstallFinish(&plan,"mbr",&started,NULL,NULL)==0 && activated==1 && !recovered && begun==1 && finished==1);
-    puts("PASS: software before MBR, short reads, readback/flush checks, failed population never activates boot, recovery refresh and session cleanup");
+    clear(); existingBootPayload();
+    uint32_t span = 262144, active;
+    memcpy(header + 68, &span, 4);
+    disk[0] = 0xa5;
+    assert(hddInstallFinishExisting(&plan,"mbr",&started,NULL,NULL)==0);
+    memcpy(&active, header + 304, 4);
+    assert(active==10240 && disk[0]==0xa5 && !memcmp(alternate,payload,sizeof(payload)) && !recovered);
+    puts("PASS: verify and skip active MBR, repair changed payload or pointer, readback checks, software before activation and recovery refresh");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='hdd-installer-finish-') as temp:

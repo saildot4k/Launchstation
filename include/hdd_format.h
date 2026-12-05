@@ -41,12 +41,21 @@ int hddApaCanAllocate(HddFsReadSector read, void *context, uint32_t sectors, uin
 int hddCheckAllocation(uint32_t sectors);
 int hddGetApaCapacity(uint32_t *sectors);
 int hddFormatLoad(void);
+const char *hddFormatRawStage(void);
 int hddFormatDisk(const HddFormatPlan *plan, int *started);
+/* The installer can restart the raw session while retaining its EE state. */
+typedef int (*HddInstallPopulate)(void *, const HddFormatIo *);
 /* Commit a downloaded MBR only after its files/configs have been installed.
  * Also refresh A2 recovery metadata after new partitions. An optional populate
  * callback runs inside the raw session before activation. NULL mbr skips boot
  * activation. The UI reloads the IOP when started is set. */
 int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
-                     int (*populate)(void *, const HddFormatIo *), void *context);
+                     HddInstallPopulate populate, void *context);
+
+/* Validate the on-disk A2 and exFAT geometry before an in-place update. */
+int hddInstallUpdateDisk(HddFormatPlan *plan);
+int hddInstallUpdateMbrPresent(void);
+int hddInstallFinishExisting(const HddFormatPlan *plan, const char *mbr, int *started,
+                             HddInstallPopulate populate, void *context);
 
 #endif

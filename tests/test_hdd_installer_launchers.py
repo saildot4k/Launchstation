@@ -25,10 +25,13 @@ code = r'''
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "hdd_install.h"
 #include "https_client.h"
@@ -39,11 +42,16 @@ code = r'''
 #define FIO_O_CREAT O_CREAT
 #define FIO_O_EXCL O_EXCL
 #define FIO_O_TRUNC O_TRUNC
+#define FIO_S_ISREG S_ISREG
 typedef int64_t s64;
 typedef uint64_t u64;
-static const char *work, *failure;
+typedef struct { unsigned mode; } iox_stat_t;
+static const char *work, *failure, *stage;
 static unsigned requests, downloads, read_bytes;
+static int migration;
 static uint64_t overall_bytes, overall_total;
+int httpsFailureRetryable(void){return 0;}
+static void DelayThread(int us){(void)us;assert(0);}
 int hddInstallResumeSave(HddInstall *in){assert(in);return 0;}
 void hddInstallLog(const char *fmt, ...) { assert(fmt); }
 void hddInstallLogFlush(HddInstall *in) { assert(in); }
@@ -51,9 +59,39 @@ void httpsSetCaBundle(const unsigned char *data,unsigned size) { (void)data;(voi
 void hddInstallStatus(const char *s, int done, int total) { assert(s && done >= 0 && total >= 0); }
 void hddInstallProgress(const char *s, int done, int total) { hddInstallStatus(s,done,total); }
 void hddInstallOverall(uint64_t done,uint64_t total) { assert(total&&done>=overall_bytes&&done<=total);overall_bytes=done;overall_total=total; }
-static int genOpen(const char *p, int mode) {
-    char path[2048]; assert(!strncmp(p,"ata0:/stage/",12));
-    snprintf(path,sizeof(path),"%s/stage/%s",work,p+12); return open(path,mode,0600);
+static void mapStage(const char *p,char *path,size_t capacity){
+ size_t length=strlen(stage);
+ assert(!strncmp(p,stage,length)&&(p[length]=='/'||!p[length]));
+ int n=snprintf(path,capacity,"%s/stage%s",work,p+length);
+ assert(n>=0&&(size_t)n<capacity);
+}
+static int genOpen(const char *p,int mode){
+ char path[2048];mapStage(p,path,sizeof(path));
+ int fd=open(path,mode,0600);return fd<0?-errno:fd;
+}
+static int genGetStat(const char *p,iox_stat_t *out){
+ char path[2048];struct stat st;mapStage(p,path,sizeof(path));
+ if(stat(path,&st)<0)return -errno;
+ out->mode=st.st_mode;return 0;
+}
+static int makeDirectory(const char *p,int visible){
+ char path[2048];struct stat st;assert(!visible);
+ if(!strcmp(failure,"mkdir"))return -EIO;
+ mapStage(p,path,sizeof(path));
+ if(!mkdir(path,0700))return 0;
+ return errno==EEXIST&&!stat(path,&st)&&S_ISDIR(st.st_mode)?0:-EIO;
+}
+static int genRemove(char *p){
+ char path[2048];mapStage(p,path,sizeof(path));
+ if(!unlink(path))return 0;
+ /* ATA passes through FatFs FR_NO_FILE for a missing file. */
+ return !strncmp(p,"ata0:",5)&&errno==ENOENT?-4:-errno;
+}
+static int fileXioRename(const char *from,const char *to){
+ char a[2048],b[2048];
+ if(migration&&!strcmp(failure,"legacy-rename"))return -EIO;
+ mapStage(from,a,sizeof(a));mapStage(to,b,sizeof(b));
+ return rename(a,b)<0?-errno:0;
 }
 static int genRead(int fd, void *data, unsigned n) { int r=read(fd,data,n > 97 ? 97 : n);if(r>0)read_bytes+=r;return r; }
 static int genWrite(int fd, const void *data, unsigned n) { return write(fd,data,n > 31 ? 31 : n); }
@@ -69,18 +107,18 @@ int httpsRequest(const char *method,const char *host,const char *url,const char 
     const char *begin=strstr(url,"/contents/"),*end=strchr(url,'?');char path[2048];int n;
     (void)error;(void)error_size;
     assert(!strcmp(method,"GET")&&!strcmp(host,"api.github.com")&&headers&&!body&&!body_size&&ca&&begin&&end);
-    assert(!strcmp(end,"?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));requests++;
+    assert(!strcmp(end,"?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));assert(!strstr(url,"scripts/licenses"));requests++;
     if(!strcmp(failure,"request"))return -EIO;
     begin+=10;n=end-begin;snprintf(path,sizeof(path),"%s/api/%.*s.json",work,n,begin);
     response->body=load(path,&response->body_len);response->status=response->body?200:404;return 0;
 }
 void httpsResponseFree(HttpsResponse *r) { free(r->body);memset(r,0,sizeof(*r)); }
-int httpsDownloadFd(const char *url,int fd,const char *ca,int maximum,int *size,unsigned char digest[32],
-                    HttpsProgressCallback progress,void *context,char *error,int error_size) {
+int httpsDownloadFdControlled(const char *url,int fd,const char *ca,int maximum,int *size,unsigned char digest[32],
+                              HttpsProgressCallback progress,void *context,HttpsDownloadControl control,char *error,int error_size) {
     const char prefix[]="https://raw.githubusercontent.com/" HDD_INSTALL_REPOSITORY "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/";
     char path[2048];unsigned char buffer[71];FILE*f;size_t n;
     assert(!strncmp(url,prefix,sizeof(prefix)-1)&&ca&&maximum>0&&!digest&&progress);(void)error;(void)error_size;
-    downloads++;*size=0;
+    downloads++;*size=0;assert(control&&control(context)==0);
     if(!strcmp(failure,"write"))return -EIO;
     if(!strncmp(failure,"resume",6)&&downloads==3){
         assert(genWrite(fd,"unfinished",10)==10);hddInstallRecoveryObserve(-502);return -502;
@@ -95,34 +133,83 @@ int httpsDownloadFd(const char *url,int fd,const char *ca,int maximum,int *size,
 '''
 start = native.index("static const char *const launcher_required[]")
 code += native[start:native.index("static int launcherManifest(", start)]
-for signature in ("static int pathJoin(", "static int readAll(", "static int closeResult(",
-                  "static int checkFileSize(", "static void launcherStageName(", "static int findLauncher(",
+for signature in ("static int pathJoin(", "static int readAll(", "static int closeResult(", "static int outputExists(",
+                  "static int checkFileSize(", "static int launcherLicense(", "static int launcherStageName(", "static void legacyLauncherStageName(", "static int makeParents(char *path)\n{", "static int findLauncher(",
                   "static const char *launcherIcon(", "static const char *launcherArt(", "static int launcherManifest(", "static int checkLaunchers("):
     code += function(signature)
 start = native.index("typedef struct { const char *name;")
 end = native.index("static void installerHttpsStatus(", start)
-code += native[start:end]
+# Capacity preflight has its own storage tests; this facade exercises downloads.
+section = native[start:end]
+section = section.replace(function("static int stageSpace(").rstrip(), "")
+code += section
 code += r'''
 int main(int argc,char **argv) {
-    HddInstall in={.flags=7,.jail=1};const char *phase="metadata";int ret;
+    HddInstall in={.flags=7,.jail=1,.owned=1};const char *phase="metadata";int ret;
     assert(argc==4);work=argv[1];failure=argv[2];in.game_launcher=atoi(argv[3]);
-    strcpy(in.stage,"ata0:/stage");strcpy(in.ca_path,"fixture.pem");memset(in.commit,'a',40);
+    in.stage_on_ata=!strcmp(failure,"legacy-ata");
+    stage=in.stage_on_ata?"ata0:/tmp":"pfs2:/stage";
+    strcpy(in.stage,stage);strcpy(in.ca_path,"fixture.pem");memset(in.commit,'a',40);
     ret=launcherMetadata(&in);
+    if(ret>=0)ret=prepareLauncherStage(&in);
     if(!strncmp(failure,"resume",6))hddInstallRecoveryBegin();
     if(ret>=0)ret=downloadLaunchers(&in,&phase,0,downloadBytes(&in));
     int resuming=!strncmp(failure,"resume",6), corrupt_cache=!strcmp(failure,"resume-corrupt");
     if(resuming){
         assert(ret==-502&&in.downloaded_launchers==2&&hddInstallRecoveryFault()==-502);
         hddInstallRecoveryEnd();in.recovery_attempts=1;in.owned=1;overall_bytes=0;
-        if(corrupt_cache){int fd=genOpen("ata0:/stage/launcher-000.bin",FIO_O_WRONLY|FIO_O_TRUNC);assert(fd>=0);close(fd);}
+        if(corrupt_cache){int fd=genOpen(in.game_launcher>=HDD_GAME_RIPTOPL?"pfs2:/stage/OPL/version.txt":"pfs2:/stage/OPL/OPNPS2LD.ELF",FIO_O_WRONLY|FIO_O_TRUNC);assert(fd>=0);close(fd);}
         unsigned saved_requests=requests;
         hddInstallRecoveryBegin();ret=downloadLaunchers(&in,&phase,0,downloadBytes(&in));
         assert(!hddInstallRecoveryFault()&&requests==saved_requests&&in.downloaded_launchers==in.launcher_count);
         hddInstallRecoveryEnd();
     }
-    assert((ret==0)==(!strcmp(failure,"ok")||!strcmp(failure,"hash-ignored")||resuming));
-    unsigned nonempty=0;for(unsigned i=0;i<in.launcher_count;i++)nonempty+=!!in.launcher_files[i].size;
-    if(!ret){assert(in.launcher_count>=15&&downloads==nonempty+resuming+2*corrupt_cache&&requests>=8&&read_bytes==3*52);
+    int legacy=!strncmp(failure,"legacy",6);
+    if(legacy){
+        assert(!ret);unsigned before=downloads;
+        for(unsigned i=0;i<in.launcher_count;i++){
+            char name[192],from[1200],to[1200];assert(!launcherStageName(in.launcher_files[i].path,name));
+            snprintf(from,sizeof(from),"%s/%s",stage,name);snprintf(to,sizeof(to),"%s/launcher-%03u.bin",stage,i);
+            assert(!fileXioRename(from,to));
+        }
+        if(in.stage_on_ata||!strcmp(failure,"legacy-partial")){
+            char target[1200];
+            snprintf(target,sizeof(target),"%s/OPL/%s",stage,in.game_launcher>=HDD_GAME_RIPTOPL?"RIPTOPL-RA-UNPAKT.ELF":"OPNPS2LD.ELF");
+            int fd=genOpen(target,FIO_O_WRONLY|FIO_O_CREAT);assert(fd>=0);assert(write(fd,"partial",7)==7);close(fd);
+        }
+        in.resumed=1;migration=1;ret=prepareLauncherStage(&in);
+        if(!strcmp(failure,"legacy-rename")){assert(ret==-EIO);free(in.launcher_files);return 0;}
+        assert(!ret);overall_bytes=0;
+        ret=downloadLaunchers(&in,&phase,0,downloadBytes(&in));assert(!ret&&downloads==before);
+        for(unsigned i=0;i<in.launcher_count;i++){
+            char old[64];snprintf(old,sizeof(old),"%s/launcher-%03u.bin",stage,i);assert(genOpen(old,FIO_O_RDONLY)<0);
+        }
+    }
+    int saved=!strncmp(failure,"saved-manifest",14),saved_partial=!strcmp(failure,"saved-manifest-partial");
+    if(saved){
+        assert(!ret&&in.launcher_count+1<HDD_INSTALL_LAUNCHER_FILES);
+        /* An old checkpoint can interleave a missing license with its runtimes.
+         * Preserve the remaining entries' indices and completed-file count. */
+        memmove(in.launcher_files+2,in.launcher_files+1,(in.launcher_count-1)*sizeof(*in.launcher_files));
+        memset(in.launcher_files+1,0,sizeof(*in.launcher_files));
+        strcpy(in.launcher_files[1].path,"scripts/licenses/EMBER-LICENSE-BETA.txt");
+        in.launcher_files[1].size=4096;in.launcher_count++;in.downloaded_launchers++;in.resumed=1;
+        if(saved_partial){
+            in.downloaded_launchers=1;
+            for(unsigned i=2;i<in.launcher_count;i++){
+                char name[192],path[1200];assert(!launcherStageName(in.launcher_files[i].path,name));
+                snprintf(path,sizeof(path),"pfs2:/stage/%s",name);assert(!genRemove(path));
+            }
+        }
+        unsigned before=downloads;overall_bytes=0;
+        assert(!prepareLauncherStage(&in));
+        ret=downloadLaunchers(&in,&phase,0,downloadBytes(&in));
+        assert(!ret&&in.downloaded_launchers==in.launcher_count);
+        if(!saved_partial)assert(downloads==before);
+    }
+    assert((ret==0)==(!strcmp(failure,"ok")||!strcmp(failure,"hash-ignored")||resuming||legacy||saved));
+    unsigned nonempty=0;for(unsigned i=0;i<in.launcher_count;i++)nonempty+=!launcherLicense(in.launcher_files[i].path)&&!!in.launcher_files[i].size;
+    if(!ret){assert(in.launcher_count>=12&&downloads==nonempty+resuming+2*corrupt_cache+saved_partial*(nonempty-1)&&requests>=8&&read_bytes==((legacy||saved)?6u:3u)*52);
              assert(overall_bytes==downloadBytes(&in)&&overall_total==overall_bytes);
              assert(findLauncher(&in,launcherIcon(&in))>=0&&findLauncher(&in,launcherArt(&in))>=0);}
     free(in.launcher_files);return 0;
@@ -147,11 +234,18 @@ with tempfile.TemporaryDirectory(prefix="hdd-installer-launchers-") as directory
              **{f"scripts/licenses/{name}": b"license" for name in ("OPL", "nhddl", "neutrino")},
              **{f"icons/{kind}/APP_{app}{suffix}": b"icon" for app in ("OPL", "NHDDL")
                 for kind, suffix in (("art", ".png"), ("ico", "_LST.ico"))}}
-    for choice in (0, 1):
-        for failure in ("ok", "hash-ignored", "resume", "resume-corrupt", "truncated", "request", "write", "missing", "duplicate", "symlink", "traversal", "oversize", "file-limit", "directory-limit"):
+    modern = {key:data for key,data in files.items() if not any(x in key for x in ('NHDDL','OPNPS2LD','scripts/licenses/','icons/'))}
+    modern.update({"scripts/assets/OPL/RIPTOPL-RA-UNPAKT.ELF":bytes(elf), "scripts/assets/Ember/ember.elf":bytes(elf),
+                   "scripts/assets/Ember/version.txt":b"0.8",
+                   **{f"scripts/licenses/{name}":b"license" for name in ("RiptOPL.txt","neutrino.txt","EMBER-LICENSE-BETA.txt")},
+                   "icons/art/APP_RIPTOPL.png":b"art", "icons/ico/APP_RIPTOPL_LST.ico":b"icon"})
+    legacy_files=files
+    for choice in (0, 1, 2, 3):
+        files = modern if choice>=2 else legacy_files
+        for failure in ("ok", "hash-ignored", "resume", "resume-corrupt", "truncated", "request", "write", "missing", "duplicate", "symlink", "traversal", "oversize", "file-limit", "directory-limit", "mkdir", "legacy", "legacy-ata", "legacy-partial", "legacy-rename", "saved-manifest", "saved-manifest-partial"):
             work = d / f"{choice}-{failure}"
             (work / "stage").mkdir(parents=True)
-            listings = {path: [] for path in ("scripts/assets/OPL", "scripts/assets/NHDDL", "scripts/assets/neutrino", "icons/art", "icons/ico", "scripts/licenses")}
+            listings = {path: [] for path in ("scripts/assets/OPL", "scripts/assets/Ember" if choice>=2 else "scripts/assets/NHDDL", "scripts/assets/neutrino", "icons/art", "icons/ico", "scripts/licenses")}
             def ensure_directory(parent):
                 if parent in listings:
                     return
@@ -184,6 +278,23 @@ with tempfile.TemporaryDirectory(prefix="hdd-installer-launchers-") as directory
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(json.dumps(entries))
             subprocess.run([str(d / "test"), str(work), failure, str(choice)], check=True, timeout=10)
+            if failure in ('ok', 'hash-ignored', 'resume', 'resume-corrupt', 'legacy', 'legacy-ata', 'legacy-partial', 'saved-manifest', 'saved-manifest-partial'):
+                assert not list((work / 'stage').glob('launcher-*.bin'))
+                assert not (work/'stage/Licenses').exists()
+                for remote, payload in files.items():
+                    if remote.startswith('scripts/licenses/'):
+                        continue
+                    if remote.startswith('icons/') and f'APP_{"RIPTOPL" if choice>=2 else "NHDDL" if choice else "OPL"}' not in remote:
+                        continue
+                    if remote.startswith('scripts/assets/'):
+                        relative = remote[len('scripts/assets/'):]
+                        if relative.startswith('neutrino/'):
+                            relative = 'Neutrino/' + relative[len('neutrino/'):]
+                    elif remote.startswith('scripts/licenses/'):
+                        relative = 'Licenses/' + remote[len('scripts/licenses/'):]
+                    else:
+                        relative = 'Icons/' + remote[len('icons/'):]
+                    assert (work / 'stage' / relative).read_bytes() == payload
     print("PASS: pinned launcher discovery, both defaults, size/header checks without content hashing, short I/O, download errors and bounded/restricted metadata")
     # Run the actual PATINFO writer, including the optional NHDDL argument,
     # against a raw-write facade that only inspects memory.
@@ -236,6 +347,9 @@ int main(void){
  char large[600];memset(large,'a',599);large[599]=0;
  assert(InjectHddAppLauncherWithArg("PP.LAUNCHER",elf,"NHDDL","ICON",4,large)==-ENAMETOOLONG&&writes==2);
  write_error=-EIO;assert(InjectHddAppLauncher("PP.LAUNCHER",elf,"NHDDL","ICON",4)==-EIO&&writes==3&&flushes==2);
+ write_error=0;
+ expected="BOOT2 = PATINFO\nHDDUNITPOWER = NICHDD\npath = hdd0:__common:pfs:/APPS/APP_WLE-R3Z/WLE-R3Z.ELF\n";
+ assert(!InjectHddAppLauncher("PP.LAUNCHER","hdd0:__common:pfs:/APPS/APP_WLE-R3Z/WLE-R3Z.ELF","wLaunchELF-R3Z","ICON",4)&&writes==4&&flushes==3);
  puts("PASS: production PATINFO includes the NHDDL ATA argument, preserves icon metadata and rejects invalid/oversized arguments and raw-write failures");
 }
 '''

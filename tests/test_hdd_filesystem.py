@@ -202,8 +202,8 @@ with tempfile.TemporaryDirectory(prefix="hdd-filesystem-") as directory:
     for _ in range(500):
         data = bytearray(random.randbytes(512)); data[510:] = b"\x55\xaa"
         assert probe({0: data})[1] == 0
-    for fmt, name in ((APA, b"APA"), (APA | EXFAT, b"APA Jail (APA + exFAT)"),
-                      (APA | FAT32, b"APA Jail (APA + FAT32)"), (APA | EXFAT | FAT32, b"APA Jail (APA + exFAT / FAT32)"),
+    for fmt, name in ((APA, b"APA"), (APA | EXFAT, b"APA-Jail (APA + exFAT)"),
+                      (APA | FAT32, b"APA-Jail (APA + FAT32)"), (APA | EXFAT | FAT32, b"APA-Jail (APA + exFAT / FAT32)"),
                       (EXFAT, b"exFAT"), (FAT32, b"FAT32"),
                       (EXFAT | FAT32, b"exFAT / FAT32"), (0, b"Unknown")):
         assert lib.hddFilesystemName(fmt) == name

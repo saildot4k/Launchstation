@@ -154,6 +154,12 @@ static int parseEmberGamePath(const char *path,
 	return 1;
 }
 
+int resolveEmberGameLayout(const char *path, char *umbrella, size_t umbrella_size,
+                           char *game_name, size_t game_name_size)
+{
+    return parseEmberGamePath(path, umbrella, umbrella_size, game_name, game_name_size);
+}
+
 int IsEmberGamePath(const char *path)
 {
 	char umbrella[MAX_PATH];

@@ -14,7 +14,7 @@
 #define MAX_GZIP_BLOCKS (12u + 1024u)
 
 static const char recovery_note[] =
-    "Launchstation APA Jail A2 recovery\n"
+    "Launchstation APA-Jail A2 recovery\n"
     "apa_index.gz: gzip backup of the first 128 MiB, including the APA root header.\n"
     "gpt_2nd.bin: raw backup of the final 33 sectors after removal of stale GPT metadata.\n"
     "These are creation-time snapshots, not backups of later partition changes.\n"

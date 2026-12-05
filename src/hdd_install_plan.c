@@ -24,7 +24,7 @@ const char *hddInstallAssetPath(unsigned asset) { return asset < HDD_INSTALL_ASS
 const char *hddInstallAssetName(unsigned asset) { return asset < HDD_INSTALL_ASSETS ? names[asset] : NULL; }
 int hddInstallNeedsAsset(unsigned flags, unsigned asset)
 {
-    if (asset >= HDD_INSTALL_ASSETS) return 0;
+    if (asset >= HDD_INSTALL_ASSETS || asset == HI_HOSD_VERSION) return 0;
     if (asset == HI_CHANNELS || asset == HI_KERNEL_JPN) return 0;
     if (asset >= HI_PS2LINUX) return !!(flags & HDD_INSTALL_PS2LINUX);
     if (asset == HI_EXTRAS && (flags & HDD_INSTALL_PSBBN)) return 0;
@@ -34,8 +34,10 @@ int hddInstallNeedsAsset(unsigned flags, unsigned asset)
 }
 int hddInstallSelectedAsset(const HddInstall *in, unsigned asset)
 {
+    if (asset == HI_HOSD_VERSION) return (in->flags & HDD_INSTALL_HOSD) && in->sizes[asset];
     if (asset == HI_CHANNELS || asset == HI_KERNEL_JPN)
         return (in->flags & HDD_INSTALL_PSBBN) && !strcmp(in->language.code, "jpn");
+    if (asset == HI_EXTRAS && (in->flags & HDD_INSTALL_PSBBN) && in->game_launcher >= HDD_GAME_RIPTOPL) return 1;
     return hddInstallNeedsAsset(in->flags, asset);
 }
 
@@ -87,6 +89,51 @@ int hddInstallArchiveItem(const char *script, char item[96])
     memcpy(item, p, n); item[n] = 0; return 1;
 }
 
+/* The optional Linux rootfs is named by Extras.sh's download command. */
+int hddInstallLinuxArchiveItem(const char *script, char item[96])
+{
+    static const char function[] = "download_linux() {";
+    static const char command[] = "if axel ";
+    static const char prefix[] = "https://archive.org/download/";
+    static const char asset[] = "/PS2Linux.tar.gz";
+    const char *line = script, *end;
+    size_t length = 0;
+    char found[96];
+
+    if (!line) return 0;
+    if (strncmp(line, function, sizeof(function) - 1)) {
+        line = strstr(line, "\ndownload_linux() {");
+        if (!line) return 0;
+        line++;
+    }
+    line = strchr(line, '\n');
+    if (!line || !(end = strstr(line, "\n}"))) return 0;
+    while (++line < end) {
+        const char *next = strchr(line, '\n');
+        while (*line == ' ' || *line == '\t') line++;
+        if (!strncmp(line, command, sizeof(command) - 1)) {
+            const char *p = strstr(line, prefix), *slash;
+            if (!p || p <= line || p >= next || !strchr(" \t\"'", p[-1])) return 0;
+            p += sizeof(prefix) - 1;
+            slash = strchr(p, '/');
+            if (!slash || slash >= next || strncmp(slash, asset, sizeof(asset) - 1) ||
+                !strchr(" \t\r\n\"'", slash[sizeof(asset) - 1])) return 0;
+            size_t n = slash - p;
+            if (!n || n >= sizeof(found) || p[0] == '.') return 0;
+            for (size_t i = 0; i < n; i++)
+                if (!isalnum((unsigned char)p[i]) && p[i] != '-' && p[i] != '_' && p[i] != '.') return 0;
+            if (length && (n != length || memcmp(found, p, n))) return 0;
+            memcpy(found, p, n);
+            length = n;
+        }
+        line = next;
+    }
+    if (!length) return 0;
+    memcpy(item, found, length);
+    item[length] = 0;
+    return 1;
+}
+
 unsigned hddInstallPartitionMb(const HddInstall *in, unsigned index)
 {
     static const unsigned fixed[] = {512, 128, 512, 512, 128, 256, 2048};
@@ -99,21 +146,26 @@ unsigned hddInstallPartitionMb(const HddInstall *in, unsigned index)
 int hddInstallRequiredMb(const HddInstall *in, unsigned base)
 {
     struct { unsigned start, size; } free_blocks[128];
-    unsigned sizes[14], count = 0, free_count = 0, end = base;
+    unsigned sizes[15], count = 0, free_count = 0, end = base;
     if (!in || !base || base > 131072 || base % 128 || in->reserved_mb % 128) return -EINVAL;
     if ((in->flags & HDD_INSTALL_PS2LINUX) && (!in->jail || !(in->flags & HDD_INSTALL_PSBBN))) return -EINVAL;
-    if (!(in->flags & HDD_INSTALL_PSBBN)) return in->flags & HDD_INSTALL_APPS ? 256 : 0;
-    if (!in->jail || ((in->flags & HDD_INSTALL_PS2LINUX) && in->linux_home_mb > HDD_INSTALL_HOME_MAX_MB)) return -EINVAL;
-    for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
-        unsigned size = hddInstallPartitionMb(in, i);
-        if (size) sizes[count++] = size;
+    if (in->flags & HDD_INSTALL_PSBBN) {
+        if (!in->jail || ((in->flags & HDD_INSTALL_PS2LINUX) && in->linux_home_mb > HDD_INSTALL_HOME_MAX_MB)) return -EINVAL;
+        for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
+            unsigned size = hddInstallPartitionMb(in, i);
+            if (size) sizes[count++] = size;
+        }
+        sizes[count++] = in->contents_mb ? in->contents_mb : 1024;
     }
-    sizes[count++] = in->contents_mb ? in->contents_mb : 1024;
-    if (in->flags & HDD_INSTALL_APPS) { sizes[count++] = 128; sizes[count++] = 128; }
-    sizes[count++] = 128; /* DP's PP.LAUNCHER, targeting the chosen default. */
+    unsigned standard_count = count;
+    if (in->flags & HDD_INSTALL_APPS) { sizes[count++] = HDD_INSTALL_APP_MB; sizes[count++] = HDD_INSTALL_APP_MB; }
+    if (in->flags & HDD_INSTALL_PSBBN) {
+        sizes[count++] = HDD_INSTALL_APP_MB; /* Game frontend. */
+        if (in->game_launcher >= HDD_GAME_RIPTOPL) sizes[count++] = HDD_INSTALL_APP_MB; /* HOSDMenu shortcut. */
+    }
     for (unsigned i = 0; i < count; i++) {
         unsigned size = sizes[i], best = free_count, start;
-        if (size < 128 || size > 32768 || (size & (size - 1))) return -EINVAL;
+        if (size < (i < standard_count ? 128u : HDD_INSTALL_APP_MB) || size > 32768 || (size & (size - 1))) return -EINVAL;
         for (unsigned j = 0; j < free_count; j++)
             if (free_blocks[j].size >= size && (best == free_count || free_blocks[j].size < free_blocks[best].size ||
                 (free_blocks[j].size == free_blocks[best].size && free_blocks[j].start < free_blocks[best].start))) best = j;
@@ -129,7 +181,7 @@ int hddInstallRequiredMb(const HddInstall *in, unsigned base)
         } else {
             start = (end + size - 1) & ~(size - 1);
             while (end < start) {
-                unsigned gap = 128;
+                unsigned gap = HDD_INSTALL_APP_MB;
                 while (!(end % (gap * 2)) && gap * 2 <= start - end) gap *= 2;
                 free_blocks[free_count].start = end;
                 free_blocks[free_count++].size = gap;
@@ -138,6 +190,8 @@ int hddInstallRequiredMb(const HddInstall *in, unsigned base)
             end = start + size;
         }
     }
+    /* The outer APA-Jail reservation remains aligned to 128 MiB. */
+    if (in->jail) end = (end + 127u) & ~127u;
     if (end > 131072 || in->reserved_mb > 131072 - end) return -ENOSPC;
     return end - base + in->reserved_mb;
 }
@@ -254,24 +308,24 @@ int hddInstallCommit(const char *json, char commit[41])
     return hash && end && string(end, type, sizeof(type)) && !strcmp(type, "commit") &&
         string(hash, commit, 41) && hddInstallHex(commit, 40);
 }
-int hddInstallAssetMetadata(const char *json, const char *name, char hash[41], uint32_t *size)
+int hddInstallAssetMetadata(const char *json, const char *name, uint32_t *size)
 {
     const char *p, *end;
     char found[128], type[16];
     int matches = 0;
-    if (!json || !name || !hash || !size || !(end = skip(json, 0)) || *space(end)) return 0;
+    if (!json || !name || !size || !(end = skip(json, 0)) || *space(end)) return 0;
     p = space(json);
     if (*p++ != '[') return 0;
     p = space(p);
     while (*p != ']') {
-        const char *n = field(p, "name"), *h, *v, *t;
+        const char *n = field(p, "name"), *v, *t;
         if (!n || !string(n, found, sizeof(found))) return 0;
         if (!strcmp(found, name)) {
             unsigned long count;
             char *stop;
-            h = field(p, "sha"); v = field(p, "size"); t = field(p, "type");
-            if (++matches > 1 || !h || !v || !t || !string(t, type, sizeof(type)) || strcmp(type, "file") ||
-                !string(h, hash, 41) || !hddInstallHex(hash, 40) || !isdigit((unsigned char)*v)) return 0;
+            v = field(p, "size"); t = field(p, "type");
+            if (++matches > 1 || !v || !t || !string(t, type, sizeof(type)) || strcmp(type, "file") ||
+                !isdigit((unsigned char)*v)) return 0;
             count = strtoul(v, &stop, 10);
             if (!count || count > 16u * 1024 * 1024 || (*stop != ',' && *stop != '}' && !isspace((unsigned char)*stop))) return 0;
             *size = (uint32_t)count;
@@ -286,7 +340,7 @@ int hddInstallAssetMetadata(const char *json, const char *name, char hash[41], u
     return matches == 1;
 }
 
-int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, const char *, uint32_t, int), void *context)
+int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, uint32_t, int), void *context)
 {
     const char *p, *end;
     unsigned count = 0;
@@ -295,20 +349,20 @@ int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, con
     if (*p++ != '[') return -EINVAL;
     p = space(p);
     while (*p != ']') {
-        char name[128], type[16], hash[41];
-        const char *n = field(p, "name"), *t = field(p, "type"), *h = field(p, "sha"), *v = field(p, "size");
+        char name[128], type[16];
+        const char *n = field(p, "name"), *t = field(p, "type"), *v = field(p, "size");
         char *stop;
         unsigned long bytes;
         int directory, ret;
-        if (++count > 1000 || !n || !t || !h || !v || !string(n, name, sizeof(name)) ||
-            !string(t, type, sizeof(type)) || !string(h, hash, sizeof(hash)) || !hddInstallHex(hash, 40) ||
+        if (++count > 1000 || !n || !t || !v || !string(n, name, sizeof(name)) ||
+            !string(t, type, sizeof(type)) ||
             !*name || !strcmp(name, ".") || !strcmp(name, "..") || !isdigit((unsigned char)*v)) return -EINVAL;
         for (const char *c = name; *c; c++) if ((unsigned char)*c < 32 || strchr("/\\:", *c)) return -EINVAL;
         directory = !strcmp(type, "dir");
         if (!directory && strcmp(type, "file")) return -EINVAL;
         bytes = strtoul(v, &stop, 10);
         if (bytes > 16u * 1024 * 1024 || (*stop != ',' && *stop != '}' && !isspace((unsigned char)*stop))) return -EINVAL;
-        ret = entry(context, name, hash, (uint32_t)bytes, directory);
+        ret = entry(context, name, (uint32_t)bytes, directory);
         if (ret < 0) return ret;
         p = skip(p, 0);
         if (!p) return -EINVAL;
@@ -321,106 +375,168 @@ int hddInstallDirectory(const char *json, int (*entry)(void *, const char *, con
 }
 
 const char *hddInstallGameName(unsigned launcher)
-{ return launcher == HDD_GAME_NEUTRINO ? "Neutrino (NHDDL)" : "Open PS2 Loader"; }
+{ return launcher == HDD_GAME_RIPTOPL_NEUTRINO ? "RiptOPL (Neutrino)" : launcher >= HDD_GAME_RIPTOPL ? HDD_INSTALL_RIPTOPL_TITLE : launcher == HDD_GAME_NEUTRINO ? "Neutrino (NHDDL)" : "Open PS2 Loader"; }
 const char *hddInstallGameElf(unsigned launcher)
-{ return launcher == HDD_GAME_NEUTRINO ? "nhddl.elf" : "OPNPS2LD.ELF"; }
+{ return launcher >= HDD_GAME_RIPTOPL ? "RIPTOPL-RA-UNPAKT.ELF" : launcher == HDD_GAME_NEUTRINO ? "nhddl.elf" : "OPNPS2LD.ELF"; }
+
+int hddInstallHosdShortcut(const HddInstall *in)
+{
+    unsigned assets = 0;
+    if (!(in->flags & HDD_INSTALL_PSBBN) || in->game_launcher < HDD_GAME_RIPTOPL || !in->launcher_files) return 0;
+    for (unsigned i = 0; i < in->launcher_count; i++) {
+        const HddInstallFile *file = &in->launcher_files[i];
+        if (!file->size) continue;
+        if (!strcmp(file->path, HDD_INSTALL_HOSD_ICON)) assets |= 1;
+        if (!strcmp(file->path, HDD_INSTALL_HOSD_ART)) assets |= 2;
+    }
+    return assets == 3;
+}
+
+int hddInstallCircleConfirms(const HddInstall *in)
+{ return !strcmp(in->language.code, "jpn"); }
+
+int hddInstallAppConfig(const HddInstall *in, unsigned app, char *out, size_t capacity)
+{
+    /* Defaults used by PSBBN DP's Game-Installer.sh for the included apps. */
+    static const struct {
+        const char *code, *opl, *r3config, *wle;
+    } languages[] = {
+        {"eng", "English (internal)", "en", "english"},
+        {"jpn", "japanese", "en", "english"},
+        {"fre", "French", "fr", "french"},
+        {"spa", "Spanish", "es", "spanish"},
+        {"ger", "German", "de", "german"},
+        {"ita", "Italian", "en", "italian"},
+        {"por", "Portuguese_BR", "pt", "brazilian"},
+        {"hun", "Hungarian", "en", "hungarian"},
+        {"rus", "Russian", "en", "english"}
+    };
+    if (!in || !out || !capacity || app > HDD_CONFIG_GAME_LAUNCHER) return -EINVAL;
+    unsigned language = 0;
+    for (unsigned i = 1; i < sizeof(languages) / sizeof(languages[0]); i++)
+        if (!strcmp(in->language.code, languages[i].code)) { language = i; break; }
+    int circle = hddInstallCircleConfirms(in), size;
+    if (app == HDD_CONFIG_WLE) {
+        size = snprintf(out, capacity, "language = %s\nGUI_Swap_Keys = %d\n", languages[language].wle, !circle);
+    } else if (app == HDD_CONFIG_R3CONFIG) {
+        size = snprintf(out, capacity,
+            "default_language = %s\nshow_freemcboot = 0\nshow_freehddboot = 0\nshow_osdmenu = 0\n"
+            "show_osdmenu_mbr = 1\nshow_hosdmenu = 1\nshow_ps2bbl = 0\nshow_psxbbl = 0\nswap_buttons = %d\n",
+            languages[language].r3config, circle);
+    } else if (in->game_launcher >= HDD_GAME_RIPTOPL) {
+        size = snprintf(out, capacity,
+            "enable_notifications=1\nenable_coverart=1\nenable_discart=0\nenable_logoart=1\nenable_bgart=1\n"
+            "ps2logo=0\napply_gameid=1\nenable_rumble=0\ncfg_titles_in_lists=1\nigr_menu=1\nigr_alt_combo=0\n"
+            "language_text=%s\nswap_select_btn=%d\ndefault_device=0\nusb_mode=2\napp_mode=2\nenable_bdm_hdd=1\ndefault_core=%u\n",
+            languages[language].opl, !circle, in->game_launcher == HDD_GAME_RIPTOPL_NEUTRINO);
+    } else {
+        size = snprintf(out, capacity,
+            "enable_coverart=1\ndefault_device=0\nusb_mode=2\napp_mode=2\nenable_bdm_hdd=1\nlanguage_text=%s\nswap_select_btn=%d\n",
+            languages[language].opl, !circle);
+    }
+    return size < 0 || (size_t)size >= capacity ? -ENOSPC : size;
+}
 
 int hddInstallGameShortcut(const HddInstall *in, char *text, size_t capacity)
 {
-    int n;
-    if (!in || !(in->flags & HDD_INSTALL_PSBBN) || in->game_launcher > HDD_GAME_NEUTRINO || !text || !capacity) return -EINVAL;
-    n = snprintf(text, capacity,
+    if (!in || !(in->flags & HDD_INSTALL_PSBBN) || in->game_launcher > HDD_GAME_RIPTOPL_NEUTRINO || !text || !capacity) return -EINVAL;
+    int n = snprintf(text, capacity,
         "%s file%%3A%%2Fopt0%%2Fbn%%2Fscript%%2Fgame%%2Fboot_game3.xml uri%%3Dpfs%%3A%%2FPP.LAUNCHER\n"
         "wLaunchELF-R3Z file%%3A%%2Fopt0%%2Fbn%%2Fscript%%2Fgame%%2Fboot_game3.xml uri%%3Dpfs%%3A%%2FPP.APP_WLE-R3Z\n"
-        "R3CONFIGURATOR file%%3A%%2Fopt0%%2Fbn%%2Fscript%%2Fgame%%2Fboot_game3.xml uri%%3Dpfs%%3A%%2FPP.SYS_R3CONFIGURATOR\n",
-        in->game_launcher == HDD_GAME_NEUTRINO ? "NHDDL" : "Open%20PS2%20Loader");
+        "R3CONFIGURATOR file%%3A%%2Fopt0%%2Fbn%%2Fscript%%2Fgame%%2Fboot_game3.xml uri%%3Dpfs%%3A%%2FPP.SYS_R3CONFIGURATOR\n%s",
+        in->game_launcher >= HDD_GAME_RIPTOPL ? "Open%20PS2%20Loader%3A%20RiptOPL" :
+        in->game_launcher == HDD_GAME_NEUTRINO ? "NHDDL" : "Open%20PS2%20Loader",
+        hddInstallHosdShortcut(in) ?
+        "HOSDMenu file%3A%2Fopt0%2Fbn%2Fscript%2Fgame%2Fboot_game3.xml uri%3Dpfs%3A%2F" HDD_INSTALL_HOSD_PARTITION "\n" : "");
     return n < 0 || (size_t)n >= capacity ? -ENOSPC : n;
+}
+
+static int osdMenuItem(char *out, size_t capacity, unsigned number, const char *name,
+                       const char *directory, const char *elf, const char *args)
+{
+    int size = snprintf(out, capacity,
+                        "name_OSDSYS_ITEM_%u = %s\npath1_OSDSYS_ITEM_%u = %s%s\narg_OSDSYS_ITEM_%u = %s\n",
+                        number, name, number, directory, elf, number, args);
+    return size < 0 || (size_t)size >= capacity ? -ENOSPC : size;
 }
 
 int hddInstallConfig(const HddInstall *in, int mbr, char *out, size_t capacity)
 {
-    const char *apps;
-    const char *osd = "eng";
-    if (!in || (in->flags & ~(HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_PSBBN | HDD_INSTALL_PS2LINUX))) return -EINVAL;
-    if ((in->flags & HDD_INSTALL_PSBBN) && !in->jail) return -EINVAL;
-    if ((in->flags & HDD_INSTALL_PS2LINUX) && !(in->flags & HDD_INSTALL_PSBBN)) return -EINVAL;
-    if (in->game_launcher > HDD_GAME_NEUTRINO) return -EINVAL;
-    apps = in->jail ? "ata0:/APPS/" : "hdd0:__common:pfs:/APPS/";
-    if (!strcmp(in->language.code, "jpn")) osd = "jap";
-    else if (strlen(in->language.code) == 3 && strstr(" ger ita por spa fre dut rus kor tch sch", in->language.code)) osd = in->language.code;
+    if (!in || !out || !capacity || !(in->flags & HDD_INSTALL_HOSD) ||
+        (in->flags & ~(HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_PSBBN | HDD_INSTALL_PS2LINUX)) ||
+        ((in->flags & HDD_INSTALL_PSBBN) && !in->jail) ||
+        ((in->flags & HDD_INSTALL_PS2LINUX) && !(in->flags & HDD_INSTALL_PSBBN)) ||
+        in->game_launcher > HDD_GAME_RIPTOPL_NEUTRINO) return -EINVAL;
+    const char *apps = in->jail ? "ata:/APPS/" : "hdd0:__common:pfs:/APPS/";
+    const int psbbn = !!(in->flags & HDD_INSTALL_PSBBN), riptopl = in->game_launcher >= HDD_GAME_RIPTOPL;
     int used, n;
-    if (!out || !capacity || !(in->flags & HDD_INSTALL_HOSD)) return -EINVAL;
     if (mbr) {
         used = snprintf(out, capacity,
             "# Installed by Launchstation from PSBBN DP %.7s\n"
-            "boot_auto = %s\n%sboot_cross = $HOSDSYS\n"
+            "boot_auto = %s\n%sboot_cross = %s\n"
             "cdrom_skip_ps2logo = 0\ncdrom_disable_gameid = 0\ncdrom_use_dkwdrv = 0\n"
             "ps1drv_enable_fast = 0\nps1drv_enable_smooth = 0\nps1drv_use_ps1vn = 1\n"
-            "app_gameid = 1\nprefer_bbn = %u\n", in->commit,
-            in->flags & HDD_INSTALL_PSBBN ? "$PSBBN" : "$HOSDSYS",
-            in->flags & HDD_INSTALL_PSBBN ? "boot_auto_arg1 = -dev9=NICHDD\n" : "",
-            !!(in->flags & HDD_INSTALL_PSBBN));
+            "app_gameid = 1\nprefer_bbn = %u\nboot_triangle = \n", in->commit,
+            psbbn ? "$PSBBN" : "$HOSDSYS", psbbn ? "boot_auto_arg1 = -dev9=NICHDD\n" : "",
+            psbbn ? "$HOSDSYS" : "", (unsigned)psbbn);
         if (used < 0 || (size_t)used >= capacity) return -ENOSPC;
-        if (in->flags & HDD_INSTALL_PSBBN) {
-            n = snprintf(out + used, capacity - used,
-                "boot_square = hdd0:__system:pfs:/launcher/%s\n%s",
-                hddInstallGameElf(in->game_launcher),
-                in->game_launcher == HDD_GAME_NEUTRINO ? "boot_square_arg1 = -mode=ata\n" : "");
-            if (n < 0 || (size_t)n >= capacity - used) return -ENOSPC;
-            used += n;
-        }
-        if (in->flags & HDD_INSTALL_PS2LINUX) {
-            n = snprintf(out + used, capacity - used, "boot_circle = $PSBBN\nboot_circle_arg1 = --kernel\n"
-                         "boot_circle_arg2 = pfs0:/p2lboot/ps2-linux-ntsc\nboot_circle_arg3 = -noflags\n");
-            if (n < 0 || (size_t)n >= capacity - used) return -ENOSPC;
-            used += n;
-        }
-        if (in->flags & HDD_INSTALL_APPS) {
-            n = snprintf(out + used, capacity - used,
-                "boot_start = %sAPP_WLE-R3Z/WLE-R3Z.ELF\n"
-                "boot_select = %sSYS_R3CONFIGURATOR/r3configurator.elf\n", apps, apps);
-            if (n < 0 || (size_t)n >= capacity - used) return -ENOSPC;
-            used += n;
-        }
-    } else {
-        used = snprintf(out, capacity,
-            "# Installed by Launchstation from PSBBN DP %.7s\n"
-            "boot_auto = $HOSDSYS\nOSDSYS_video_mode = AUTO\n"
-            "OSDSYS_selected_color = 0x10,0x80,0xE0,0x80\n"
-            "OSDSYS_unselected_color = 0x33,0x33,0x33,0x80\n"
-            "OSDSYS_scroll_menu = 1\nOSDSYS_menu_x = 320\nOSDSYS_menu_y = 110\n"
-            "OSDSYS_enter_x = 30\nOSDSYS_enter_y = -1\nOSDSYS_version_x = -1\nOSDSYS_version_y = -1\n"
-            "OSDSYS_cursor_max_velocity = 1500\nOSDSYS_cursor_acceleration = 150\n"
-            "OSDSYS_left_cursor =\nOSDSYS_right_cursor =\nOSDSYS_menu_top_delimiter =\n"
-            "OSDSYS_menu_bottom_delimiter =\nOSDSYS_num_displayed_items = 5\nOSDSYS_Skip_Disc = 0\n"
-            "cdrom_skip_ps2logo = 0\ncdrom_disable_gameid = 0\ncdrom_use_dkwdrv = 0\n"
-            "ps1drv_enable_fast = 0\nps1drv_enable_smooth = 0\nps1drv_use_ps1vn = 1\napp_gameid = 1\n", in->commit);
-        if (used < 0 || (size_t)used >= capacity) return -ENOSPC;
-        if (in->flags & HDD_INSTALL_PSBBN) {
-            for (unsigned i = 0; i < 2; i++) {
-                unsigned launcher = i ? !in->game_launcher : in->game_launcher;
-                n = snprintf(out + used, capacity - used,
-                    "name_OSDSYS_ITEM_%u = %s\npath1_OSDSYS_ITEM_%u = hdd0:__system:pfs:/launcher/%s\n"
-                    "arg_OSDSYS_ITEM_%u = %s\n",
-                    i + 1, hddInstallGameName(launcher), i + 1, hddInstallGameElf(launcher), i + 1,
-                    launcher == HDD_GAME_NEUTRINO ? "-mode=ata" : "-titleid=OPNPS2LD");
-                if (n < 0 || (size_t)n >= capacity - used) return -ENOSPC;
-                used += n;
-            }
-        }
-        if (in->flags & HDD_INSTALL_APPS) {
-            n = snprintf(out + used, capacity - used,
-                "name_OSDSYS_ITEM_%u = wLaunchELF-R3Z\npath1_OSDSYS_ITEM_%u = %sAPP_WLE-R3Z/WLE-R3Z.ELF\n"
-                "name_OSDSYS_ITEM_%u = R3CONFIGURATOR\npath1_OSDSYS_ITEM_%u = %sSYS_R3CONFIGURATOR/r3configurator.elf\n",
-                in->flags & HDD_INSTALL_PSBBN ? 3u : 1u, in->flags & HDD_INSTALL_PSBBN ? 3u : 1u, apps,
-                in->flags & HDD_INSTALL_PSBBN ? 4u : 2u, in->flags & HDD_INSTALL_PSBBN ? 4u : 2u, apps);
-            if (n < 0 || (size_t)n >= capacity - used) return -ENOSPC;
-            used += n;
-        }
-    }
-    if (in->flags & HDD_INSTALL_PSBBN) {
-        n = snprintf(out + used, capacity - used, "osd_language = %s\n", osd);
+        if (psbbn) {
+            const char *osd = "eng";
+            if (!strcmp(in->language.code, "jpn")) osd = "jap";
+            else if (strlen(in->language.code) == 3 && strstr(" ger ita por spa fre dut rus kor tch sch", in->language.code))
+                osd = in->language.code;
+            n = snprintf(out + used, capacity - used, "osd_language = %s\nboot_square = %s%s\n%s",
+                osd, riptopl ? "hdd0:__system:pfs:launcher/" : "hdd0:__system:pfs:/launcher/",
+                hddInstallGameElf(in->game_launcher), in->game_launcher == HDD_GAME_NEUTRINO ? "boot_square_arg1 = -mode=ata\n" : "");
+        } else n = snprintf(out + used, capacity - used, "boot_square = \n");
         if (n < 0 || (size_t)n >= capacity - used) return -ENOSPC;
+        used += n;
+        n = snprintf(out + used, capacity - used, "%s", in->flags & HDD_INSTALL_PS2LINUX ?
+                     "boot_circle = $PSBBN\nboot_circle_arg1 = --kernel\nboot_circle_arg2 = pfs0:/p2lboot/ps2-linux-ntsc\nboot_circle_arg3 = -noflags\n" :
+                     "boot_circle = \n");
+        if (n < 0 || (size_t)n >= capacity - used) return -ENOSPC;
+        used += n;
+        if (in->flags & HDD_INSTALL_APPS) {
+            n = snprintf(out + used, capacity - used,
+                         "boot_start = %sAPP_WLE-R3Z/WLE-R3Z.ELF\nboot_select = %sSYS_R3CONFIGURATOR/r3configurator.elf\n", apps, apps);
+            if (n < 0 || (size_t)n >= capacity - used) return -ENOSPC;
+            used += n;
+        }
+        return used;
+    }
+
+    used = snprintf(out, capacity,
+        "# Installed by Launchstation from PSBBN DP %.7s\n"
+        "boot_auto = $HOSDSYS\nOSDSYS_video_mode = AUTO\n"
+        "OSDSYS_selected_color = 0x10,0x80,0xE0,0x80\nOSDSYS_unselected_color = 0x33,0x33,0x33,0x80\n"
+        "OSDSYS_scroll_menu = 1\nOSDSYS_menu_x = 320\nOSDSYS_menu_y = 110\n"
+        "OSDSYS_enter_x = 30\nOSDSYS_enter_y = -1\nOSDSYS_version_x = -1\nOSDSYS_version_y = -1\n"
+        "OSDSYS_cursor_max_velocity = 1500\nOSDSYS_cursor_acceleration = 150\n"
+        "OSDSYS_left_cursor =\nOSDSYS_right_cursor =\nOSDSYS_menu_top_delimiter =\n"
+        "OSDSYS_menu_bottom_delimiter =\nOSDSYS_num_displayed_items = 5\nOSDSYS_Skip_Disc = 0\n"
+        "cdrom_skip_ps2logo = 0\ncdrom_disable_gameid = 0\ncdrom_use_dkwdrv = 0\n"
+        "ps1drv_enable_fast = 0\nps1drv_enable_smooth = 0\nps1drv_use_ps1vn = 1\napp_gameid = 1\n", in->commit);
+    if (used < 0 || (size_t)used >= capacity) return -ENOSPC;
+    unsigned item = 1;
+    if (psbbn) {
+        for (unsigned i = 0; i < (riptopl ? 1u : 2u); i++) {
+            unsigned launcher = i ? !in->game_launcher : in->game_launcher;
+            n = osdMenuItem(out + used, capacity - used, item++, riptopl ? HDD_INSTALL_RIPTOPL_TITLE : hddInstallGameName(launcher),
+                            riptopl ? "hdd0:__system/launcher/" : "hdd0:__system:pfs:/launcher/", hddInstallGameElf(launcher),
+                            riptopl ? "-titleid=APP_RIPTOPL" : launcher == HDD_GAME_NEUTRINO ? "-mode=ata" : "-titleid=OPNPS2LD");
+            if (n < 0) return n;
+            used += n;
+        }
+        n = osdMenuItem(out + used, capacity - used, item++, "BB Navigator", "hdd0:__system/p2lboot/", "osdboot.elf", "-titleid=SCPN-601.60");
+        if (n < 0) return n;
+        used += n;
+    }
+    if (in->flags & HDD_INSTALL_APPS) {
+        n = osdMenuItem(out + used, capacity - used, item++, "R3CONFIGURATOR", apps, "SYS_R3CONFIGURATOR/r3configurator.elf", "-titleid=SYS_R3CONFIG");
+        if (n < 0) return n;
+        used += n;
+        n = osdMenuItem(out + used, capacity - used, item, "wLaunchELF_R3Z", apps, "APP_WLE-R3Z/WLE-R3Z.ELF", "-titleid=APP_WLER3Z");
+        if (n < 0) return n;
         used += n;
     }
     return used;
@@ -429,11 +545,11 @@ int hddInstallConfig(const HddInstall *in, int mbr, char *out, size_t capacity)
 /* Archive.org metadata has a files array; choose the newest complete semantic
  * version, ignoring torrents/metadata and rejecting ambiguous duplicate names. */
 int hddInstallArchiveMetadata(const char *json, const char *prefix,
-                              char name[128], char hash[41], uint32_t *size)
+                              char name[128], uint32_t *size)
 {
     const char *p, *end;
     unsigned best[3] = {0}, matches = 0;
-    if (!json || !prefix || !name || !hash || !size || !(end = skip(json, 0)) || *space(end)) return 0;
+    if (!json || !prefix || !name || !size || !(end = skip(json, 0)) || *space(end)) return 0;
     p = field(json, "files");
     if (!p || *p++ != '[') return 0;
     p = space(p);
@@ -456,10 +572,9 @@ int hddInstallArchiveMetadata(const char *json, const char *prefix,
                 for (k = 0; k < 3; k++) if (ver[k] != best[k]) { newer = ver[k] > best[k]; equal = 0; break; }
                 if (matches && equal) return 0;
                 if (newer) {
-                    const char *h = field(p, "sha1"), *v = field(p, "size");
+                    const char *v = field(p, "size");
                     char count[24], *stop; unsigned long bytes;
-                    if (!h || !v || !string(h, hash, 41) || !hddInstallHex(hash, 40) ||
-                        !string(v, count, sizeof(count)) || !isdigit((unsigned char)count[0])) return 0;
+                    if (!v || !string(v, count, sizeof(count)) || !isdigit((unsigned char)count[0])) return 0;
                     bytes = strtoul(count, &stop, 10);
                     unsigned maximum = !strcmp(prefix, "channels-jpn-v") ? INSTALL_TAR_MAX_COMPRESSED : 256u * 1024 * 1024;
                     if (*stop || !bytes || bytes > maximum || strlen(candidate) >= 128) return 0;
@@ -475,12 +590,12 @@ int hddInstallArchiveMetadata(const char *json, const char *prefix,
     return matches != 0;
 }
 
-/* Optional PS2 Linux is a named archive, rather than a versioned PSBBN pack. */
-int hddInstallLinuxMetadata(const char *json, char hash[41], uint32_t *size)
+/* Named dependencies use the same bounded Archive.org file metadata reader. */
+static int namedArchiveMetadata(const char *json, const char *wanted, uint32_t maximum, uint32_t *size)
 {
     const char *p, *end;
     unsigned matches = 0;
-    if (!json || !hash || !size || !(end = skip(json, 0)) || *space(end)) return 0;
+    if (!json || !size || !(end = skip(json, 0)) || *space(end)) return 0;
     p = field(json, "files");
     if (!p || *p++ != '[') return 0;
     p = space(p);
@@ -488,14 +603,13 @@ int hddInstallLinuxMetadata(const char *json, char hash[41], uint32_t *size)
         char name[256];
         const char *n = field(p, "name");
         if (!n || !string(n, name, sizeof(name))) return 0;
-        if (!strcmp(name, "PS2Linux.tar.gz")) {
+        if (!strcmp(name, wanted)) {
             char count[24], *stop;
-            const char *h = field(p, "sha1"), *v = field(p, "size");
+            const char *v = field(p, "size");
             unsigned long bytes;
-            if (++matches != 1 || !h || !v || !string(h, hash, 41) || !hddInstallHex(hash, 40) ||
-                !string(v, count, sizeof(count)) || !isdigit((unsigned char)count[0])) return 0;
+            if (++matches != 1 || !v || !string(v, count, sizeof(count)) || !isdigit((unsigned char)count[0])) return 0;
             bytes = strtoul(count, &stop, 10);
-            if (*stop || !bytes || bytes >= 512u * 1024 * 1024) return 0;
+            if (*stop || !bytes || bytes > maximum) return 0;
             *size = bytes;
         }
         p = skip(p, 0); if (!p) return 0;
@@ -505,3 +619,9 @@ int hddInstallLinuxMetadata(const char *json, char hash[41], uint32_t *size)
     }
     return matches == 1;
 }
+
+int hddInstallLinuxMetadata(const char *json, uint32_t *size)
+{ return namedArchiveMetadata(json, "PS2Linux.tar.gz", 512u * 1024 * 1024 - 1, size); }
+
+int hddInstallDependencyMetadata(const char *json, uint32_t *size)
+{ return namedArchiveMetadata(json, "dep.zip", 16u * 1024 * 1024, size); }

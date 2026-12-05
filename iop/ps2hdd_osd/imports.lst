@@ -11,6 +11,10 @@ I_sceAtaSmartSaveAttr
 I_sceAtaFlushCache
 I_sceAtaIdleImmediate
 atad_IMPORTS_end
+
+loadcore_IMPORTS_start
+I_QueryLibraryEntryTable
+loadcore_IMPORTS_end
 #endif
 
 #ifdef APA_USE_BDM

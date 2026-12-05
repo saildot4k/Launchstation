@@ -138,7 +138,7 @@ static int lineStartsWithBootKey(const char *line)
 	return (*p == '=' || *p == ' ' || *p == '\t');
 }
 
-static int parseSystemCnfBootGameID(const char *cnf, char *gameID, size_t gameID_len)
+int parsePs1DiscCnf(const char *cnf, char *gameID, size_t gameID_len)
 {
 	char boot_path[MAX_PATH];
 	const char *line;
@@ -203,27 +203,29 @@ static int buildVcdSystemCnfGameID(const char *path, char *gameID, size_t gameID
 
 	ret = 0;
 	if (readVcdSystemCnf(fd, cnf, sizeof(cnf)))
-		ret = parseSystemCnfBootGameID(cnf, gameID, gameID_len);
+		ret = parsePs1DiscCnf(cnf, gameID, gameID_len);
 	genClose(fd);
 
 	return ret;
 }
 
-int buildPopstarterVcdGameID(const char *path, char *gameID, size_t gameID_len)
+int buildPopstarterVcdGameIDWithSource(const char *path, char *gameID, size_t gameID_len, int *from_disc)
 {
 	char hdd_device[6];
 	char partition[MAX_PART_NAME + 1];
 	const char *subpath;
 	int ret;
 
+	if (from_disc) *from_disc = 0;
 	if (gameID == NULL || gameID_len == 0)
 		return 0;
 	gameID[0] = '\0';
 
-	if (buildVcdSystemCnfGameID(path, gameID, gameID_len))
+	if (buildVcdSystemCnfGameID(path, gameID, gameID_len) ||
+	    buildVcdPvdTimestampGameID(path, gameID, gameID_len)) {
+		if (from_disc) *from_disc = 1;
 		return 1;
-	if (buildVcdPvdTimestampGameID(path, gameID, gameID_len))
-		return 1;
+	}
 
 	ret = splitPopstarterHddLaunchPath(path, hdd_device, sizeof(hdd_device), partition, sizeof(partition), &subpath);
 	if (ret > 0) {
@@ -237,23 +239,33 @@ int buildPopstarterVcdGameID(const char *path, char *gameID, size_t gameID_len)
 	return buildGameIDFromPopstarterName(path, gameID, gameID_len);
 }
 
+int buildPopstarterVcdGameID(const char *path, char *gameID, size_t gameID_len)
+{
+	return buildPopstarterVcdGameIDWithSource(path, gameID, gameID_len, NULL);
+}
+
 /* Same serial, timestamp database and name fallback as a VCD of this disc. */
 int buildPs1ImageGameID(const PS1_IMAGE_READER *image, const char *fallback,
-                       char *gameID, size_t gameID_len)
+                       char *gameID, size_t gameID_len, int *from_disc)
 {
 	char cnf[POPSTARTER_CD_SECTOR_DATA_SIZE + 1];
 	unsigned char pvd[POPSTARTER_CD_SECTOR_DATA_SIZE] __attribute__((aligned(16)));
+	if (from_disc) *from_disc = 0;
 	if (gameID == NULL || gameID_len < 12 || image == NULL)
 		return 0;
 	gameID[0] = '\0';
 	if (readPs1SystemCnf(image, cnf, sizeof(cnf)) &&
-	    parseSystemCnfBootGameID(cnf, gameID, gameID_len))
+	    parsePs1DiscCnf(cnf, gameID, gameID_len)) {
+		if (from_disc) *from_disc = 1;
 		return 1;
+	}
 	/* Require a real ISO filesystem before using timestamp/name fallbacks. */
 	if (!readPs1IsoPrimaryVolumeDescriptor(image, pvd))
 		return 0;
 	if (buildPS1GenericGameIDFromTimestamp((const char *)pvd + PS1_PVD_VOLUME_TIMESTAMP_OFFSET,
-	                                     gameID, gameID_len))
+	                                     gameID, gameID_len)) {
+		if (from_disc) *from_disc = 1;
 		return 1;
+	}
 	return buildGameIDFromPopstarterName(fallback, gameID, gameID_len);
 }

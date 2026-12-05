@@ -236,9 +236,9 @@ const char *hddFilesystemName(unsigned format)
 {
     switch (format) {
         case HDD_FS_APA: return "APA";
-        case HDD_FS_APA | HDD_FS_EXFAT: return "APA Jail (APA + exFAT)";
-        case HDD_FS_APA | HDD_FS_FAT32: return "APA Jail (APA + FAT32)";
-        case HDD_FS_APA | HDD_FS_EXFAT | HDD_FS_FAT32: return "APA Jail (APA + exFAT / FAT32)";
+        case HDD_FS_APA | HDD_FS_EXFAT: return "APA-Jail (APA + exFAT)";
+        case HDD_FS_APA | HDD_FS_FAT32: return "APA-Jail (APA + FAT32)";
+        case HDD_FS_APA | HDD_FS_EXFAT | HDD_FS_FAT32: return "APA-Jail (APA + exFAT / FAT32)";
         case HDD_FS_EXFAT: return "exFAT";
         case HDD_FS_FAT32: return "FAT32";
         case HDD_FS_EXFAT | HDD_FS_FAT32: return "exFAT / FAT32";

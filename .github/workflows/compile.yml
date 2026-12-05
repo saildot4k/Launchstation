@@ -112,10 +112,13 @@ jobs:
           python3 tests/test_hdd_manager_browse.py
           python3 tests/test_hdd_partition_rename.py
           python3 tests/test_hdd_manager_mounts.py
+          python3 tests/test_ata_bd_alignment.py
           python3 tests/test_hdd_filesystem.py
           python3 tests/test_hdd_format.py
           python3 tests/test_hdd_metadata.py
+          python3 tests/test_cdvd_rip_layout.py
           python3 tests/test_hdd_mini.py
+          python3 tests/test_hdd_mini_assets.py
           python3 tests/test_hdd_app.py
           python3 tests/test_hdd_app_install.py
           python3 tests/test_hdd_app_queue.py
@@ -125,10 +128,12 @@ jobs:
           python3 tests/test_hdd_installer_finish.py
           python3 tests/test_hdd_installer_boot.py
           python3 tests/test_hdd_installer_stage.py
+          python3 tests/test_hdd_installer_pfs_stage.py
           python3 tests/test_hdd_installer_apply.py
           python3 tests/test_hdd_installer_launchers.py
           python3 tests/test_hdd_installer_progress.py
           python3 tests/test_hdd_installer_streaming.py
+          python3 tests/test_hdd_installer_overlay.py
           python3 tests/test_hdd_installer_recovery.py
           python3 tests/test_hdd_installer_retry.py
           python3 tests/test_hdd_installer_resume.py
@@ -137,6 +142,7 @@ jobs:
           python3 tests/test_hdd_installer_languages.py
           python3 tests/test_hdd_installer_raw.py
           python3 tests/test_hdd_installer_transport.py
+          python3 tests/test_hdd_installer_download_retry.py
           python3 tests/test_hdd_installer_log.py
           python3 tests/test_hdd_installer_log_view.py
           python3 tests/test_zack_oct_2026.py

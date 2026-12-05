@@ -11,6 +11,8 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "src/dash_worker.c").read_text()
+header = (root / "include/dash_internal.h").read_text()
+flags = header[header.index("enum DashJobFlags"):header.index("void dashWorkerInit(void);")]
 queue = source[source.index("#define WORKER_STACK_SIZE"):source.index("// Waiting for results")]
 stub = r'''
 #include <assert.h>
@@ -27,7 +29,8 @@ void *_gp;
 void (*iopResetNotify)(int);
 int (*iopResetBlocked)(void);
 int dashWorkerOnThread(void);
-static int drained, signaled;
+static int drained, signaled, installer_fault;
+static int hddInstallRecoveryFault(void) {return installer_fault;}
 static int CreateSema(void *p) {(void)p; return 1;}
 static int CreateThread(void *p) {(void)p; return 2;}
 static int StartThread(int id, void *p) {(void)id; (void)p; return 0;}
@@ -43,7 +46,11 @@ void dashWorkerPump(void);
 '''
 checks = r'''
 static int ran, finished, expected = 1;
-static void run(void *arg) {assert(*(int *)arg == expected); ran++;}
+static void run(void *arg) {
+    assert(*(int *)arg == expected);
+    assert(drained == expected - 1);
+    ran++;
+}
 static void done(void *arg) {assert(*(int *)arg == expected++); finished++;}
 int main(void) {
     int args[JOB_QUEUE + 2], ids[JOB_QUEUE + 1];
@@ -52,7 +59,8 @@ int main(void) {
     assert(ran == 0 && finished == 0 && next_id == 1);
     dashWorkerInit();
     for (int i=0; i<JOB_QUEUE+1; i++) {
-        ids[i]=dashWorkerSubmit("queued", 1, run, done, &args[i]);
+        int flags = i == 0 ? DASH_JOB_SKIP_MC_WAIT : DASH_JOB_VISIBLE;
+        ids[i]=dashWorkerSubmit("queued", flags, run, done, &args[i]);
         assert(ids[i] == i+1);
     }
     assert(q_count == JOB_QUEUE && cur_state == CUR_RUNNING);
@@ -62,13 +70,19 @@ int main(void) {
     assert(!dashWorkerDone(-1) && !dashWorkerDone(0));
     for (int i=0; i<JOB_QUEUE+1; i++) {
         assert(!dashWorkerDone(ids[i]));
-        cur.run(cur.arg); /* deterministic completion of one kernel job */
-        cur_state=CUR_FINISHED;
+        runCurrentJob();
+        assert(drained == i); /* the disc-only job skips the filesystem barrier */
+        if (i == 0) installer_fault = -502;
         dashWorkerPump();
         assert(dashWorkerDone(ids[i]));
+        if (i == 0) {
+            assert(cur_state == CUR_IDLE && q_count == JOB_QUEUE);
+            installer_fault = 0;
+            dashWorkerPump();
+        }
     }
     assert(!dashWorkerBusy() && ran == JOB_QUEUE+1 && finished == ran);
-    puts("PASS: unavailable/full rejection, caller ownership, no UI libmc wait, FIFO IDs and callbacks");
+    puts("PASS: unavailable/full rejection, caller ownership, scoped libmc waits, FIFO IDs and callbacks");
 }
 '''
 compiler = shutil.which("gcc") or shutil.which("clang")
@@ -77,7 +91,7 @@ if not compiler:
 with tempfile.TemporaryDirectory(prefix="wle-worker-") as tmp:
     c = Path(tmp) / "queue.c"
     exe = Path(tmp) / "queue-test.exe"
-    c.write_text(stub + queue + checks)
+    c.write_text(stub + flags + queue + checks)
     subprocess.run([compiler, "-std=c11", str(c), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 
@@ -94,16 +108,24 @@ typedef struct { int pressed; } DashInput;
 #define DASH_IN_BACK 1
 static u64 now;
 static int pumps,polls,ticks,renders,presents,begins,ends,frames,status_reads;
-static int finish_after,cancel_after,complete,loading_active;
+enum { CUR_IDLE, CUR_RUNNING };
+static int cur_state=CUR_RUNNING;
+static struct { char label[48]; } cur;
+static int finish_after,cancel_after,complete,loading_active,show_label_after;
 static u64 Timer(void) { return now; }
 static int dashWorkerDone(int id) { assert(id==7);return complete; }
-static void dashWorkerPump(void) { if(++pumps==finish_after)complete=1; }
+static void dashWorkerPump(void) {
+    if(++pumps==show_label_after)strcpy(cur.label,"Foreground job");
+    if(pumps==finish_after)complete=1;
+}
 static void dashInputPoll(DashInput *in) { in->pressed=++polls==cancel_after?DASH_IN_BACK:0; }
 static void dashVisualUpdate(void) { ticks++;now+=100; }
 static void dashRenderScene(void) { renders++; }
 static void dashGfxPresent(void) { presents++; }
 static int dashLoadingActive(void) { return loading_active; }
-static void dashLoadingBegin(const char *title) { assert(!strcmp(title,"Saving file"));begins++;loading_active=1; }
+static void dashLoadingBegin(const char *title) {
+    assert(cur.label[0] && !strcmp(title,"Saving file"));begins++;loading_active=1;
+}
 static void dashLoadingSetCancel(int enabled) { assert(enabled==0 || enabled==1); }
 static void dashWorkerGetStatus(char *out,int n,int *done,int *total) {
     status_reads++;snprintf(out,n,"Waiting for memory card status");*done=*total=0;
@@ -115,7 +137,8 @@ static void dashLoadingFrame(const char *status,int done,int total) {
 static void dashLoadingEnd(void) { ends++;loading_active=0; }
 static void reset(int delay,int cancel) {
     now=pumps=polls=ticks=renders=presents=begins=ends=frames=status_reads=complete=0;
-    finish_after=delay;cancel_after=cancel;loading_active=0;
+    finish_after=delay;cancel_after=cancel;loading_active=show_label_after=0;
+    strcpy(cur.label,"Foreground job");
 }
 '''
 wait_checks = r'''
@@ -143,6 +166,16 @@ int main(void) {
         assert(ticks==renders && presents==renders);
         if(quiet)assert(!begins && !ends && !frames && !status_reads);
     }
+    /* A slow unlabeled job stays quiet even when a menu waits with a title. */
+    reset(8,0);cur.label[0]='\0';
+    assert(dashWorkerAwait(7,"Saving file",0) && complete && renders>0);
+    assert(!begins && !ends && !frames && !status_reads);
+    reset(8,4);cur.label[0]='\0';
+    assert(!dashWorkerAwait(7,"Saving file",1) && !complete && polls==4);
+    assert(!begins && !ends && !frames && !status_reads);
+    reset(8,0);cur.label[0]='\0';show_label_after=4;
+    assert(dashWorkerAwait(7,"Saving file",0) && complete);
+    assert(begins==1 && ends==1 && frames==4);
     /* The caller keeps ownership across successive waits: no restart or close. */
     for(int cancel=0;cancel<2;cancel++) {
         reset(8,cancel?4:0);loading_active=1;

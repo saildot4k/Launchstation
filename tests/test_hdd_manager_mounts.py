@@ -29,6 +29,7 @@ code = r'''
 #include <string.h>
 #include "hdd_format.h"
 #include "hdd_install.h"
+#include "hdd_partition_dates.h"
 typedef uint32_t u32;
 typedef uint64_t u64;
 typedef struct { u32 lba, size; unsigned char data[]; } hddAtaTransfer_t;
@@ -42,6 +43,7 @@ typedef int HddHeaderSourcePartition;
 #define APA_TYPE_FREE 0
 #define APA_TYPE_MBR 1
 #define APA_TYPE_PFS 0x100
+#define APA_FLAG_SUB 1
 #define HDIOC_STATUS 10
 #define HDIOC_TOTALSECTOR 11
 #define PDIOC_ZONEFREE 12
@@ -64,7 +66,7 @@ static unsigned fail_unmount;
 static int live_scans, scan_position, busy, submissions;
 static u64 now;
 static int driver_status, read_error, format_reads;
-static int hosd_stat_result, hosd_directory;
+static int hosd_stat_result, hosd_directory, dp_stat_result, dp_directory;
 static u32 driver_sectors;
 static unsigned char format_boot[512], format_mbr[512];
 static u32 format_volume_lba;
@@ -100,15 +102,19 @@ static void unmountParty(int i) {
     if (latestMount == i) latestMount = -1;
     unmounts++;
 }
-typedef struct { unsigned mode; u32 size; int private_0; } Stat;
+typedef struct { unsigned mode, attr; u32 size, private_5; int private_0; unsigned char ctime[8]; } Stat;
 typedef struct { char name[MAX_NAME]; Stat stat; } iox_dirent_t;
 typedef Stat iox_stat_t;
 static int fileXioGetStat(const char *path, iox_stat_t *stat) {
     int slot = path[3] - '0';
     assert(slot >= 0 && slot < MOUNT_LIMIT && !strcmp(driver_mounts[slot], "hdd0:__system"));
-    assert(!strcmp(path + 4, ":/osdmenu/hosdmenu.elf") || !strcmp(path + 4, ":/p2lboot/osdboot.elf"));
-    stat->mode = hosd_directory ? 0x1000 : 0x2000;
-    return hosd_stat_result;
+    if (!strcmp(path + 4, ":/osdmenu/hosdmenu.elf")) {
+        stat->mode = hosd_directory ? 0x1000 : 0x2000;
+        return hosd_stat_result;
+    }
+    assert(!strcmp(path + 4, ":/p2lboot/osdboot.elf"));
+    stat->mode = dp_directory ? 0x1000 : 0x2000;
+    return dp_stat_result;
 }
 static int hddCheckPresent(void) { return driver_status < 3 ? 0 : -1; }
 static int hddCheckFormatted(void) { return driver_status == 0 ? 0 : -1; }
@@ -118,7 +124,7 @@ static int fileXioDopen(const char *dev) {
     live_scans++; scan_position = 0; return 100;
 }
 static int fileXioDread(int fd, iox_dirent_t *de) {
-    const char *names[] = {"+A", "+B", "+A", "+C"};
+    const char *names[] = {"PP.A", "+B", "PP.A", "+C"};
     const int sizes[] = {128, 256, 256, 512};
     assert(fd == 100 && live_scans == 1);
     if (scan_position == 4) return 0;
@@ -127,6 +133,10 @@ static int fileXioDread(int fd, iox_dirent_t *de) {
     de->stat.mode = APA_TYPE_PFS;
     de->stat.size = sizes[scan_position] * SECTORS_PER_MB;
     de->stat.private_0 = scan_position == 0;
+    de->stat.attr = scan_position == 0 ? APA_FLAG_SUB : 0;
+    de->stat.private_5 = (scan_position + 1) * 262144;
+    HddPartitionDate created = {.year = 2024, .month = 1, .day = scan_position + 1};
+    memcpy(de->stat.ctime, &created, sizeof(created));
     scan_position++; return 1;
 }
 static int fileXioDclose(int fd) { assert(fd == 100 && live_scans == 1); live_scans--; return 0; }
@@ -163,14 +173,63 @@ static int dashWorkerSubmit(const char *label, int flags, void (*run)(void *), v
     submissions++; busy = 1; return submissions;
 }
 '''
+start = source.index("enum { HDD_MENU_HOSDMENU")
+code += source[start:source.index(";", start) + 1] + "\n"
 for signature in ("static int pfsMakeRoom(", "static int pfsMountForInfo(",
-                  "static int hddReadFormatSector(", "static void scanRun(", "static void pfsRun(", "static void systemAppRun(",
+                  "static int hddReadFormatSector(", "static void scanRun(", "static void pfsRun(",
+                  "static int systemAppExists(", "static void systemAppsRun(",
                   "static HddJob *jobNew(", "static void hddJobFree(",
                   "static int findPart("):
     code += function(signature)
 code += 'static void hddJobRun(void *arg) { HddJob *j = arg; assert(j->op == HOP_PFS); pfsRun(j); }\n'
 code += function("static void pfsDone(") + function("static void loadPfsInfo(")
+date_row = re.search(r"typedef struct\n\{[^{}]*\} HddDateRow;", source).group()
+code += date_row + "\n"
+for signature in ("static uint64_t partitionDateKey(", "static int partitionDateRowCmp(",
+                  "static int partitionDatesDrop(", "static int partitionDatePrevious(",
+                  "static int partitionDatesPlan("):
+    code += function(signature)
 code += r'''
+static void checkDateOrder(void)
+{
+    HddPart parts[5] = {0};
+    HddDateRow rows[5], scratch[5];
+    HddPartitionDateUpdate updates[5];
+    const unsigned seconds[] = {2, 0, 0, 0, 0};
+    const char *names[] = {"PP.A", "PP.B", "PP.C", "PP.D", "PP.E"};
+    for (int i = 0; i < 5; i++) {
+        strcpy(parts[i].name, names[i]);
+        parts[i].date_sector = i + 10;
+        parts[i].created = (HddPartitionDate){.year = 2024, .month = 3, .day = 1,
+                                              .second = seconds[i], .reserved = i};
+        rows[i] = (HddDateRow){.part = &parts[4 - i]};
+    }
+    parts[3].created.year = parts[4].created.year = 0;
+    qsort(rows, 5, sizeof(*rows), partitionDateRowCmp);
+    for (int i = 0; i < 5; i++) {
+        assert(rows[i].part == &parts[i]);
+        rows[i].original_rank = i;
+    }
+    rows[0].marked = rows[2].marked = 1;
+    assert(partitionDatesDrop(rows, scratch, 5, 5) == 3);
+    const int expected[] = {1, 3, 4, 0, 2};
+    for (int i = 0; i < 5; i++) {
+        assert(rows[i].original_rank == expected[i] && !rows[i].marked);
+        scratch[rows[i].original_rank] = rows[i];
+    }
+    assert(partitionDatesPlan(rows, scratch, 5, updates, 1) == 5);
+    assert(updates[0].after.second == 2 && updates[1].after.second == 0);
+    assert(updates[2].after.month == 2 && updates[2].after.day == 29 && updates[2].after.second == 59);
+    for (int i = 0; i < 5; i++) {
+        assert(updates[i].after.reserved == rows[i].part->created.reserved);
+        if (i > 0)
+            assert(partitionDateKey(&updates[i - 1].after) > partitionDateKey(&updates[i].after));
+        rows[i].part->created = updates[i].after;
+    }
+    assert(partitionDatesPlan(rows, rows, 5, updates, 1) == 0);
+    rows[4].marked = 1;
+    assert(partitionDatesDrop(rows, scratch, 5, 0) == 0 && rows[0].part == &parts[2]);
+}
 #define DI_HDD 1
 static char status_body[320];
 static const char *hddStatusInfoText(int status) { return status == 0 ? "APA formatted" : "Drive status"; }
@@ -232,7 +291,8 @@ static void reset(void) {
     latestMount = -1;
     mounts = unmounts = busy = submissions = mount_error = zone_error = 0;
     fail_unmount = 0; zone_size = 8192; now = 100;
-    hosd_stat_result = hosd_directory = 0;
+    hosd_stat_result = hosd_directory = dp_directory = 0;
+    dp_stat_result = -ENOENT;
     driver_status = read_error = format_reads = 0; driver_sectors = 4096 * SECTORS_PER_MB;
     memset(format_boot, 0, sizeof(format_boot));
     memset(format_mbr, 0, sizeof(format_mbr)); format_volume_lba = 0;
@@ -253,22 +313,25 @@ static void preMount(int i, int part) {
     dashStrCopy(driver_mounts[i], mountedParty[i], sizeof(driver_mounts[i])); latestMount = i;
 }
 int main(void) {
-    HddJob hosd = {0};
-    strcpy(hosd.a, "osdmenu/hosdmenu.elf");
-    reset(); systemAppRun(&hosd); assert(hosd.ret == 1 && mountedCount() == 1 && mounts == 1);
-    hosd_stat_result = -ENOENT; systemAppRun(&hosd); assert(!hosd.ret && mounts == 1 && !unmounts);
-    hosd_stat_result = -EIO; systemAppRun(&hosd); assert(hosd.ret == -EIO && mounts == 1);
-    hosd_stat_result = 0; hosd_directory = 1; systemAppRun(&hosd); assert(!hosd.ret);
-    reset(); mount_error = -EINVAL; systemAppRun(&hosd); assert(hosd.ret == -EINVAL && !mountedCount());
+    HddJob apps = {0};
+    reset(); systemAppsRun(&apps);
+    assert(apps.ret == HDD_MENU_HOSDMENU && mountedCount() == 1 && mounts == 1);
+    dp_stat_result = 0; systemAppsRun(&apps);
+    assert(apps.ret == (HDD_MENU_HOSDMENU | HDD_MENU_PSBBN_DP) && mounts == 1);
+    hosd_stat_result = -ENOENT; systemAppsRun(&apps);
+    assert(apps.ret == HDD_MENU_PSBBN_DP && mounts == 1 && !unmounts);
+    hosd_stat_result = -EIO; systemAppsRun(&apps);
+    assert(apps.ret == HDD_MENU_PSBBN_DP && mounts == 1);
+    hosd_stat_result = 0; hosd_directory = dp_directory = 1; systemAppsRun(&apps);
+    assert(!apps.ret);
+    dp_directory = 0; dp_stat_result = -EIO; systemAppsRun(&apps);
+    assert(!apps.ret);
+    reset(); mount_error = -EINVAL; systemAppsRun(&apps);
+    assert(!apps.ret && !mountedCount());
     reset(); for (int i = 0; i < MOUNT_LIMIT; i++) preMount(i, i);
-    Party_vmcIndex[0] = 0; systemAppRun(&hosd);
-    assert(hosd.ret == 1 && mountedCount() == MOUNT_LIMIT && slotFor("hdd0:__system") == 1);
+    Party_vmcIndex[0] = 0; systemAppsRun(&apps);
+    assert(apps.ret == HDD_MENU_HOSDMENU && mountedCount() == MOUNT_LIMIT && slotFor("hdd0:__system") == 1);
     assert(slotFor("hdd0:+TEST0") == 0 && slotFor("hdd0:+TEST3") == 3);
-    strcpy(hosd.a, "p2lboot/osdboot.elf");
-    reset(); systemAppRun(&hosd); assert(hosd.ret == 1 && mountedCount() == 1);
-    hosd_stat_result = -ENOENT; systemAppRun(&hosd); assert(!hosd.ret && mounts == 1);
-    hosd_directory = 1; hosd_stat_result = 0; systemAppRun(&hosd); assert(!hosd.ret);
-    hosd_stat_result = -EIO; systemAppRun(&hosd); assert(hosd.ret == -EIO);
     puts("PASS: HOSDMenu/PSBBN DP ELF presence, missing file, directory/error refusal and shared retained mount policy");
     reset();
     for (int i = 0; i < 20; i++) {
@@ -311,6 +374,9 @@ int main(void) {
     assert(scan.ret == 0 && scan.n == 3 && scan.used_mb == 1152);
     assert(scan.filesystem == HDD_FS_APA && format_reads == 3);
     assert(scan.parts[0].raw_mb == 384 && scan.parts[1].raw_mb == 256 && scan.parts[2].raw_mb == 512);
+    assert(scan.parts[0].date_sector == 3 * 262144 && scan.parts[0].created.day == 3);
+    assert(!scan.parts[1].date_sector && !scan.parts[2].date_sector);
+    checkDateOrder();
     assert(mountedCount() == 3 && unmounts == 1 && !live_scans); free(scan.parts);
     probe(4); assert(mountedCount() == 4 && unmounts == 1);
     /* Never evict a VMC's mount or the most recently used mount. */
@@ -357,7 +423,7 @@ int main(void) {
         assert(scan.ret == 0 && scan.formatted && scan.n == 3 && scan.filesystem == (HDD_FS_APA | format));
         assert(!scan.filesystem_error && format_reads == 6 && !mounts && !unmounts);
         hm.filesystem = scan.filesystem; hm.status = scan.status; actStatus();
-        assert(strstr(status_body, "APA Jail") && strstr(status_body, "APA partitions") && strstr(status_body, "File Browser"));
+        assert(strstr(status_body, "APA-Jail") && strstr(status_body, "APA partitions") && strstr(status_body, "File Browser"));
         free(scan.parts);
     }
     /* Additional-probe failures cannot erase known APA or its partition list. */

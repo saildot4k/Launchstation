@@ -42,7 +42,7 @@ enum {DASH_SND_CURSOR,DASH_SND_CONFIRM,DASH_SND_CANCEL,DASH_TOAST_ERROR,DASH_TOA
       DASH_BLEND_ADD,DASH_BLEND_NORMAL,DASH_DEV_READY,DASH_DEV_PROBE,DASH_DEV_ABSENT};
 typedef struct {char name[MAX_NAME];u8 dir;} PickEntry;
 static struct {int active,gen,loading,mode,n,ndevs,starting,start_done,start_ok,selected_count;
-    char dir[MAX_PATH],start_dir[24];const char *ext;PickEntry *entries;DashDevice devs[2];char **selected;} pk;
+    char dir[MAX_PATH],start_dir[24];const char *ext;int (*folder_filter)(const char *);PickEntry *entries;DashDevice devs[2];char **selected;} pk;
 static const unsigned *buttons;static unsigned input_index,draws;
 static void dashStrCopy(char*out,const char*in,int n){snprintf(out,n,"%s",in);}
 static void dashToast(int kind,const char*s){(void)kind;assert(s);}

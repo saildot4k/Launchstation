@@ -30,6 +30,11 @@
 #include "hdd.h"
 #include "hdd_fio.h"
 #include "hdd_blkio.h"
+#include "../../include/hdd_game_io.h"
+#include "../../include/hdd_partition_dates.h"
+#if defined(_IOP) && defined(APA_USE_ATAD)
+#include "../../include/hdd_format_rpc.h"
+#endif
 
 hdd_file_slot_t *hddFileSlots;
 int fioSema;
@@ -452,6 +457,11 @@ static int apaOpen(s32 device, hdd_file_slot_t *fileSlot, apa_params_t *params, 
         return rv;
     rv = -ENOENT;
 
+    if (clink != NULL && (mode & (FIO_O_CREAT | FIO_O_EXCL)) == (FIO_O_CREAT | FIO_O_EXCL)) {
+        apaCacheFree(clink);
+        return -EEXIST;
+    }
+
     if (clink == NULL && (mode & FIO_O_CREAT)) {
         if ((rv = hddCheckPartitionMax(device, params->size)) >= 0) {
             if ((clink = hddAddPartitionHere(device, params, emptyBlocks, sector, &rv)) != NULL) {
@@ -665,13 +675,32 @@ int hddWrite(iomanX_iop_file_t *f, void *buf, int size)
     if (strcmp(f->device->name, "bhdd") == 0)
         return -EACCES;
 #endif
-    return fioDataTransfer(f, buf, size, BLKIO_DIR_WRITE);
+    hdd_file_slot_t *slot = f->privdata;
+    if (!slot->hdl_extent)
+        return fioDataTransfer(f, buf, size, BLKIO_DIR_WRITE);
+
+    if (size <= 0 || (size & 511)) return -EINVAL;
+    WaitSema(fioSema);
+    const apa_sub_t *extent = &slot->parts[slot->hdl_extent - 1];
+    u32 sectors = size / 512;
+    int ret = -ENOSPC;
+    if (sectors <= extent->length - slot->hdl_sector) {
+        ret = blkIoDmaTransfer(f->unit, buf, extent->start + slot->hdl_sector, sectors, BLKIO_DIR_WRITE);
+        if (ret == 0) {
+            slot->hdl_sector += sectors;
+            ret = size;
+        } else ret = -EIO;
+    }
+    SignalSema(fioSema);
+    return ret;
 }
 
 int hddLseek(iomanX_iop_file_t *f, int post, int whence)
 {
     int rv = 0;
     hdd_file_slot_t *fileSlot;
+
+    if (((hdd_file_slot_t *)f->privdata)->hdl_extent) return -EINVAL;
 
     // test input( no seeking to end point less :P )
     if (whence == FIO_SEEK_END)
@@ -965,7 +994,7 @@ int hddIoctl2(iomanX_iop_file_t *f, int req, void *argp, unsigned int arglen,
             break;
 
         case HIOCFLUSH:
-            blkIoFlushCache(f->unit);
+            rv = blkIoFlushCache(f->unit);
             break;
 
         // cmd set 2
@@ -974,7 +1003,11 @@ int hddIoctl2(iomanX_iop_file_t *f, int req, void *argp, unsigned int arglen,
             break;
 
         case HIOCGETSIZE:
-            rv = fileSlot->parts[*(u32 *)argp].length;
+            /* PS2SDK PFS supplies the index pointer with a zero argument length. */
+            if (argp && (arglen == 0 || arglen == sizeof(u32)) && *(u32 *)argp <= fileSlot->nsub)
+                rv = fileSlot->parts[*(u32 *)argp].length;
+            else
+                rv = -EINVAL;
             break;
 
         case HIOCSETPARTERROR:
@@ -994,10 +1027,24 @@ int hddIoctl2(iomanX_iop_file_t *f, int req, void *argp, unsigned int arglen,
 #ifdef APA_SUPPORT_IOCTL_GETPARTSTART
         // Special HDD.IRX IOCTL2 command for supporting HDLFS
         case HIOCGETPARTSTART:
-            rv = fileSlot->parts[*(u32 *)argp].start;
+            rv = arglen == sizeof(u32) && *(u32 *)argp <= fileSlot->nsub ?
+                 fileSlot->parts[*(u32 *)argp].start : -EINVAL;
             break;
 #endif
 
+        case HDD_IOC_HDL_DATA:
+            rv = -EINVAL;
+            if (arglen == sizeof(u32) && fileSlot->type == APA_TYPE_HDL &&
+                (f->mode & FIO_O_WRONLY) && *(u32 *)argp <= fileSlot->nsub) {
+                u32 sub = *(u32 *)argp;
+                u32 start = sub ? 0x0800 : 0x2000;
+                if (fileSlot->parts[sub].length > start) {
+                    fileSlot->hdl_extent = sub + 1;
+                    fileSlot->hdl_sector = start;
+                    rv = 0;
+                }
+            }
+            break;
         default:
             rv = -EINVAL;
             break;
@@ -1068,6 +1115,70 @@ static int devctlSetOsdMBR(s32 device, hddSetOsdMBR_t *mbrInfo)
     return rv;
 }
 
+static int devctlSetPartitionDates(s32 device, const HddPartitionDateUpdate *updates, unsigned arglen)
+{
+    /* A failed commit leaves recovery to APA's startup journal replay. */
+    static int commitFailed;
+    apa_cache_t *entries[HDD_PARTITION_DATE_BATCH];
+    unsigned count = arglen / sizeof(*updates), i, held = 0;
+    int rv = 0;
+
+    if (device != 0)
+        return -ENODEV;
+    if (!updates || !count || count > HDD_PARTITION_DATE_BATCH || arglen % sizeof(*updates))
+        return -EINVAL;
+    if (commitFailed)
+        return -EINPROGRESS;
+
+    /* Validate the whole batch before modifying any cached header. Sectors
+     * arrive in ascending order, so duplicates are invalid too. */
+    for (i = 0; i < count; i++) {
+        const HddPartitionDateUpdate *update = &updates[i];
+        apa_header_t *header;
+        rv = -EINVAL;
+        if (!update->sector || update->sector >= hddDevices[device].totalLBA ||
+            (i && update->sector <= updates[i - 1].sector) ||
+            strncmp(update->id, "PP.", 3) || !hddPartitionDateValid(&update->after))
+            break;
+        entries[i] = apaCacheGetHeader(device, update->sector, APA_IO_MODE_READ, &rv);
+        if (!entries[i]) {
+            if (rv == 0) rv = -EIO;
+            break;
+        }
+        held++;
+        header = entries[i]->header;
+        rv = -ESTALE;
+        if (header->start != update->sector || !header->length || header->type == APA_TYPE_FREE ||
+            header->type == APA_TYPE_MBR || header->flags & APA_FLAG_SUB ||
+            strncmp(header->id, update->id, sizeof(update->id)) ||
+            memcmp(&header->created, &update->before, sizeof(header->created)))
+            break;
+        rv = -EBUSY;
+        if (entries[i]->flags & APA_CACHE_FLAG_DIRTY)
+            break;
+        rv = 0;
+    }
+
+    if (rv == 0) {
+        for (i = 0; i < count; i++) {
+            apa_header_t *header = entries[i]->header;
+            memcpy(&header->created, &updates[i].after, sizeof(header->created));
+            header->checksum = apaCheckSum(header, 1);
+            entries[i]->flags |= APA_CACHE_FLAG_DIRTY;
+        }
+        rv = apaCacheFlushAllDirty(device);
+        if (rv < 0) {
+            /* Leave the journal intact even if another APA operation runs. */
+            apaCacheProtectJournal();
+            commitFailed = 1;
+            rv = -EINPROGRESS;
+        }
+    }
+    for (i = 0; i < held; i++)
+        apaCacheFree(entries[i]);
+    return rv;
+}
+
 int hddDevctl(iomanX_iop_file_t *f, const char *devname, int cmd, void *arg,
               unsigned int arglen, void *bufp, unsigned int buflen)
 {
@@ -1082,7 +1193,19 @@ int hddDevctl(iomanX_iop_file_t *f, const char *devname, int cmd, void *arg,
         return -ENODEV;
 #endif
 
+#if defined(_IOP) && defined(APA_USE_ATAD)
+    volatile unsigned int *trace = NULL;
+    if (cmd == HDIOC_READSECTOR || cmd == HDIOC_WRITESECTOR || cmd == HDIOC_FLUSH) {
+        iop_library_t library = {.version = 0x0101, .name = HDD_RAW_TRACE_LIBRARY};
+        void **exports = QueryLibraryEntryTable(&library);
+        if (exports) trace = ((HddRawTraceGet)exports[5])();
+    }
+    hddRawTraceMark(trace, HDD_RAW_HDD_LOCK_WAIT);
+#endif
     WaitSema(fioSema);
+#if defined(_IOP) && defined(APA_USE_ATAD)
+    hddRawTraceMark(trace, HDD_RAW_HDD_LOCKED);
+#endif
     switch (cmd) {
         // Command set 1 ('H')
         case HDIOC_DEV9OFF:
@@ -1142,6 +1265,10 @@ int hddDevctl(iomanX_iop_file_t *f, const char *devname, int cmd, void *arg,
 
         case HDIOC_SETOSDMBR:
             rv = devctlSetOsdMBR(f->unit, (hddSetOsdMBR_t *)arg);
+            break;
+
+        case HDD_DEVCTL_SET_PARTITION_DATES:
+            rv = devctlSetPartitionDates(f->unit, arg, arglen);
             break;
 
         case HDIOC_GETSECTORERROR:

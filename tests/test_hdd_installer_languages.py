@@ -28,7 +28,15 @@ english = 'CHANGE_LANGUAGE_2=English\nCHANGE_LANGUAGE_4=French\nCHANGE_LANGUAGE_
 metadata = {'files': [
     {'name': f'language-pak-{code}-v2.0.1.tar.gz', 'sha1': 'b' * 40, 'size': '7000000'}
     for code in ('eng', 'fre', 'jpn', 'zzz')
-] + [{'name': 'channels-jpn-v1.1.0.tar.gz', 'sha1': 'c' * 40, 'size': '979061613'}]}
+] + [{'name': 'channels-jpn-v1.1.0.tar.gz', 'sha1': 'c' * 40, 'size': '979061613'},
+     {'name': 'psbbn-definitive-patch-v5.0.0.tar.gz', 'sha1': 'd' * 40, 'size': '140000000'}]}
+linux_file = {'name': 'PS2Linux.tar.gz', 'size': '269864865'}
+extras = """\nURL="https://archive.org/download/psbbn-test-v5"
+download_linux() {
+    if axel -a https://archive.org/download/ps2-linux-only/PS2Linux.tar.gz -o "${ASSETS_DIR}"; then
+        return 0
+    fi
+}\n"""
 code = r'''
 #define _POSIX_C_SOURCE 200809L
 #include <assert.h>
@@ -39,7 +47,7 @@ code = r'''
 #include "hdd_install.h"
 #include "https_client.h"
 static const unsigned char *bundle;
-static unsigned requests,fail_request;
+static unsigned requests,fail_request,shared_item,missing_linux;
 void httpsSetCaBundle(const unsigned char *data,unsigned size){assert((data!=NULL)==(size!=0));bundle=data;}
 void hddInstallStatus(const char *s,int a,int b){assert(s&&a>=0&&b>=0);}
 void hddInstallLog(const char *s,...){assert(s);}
@@ -48,6 +56,10 @@ void hddInstallLogFlush(HddInstall *in){assert(in);}
 code += '\nstatic const char script[] = ' + json.dumps(script) + ';\n'
 code += 'static const char english[] = ' + json.dumps(english) + ';\n'
 code += 'static const char metadata[] = ' + json.dumps(json.dumps(metadata)) + ';\n'
+code += '\nstatic const char extras[] = ' + json.dumps(extras) + ';\n'
+code += '\nstatic const char extras_shared[] = ' + json.dumps(extras.replace('ps2-linux-only', 'psbbn-test-v5')) + ';\n'
+code += '\nstatic const char metadata_linux[] = ' + json.dumps(json.dumps({'files': [linux_file]})) + ';\n'
+code += '\nstatic const char metadata_shared[] = ' + json.dumps(json.dumps({'files': metadata['files'] + [linux_file]})) + ';\n'
 code += r'''
 int httpsRequest(const char *method,const char *host,const char *path,const char *headers,
  const void *body,int bytes,const char *ca,HttpsResponse *r,char *error,int error_size){
@@ -60,13 +72,19 @@ int httpsRequest(const char *method,const char *host,const char *path,const char
  }else if(!strcmp(host,"raw.githubusercontent.com")){
   assert(strstr(path,"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"));
   if(strstr(path,"/scripts/PSBBN-Installer.sh"))text=script;
+  else if(strstr(path,"/scripts/Extras.sh"))text=shared_item?extras_shared:extras;
   else{assert(strstr(path,"/scripts/assets/lang/eng.txt"));text=english;}
- }else{assert(!strcmp(host,"archive.org")&&!strcmp(path,"/metadata/psbbn-test-v5"));text=metadata;}
+ }else{
+  assert(!strcmp(host,"archive.org"));
+  if(!strcmp(path,"/metadata/psbbn-test-v5"))text=shared_item?metadata_shared:metadata;
+  else{assert(!shared_item&&!strcmp(path,"/metadata/ps2-linux-only"));text=missing_linux?"{\"files\":[]}":metadata_linux;}
+ }
  r->status=200;r->body=strdup(text);r->body_len=strlen(text);return 0;
 }
 void httpsResponseFree(HttpsResponse *r){free(r->body);memset(r,0,sizeof(*r));}
 '''
-for sig in ['static int request(', 'static int upstreamText(', 'static int archiveMetadata(', 'int hddInstallLanguageChoices(']:
+for sig in ['static int request(', 'static int upstreamText(', 'static int archiveMetadata(', 'int hddInstallLanguageChoices(',
+            'static int linuxArchiveSource(', 'static int psbbnArchiveManifest(']:
     code += function(native, sig)
 code += r'''
 #define ETH
@@ -75,31 +93,34 @@ code += r'''
 #define DASH_JOB_VISIBLE 1
 static int ready=1,worker_error,worker_runs,cancel_choice,releases,modal_errors;
 static int dashWorkerAwaitAll(const char *s){assert(s);return 1;}
-static char LaunchElfBootDir[128]="udpfs:/apps/Launchstation/",LaunchElfDir[128]="mc0:/SYS-CONF/";
+static char LaunchElfBootDir[128]="udpfs:/apps/Launchstation/";
+typedef struct { int unused; } iox_stat_t;
 static int source_ready,source_reads,snapshot_ready;
 static void dashSoundMaintain(void){assert(!source_ready&&snapshot_ready);}
 static int ensurePathDeviceStackReady(const char *p){assert(strstr(p,"udpfs:")||strstr(p,"mc0:"));source_ready=1;return 1;}
 static int wleExists(const char *p){assert(source_ready&&strstr(p,"WLE-UPDATE-CA.PEM"));return 1;}
-static int dashStoreBuildPath(char *p,int size,const char *name){return snprintf(p,size,"mc0:/SYS-CONF/%s",name)>=size?-1:0;}
+static int genGetStat(const char *p,iox_stat_t *s){(void)p;(void)s;return -ENOENT;}
 
 '''
-code += function((root / 'src/dash_tools.c').read_text(), 'static int launchstationUpdateCaPath(')
+code += function((root / 'src/dash_tools.c').read_text(), 'void dashHttpsCaPath(')
 code += r'''
-static int dashHttpsCaPath(char *p,int size){return launchstationUpdateCaPath(p,size);}
 int hddInstallLoadCa(HddInstall *in){assert(source_ready&&strstr(in->ca_path,"udpfs:"));source_reads++;snapshot_ready=1;in->ca_data=(unsigned char*)"CA";in->ca_size=2;return 0;}
 void hddInstallRelease(HddInstall *in){in->ca_data=NULL;in->ca_size=0;releases++;}
 static int ensureDashboardIpNetworkReady(void){assert(snapshot_ready&&source_reads);source_ready=0;return ready;}
 static const char *dashboardIpNetworkError(void){return "offline";}
 static void dashModalMessage(int icon,const char *title,const char *body,const char *detail){assert(icon==DI_WARNING&&title&&body&&!detail);modal_errors++;}
+static int elapsed_paused;
+void hddInstallLogPauseElapsed(int paused){assert(paused!=elapsed_paused);elapsed_paused=paused;}
 static int dashWorkerSubmit(const char *s,int flags,void(*run)(void*),void(*done)(void*),void *arg){
- assert(s&&flags==1&&run&&!done);if(worker_error)return -1;run(arg);worker_runs++;return 1;
+ assert(s&&flags==1&&run&&!done&&!elapsed_paused);if(worker_error)return -1;run(arg);worker_runs++;return 1;
 }
-int dashHddInstallAwait(int id,const char *title){assert(id==1&&title);return 1;}
+int dashHddInstallAwait(int id,const char *title,int show_fault_log){assert(id==1&&title&&!show_fault_log);return 1;}
 static int dashModalSelect(const char *title,const char *const *items,int count,int initial){
+ assert(elapsed_paused);
  assert(!strcmp(title,"Choice 6 of 6: PSBBN language")&&count==4&&initial==0&&!strcmp(items[0],"English")&&!strcmp(items[3],"New language"));
  return cancel_choice?-1:3;
 }
-void hddInstallOverall(uint64_t a,uint64_t b){assert(a==1&&b==1);}
+void hddInstallOverall(uint64_t a,uint64_t b){assert(a==1&&b==1&&!elapsed_paused);}
 '''
 a = ui.index('typedef struct {\n    HddInstall *install;')
 code += ui[a:ui.index('#endif', a)]
@@ -107,7 +128,7 @@ code += function(ui, 'const char *dashHddInstallChoiceTitle(')
 code += function(ui, 'int dashHddInstallPrepare(')
 code += r'''
 int main(void){
- HddInstall in={.flags=7,.jail=1};HddInstallLanguage langs[32];char item[96],out[4096],name[128],hash[41];uint32_t size;
+ HddInstall in={.flags=7,.jail=1};HddInstallLanguage langs[32];char item[96],out[4096],name[128];uint32_t size;
  assert(hddInstallLanguages(script,english,langs,32)==5&&!strcmp(langs[3].code,"zzz"));
  assert(hddInstallLanguages(script,english,langs,4)<0);
  assert(hddInstallLanguages("case \"$OTHER\" in\n",english,langs,32)<0);
@@ -115,7 +136,7 @@ int main(void){
  assert(hddInstallArchiveItem(script,item)&&!strcmp(item,"psbbn-test-v5"));
  assert(!hddInstallArchiveItem("\nURL=\"https://archive.org/download/../bad\"",item));
  assert(!hddInstallArchiveItem("\nURL=\"https://elsewhere/download/item\"",item));
- assert(hddInstallArchiveMetadata(metadata,"channels-jpn-v",name,hash,&size)&&size==979061613);
+ assert(hddInstallArchiveMetadata(metadata,"channels-jpn-v",name,&size)&&size==979061613);
  strcpy(in.ca_path,"pfs0:/CA");in.ca_data=(unsigned char*)"CA";in.ca_size=2;
  assert(hddInstallLanguageChoices(&in,langs,32)==4&&requests==4&&!bundle);
  assert(!strcmp(in.commit,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")&&!strcmp(in.archive_item,"psbbn-test-v5"));
@@ -125,20 +146,49 @@ int main(void){
  }
  fail_request=0;requests=0;
  assert(dashHddInstallPrepare(&in)==1&&source_reads==1&&!source_ready&&worker_runs==1&&!strcmp(in.language.code,"zzz")&&in.ca_data);
- cancel_choice=1;assert(dashHddInstallPrepare(&in)==-ECANCELED&&!in.ca_data&&!modal_errors);cancel_choice=0;
+ cancel_choice=1;assert(dashHddInstallPrepare(&in)==-ECANCELED&&!in.ca_data&&!modal_errors&&!elapsed_paused);cancel_choice=0;
  worker_error=1;assert(dashHddInstallPrepare(&in)==0&&!in.ca_data&&modal_errors==1);worker_error=0;
  ready=0;assert(dashHddInstallPrepare(&in)==0&&!in.ca_data&&modal_errors==2);ready=1;
  strcpy(in.language.code,"jpn");
  assert(hddInstallSelectedAsset(&in,HI_CHANNELS)&&hddInstallSelectedAsset(&in,HI_KERNEL_JPN));
  assert(hddInstallConfig(&in,1,out,sizeof(out))>0&&strstr(out,"osd_language = jap\n"));
- assert(hddInstallConfig(&in,0,out,sizeof(out))>0&&strstr(out,"osd_language = jap\n"));
+ assert(hddInstallConfig(&in,0,out,sizeof(out))>0&&!strstr(out,"osd_language"));
  strcpy(in.language.code,"fre");
  assert(!hddInstallSelectedAsset(&in,HI_CHANNELS)&&!hddInstallSelectedAsset(&in,HI_KERNEL_JPN));
  assert(hddInstallConfig(&in,1,out,sizeof(out))>0&&strstr(out,"osd_language = fre\n"));
- assert(hddInstallConfig(&in,0,out,sizeof(out))>0&&strstr(out,"osd_language = fre\n"));
+ assert(hddInstallConfig(&in,0,out,sizeof(out))>0&&!strstr(out,"osd_language"));
+ in.game_launcher=HDD_GAME_RIPTOPL_NEUTRINO;
+ strcpy(in.language.code,"jpn");
+ assert(hddInstallAppConfig(&in,HDD_CONFIG_GAME_LAUNCHER,out,sizeof(out))>0&&strstr(out,"language_text=japanese\nswap_select_btn=0\n")&&strstr(out,"default_core=1\n"));
+ assert(hddInstallAppConfig(&in,HDD_CONFIG_WLE,out,sizeof(out))>0&&!strcmp(out,"language = english\nGUI_Swap_Keys = 0\n"));
+ assert(hddInstallAppConfig(&in,HDD_CONFIG_R3CONFIG,out,sizeof(out))>0&&strstr(out,"default_language = en\n")&&strstr(out,"swap_buttons = 1\n"));
+ strcpy(in.language.code,"por");
+ assert(hddInstallAppConfig(&in,HDD_CONFIG_GAME_LAUNCHER,out,sizeof(out))>0&&strstr(out,"language_text=Portuguese_BR\nswap_select_btn=1\n"));
+ assert(hddInstallAppConfig(&in,HDD_CONFIG_WLE,out,sizeof(out))>0&&!strcmp(out,"language = brazilian\nGUI_Swap_Keys = 1\n"));
+ assert(hddInstallAppConfig(&in,HDD_CONFIG_R3CONFIG,out,sizeof(out))>0&&strstr(out,"default_language = pt\n")&&strstr(out,"swap_buttons = 0\n"));
  strcpy(in.language.code,"hun");assert(hddInstallConfig(&in,1,out,sizeof(out))>0&&strstr(out,"osd_language = eng\n"));
+ const char *phase=NULL;
+ assert(hddInstallLinuxArchiveItem(extras,item)&&!strcmp(item,"ps2-linux-only"));
+ assert(!hddInstallLinuxArchiveItem(script,item));
+ assert(!hddInstallLinuxArchiveItem("download_linux() {\n if axel -a https://archive.org/download/../PS2Linux.tar.gz -o .; then\n fi\n}",item));
+ assert(!hddInstallLinuxArchiveItem("download_linux() {\n if axel -a https://example.org/download/item/PS2Linux.tar.gz -o .; then\n fi\n}",item));
+ assert(!hddInstallLinuxArchiveItem("download_linux() {\n if axel -a https://archive.org/download/item/PS2Linux.tar.gz?x -o .; then\n fi\n}",item));
+ assert(!hddInstallLinuxArchiveItem("download_linux() {\n if axel -a https://archive.org/download/one/PS2Linux.tar.gz -o .; then\n fi\n if axel -a https://archive.org/download/two/PS2Linux.tar.gz -o .; then\n fi\n}",item));
+ strcpy(in.language.code,"eng");in.error[0]=0;item[0]=0;requests=0;bundle=(unsigned char*)"CA";
+ assert(psbbnArchiveManifest(&in,item,&phase)==0&&requests==1&&!item[0]&&!in.sizes[HI_PS2LINUX]);
+ in.flags|=HDD_INSTALL_PS2LINUX;
+ requests=0;
+ assert(psbbnArchiveManifest(&in,item,&phase)==0&&requests==3&&!strcmp(item,"ps2-linux-only"));
+ assert(!strcmp(in.archive_item,"psbbn-test-v5")&&in.sizes[HI_SYSTEM]==140000000&&in.sizes[HI_PS2LINUX]==269864865);
+ requests=0;item[0]=0;
+ assert(linuxArchiveSource(&in,item)==0&&requests==1&&!strcmp(item,"ps2-linux-only"));
+ requests=0;missing_linux=1;
+ assert(psbbnArchiveManifest(&in,item,&phase)==-EINVAL&&requests==3&&strstr(in.error,"ps2-linux-only"));
+ requests=0;missing_linux=0;shared_item=1;in.error[0]=0;
+ assert(psbbnArchiveManifest(&in,item,&phase)==0&&requests==2&&!strcmp(item,"psbbn-test-v5"));
+ bundle=NULL;
  in.flags=0;requests=worker_runs=0;assert(dashHddInstallPrepare(&in)==1&&!requests&&!worker_runs);
- puts("PASS: dynamic language additions, unavailable-pack filtering, Japanese dependencies, pinned metadata, network failure, cancellation and matching OSD configuration");
+ puts("PASS: dynamic language additions, unavailable-pack filtering, Japanese dependencies, pinned and separately hosted Linux archives, network failure, cancellation and matching OSD configuration");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='hdd-installer-languages-') as directory:

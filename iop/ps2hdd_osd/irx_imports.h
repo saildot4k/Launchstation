@@ -34,6 +34,9 @@
 #ifndef I_iomanX_DelDrv
 #define I_iomanX_DelDrv DECLARE_IMPORT(21, iomanX_DelDrv)
 #endif
+#ifdef APA_USE_ATAD
+#include <loadcore.h>
+#endif
 #include <stdio.h>
 #include <sysclib.h>
 #include <sysmem.h>

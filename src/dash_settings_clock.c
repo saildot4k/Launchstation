@@ -25,12 +25,12 @@ static void clockFieldLimits(int value[6], const int minimum[6], const int maxim
 }
 
 /* Keep all edits local until Apply, including preferences and AM/PM. */
-static int editClockDateTime(int fields[6], MenuClockSettings *settings)
+static int editClockDateTime(int fields[6], MenuClockSettings *settings, int *time_edited)
 {
 	static const char *const labels[] = {"Year", "Month", "Day", "Hour", "Minute", "Second", "AM/PM",
 	                                      "Time zone (UTC)", "Daylight saving", "Hour format"};
 	int minimum[6], maximum[6], low[6], high[6];
-	int value[6], sel = 0, i, accepted = 0;
+	int value[6], sel = 0, i, accepted = 0, edited = 0;
 	MenuClockSettings choice = *settings;
 	char description[80];
 	float open = 0.0f, sx = 0.0f, sy = 0.0f, sw = 0.0f;
@@ -63,6 +63,9 @@ static int editClockDateTime(int fields[6], MenuClockSettings *settings)
 		if (shoulders & (DASH_IN_R1 | DASH_IN_R2)) step = 10;
 		if (shoulders & (DASH_IN_L1 | DASH_IN_L2)) step = -10;
 		if (step) {
+			int time_field = sel == 6 ? 3 : sel;
+			int previous = time_field < 6 ? value[time_field] : 0;
+
 			if (sel < 6) {
 				if (sel == 3 && choice.use_12h) {
 					int hour = value[3] % 12;
@@ -93,6 +96,8 @@ static int editClockDateTime(int fields[6], MenuClockSettings *settings)
 			}
 			dashClockManualLimitsForSettings(minimum, maximum, &choice);
 			clockFieldLimits(value, minimum, maximum, low, high);
+			if (time_field < 6 && value[time_field] != previous)
+				edited = 1;
 			dashSoundPlay(DASH_SND_CURSOR);
 		}
 		if (in.pressed & DASH_IN_OK) { accepted = 1; break; }
@@ -106,7 +111,7 @@ static int editClockDateTime(int fields[6], MenuClockSettings *settings)
 		sy = dashApproach(sy, target_y, 22.0f * dashAnimSpeed(), dt);
 		sw = dashApproach(sw, target_w, 22.0f * dashAnimSpeed(), dt);
 		oe = dashEaseOutCubic(open);
-		snprintf(description, sizeof(description), "Local date and time (%d-%d). Apply also saves system preferences.", minimum[0], maximum[0]);
+		snprintf(description, sizeof(description), "Local date and time (%d-%d). Apply saves any preference changes.", minimum[0], maximum[0]);
 		dashRenderScene();
 		dashModalBackdrop(oe);
 		dashGfxPushAlpha(oe);
@@ -174,7 +179,11 @@ static int editClockDateTime(int fields[6], MenuClockSettings *settings)
 		dashGfxPopAlpha();
 		dashGfxPresent();
 	}
-	if (accepted) { memcpy(fields, value, sizeof(value)); *settings = choice; }
+	if (accepted) {
+		if (time_edited) *time_edited = edited && memcmp(fields, value, sizeof(value)) != 0;
+		memcpy(fields, value, sizeof(value));
+		*settings = choice;
+	}
 	dashSoundPlay(accepted ? DASH_SND_CONFIRM : DASH_SND_CANCEL);
 	dashInputFlush();
 	return accepted;
@@ -182,32 +191,44 @@ static int editClockDateTime(int fields[6], MenuClockSettings *settings)
 
 static void setClockManually(void)
 {
-	char input[40], date[16], time[16], result[160];
+	char input[40], date[16], time[16], result[192];
 	int fields[] = {2000, 1, 1, 0, 0, 0};
-	int use12, datefmt;
-	MenuClockSettings preferences;
-	int ok;
+	int use12, datefmt, clock_valid, time_edited, save_settings, write_time, ok;
+	MenuClockSettings original, preferences;
 
 	if (!dashWorkerAwaitAll("Finishing background storage work")) return;
 	filerRootMcPollIdle();
 	menuTitleLoadSavedClockSettings();
-	if (!menuTitleGetClockFields(&fields[0], &fields[1], &fields[2], &fields[3], &fields[4], &fields[5],
-	                             &use12, &datefmt)) {
+	clock_valid = menuTitleGetClockFields(&fields[0], &fields[1], &fields[2], &fields[3], &fields[4], &fields[5],
+	                                      &use12, &datefmt);
+	if (!clock_valid) {
 		fields[0] = 2000;
 		fields[1] = fields[2] = 1;
 		fields[3] = fields[4] = fields[5] = 0;
 	}
-	menuTitleGetClockSettings(&preferences);
-	if (!editClockDateTime(fields, &preferences))
+	menuTitleGetClockSettings(&original);
+	preferences = original;
+	if (!editClockDateTime(fields, &preferences, &time_edited))
 		return;
-	menuTitleFormatClockDate(date, sizeof(date), fields[0], fields[1], fields[2], preferences.date_format);
-	menuTitleFormatClockTime(time, sizeof(time), fields[3], fields[4], fields[5], preferences.use_12h);
-	snprintf(input, sizeof(input), "%s %s", date, time);
+
+	save_settings = preferences.timezone_minutes != original.timezone_minutes ||
+	                preferences.daylight_saving != original.daylight_saving ||
+	                preferences.use_12h != original.use_12h;
+	write_time = time_edited || (!clock_valid && !save_settings);
+	if (!write_time && !save_settings)
+		return;
+	if (write_time) {
+		menuTitleFormatClockDate(date, sizeof(date), fields[0], fields[1], fields[2], preferences.date_format);
+		menuTitleFormatClockTime(time, sizeof(time), fields[3], fields[4], fields[5], preferences.use_12h);
+		snprintf(input, sizeof(input), "%s %s", date, time);
+	}
 	if (!dashWorkerAwaitAll("Finishing background storage work")) return;
 	filerRootMcPollIdle();
-	ok = dashClockSetManualWithSettings(fields, &preferences, result, sizeof(result));
+	ok = dashClockSetManualWithSettings(write_time ? fields : NULL, &preferences,
+	                                   save_settings, result, sizeof(result));
 	dashModalMessage(ok ? DI_CHECK : DI_WARNING,
-	                 ok ? "PS2 clock updated" : "Clock update failed", result, input);
+	                 ok ? (write_time ? "PS2 clock updated" : "Clock preferences saved") : "Clock update failed",
+	                 result, write_time ? input : NULL);
 }
 
 #ifdef ETH

@@ -84,6 +84,13 @@ typedef struct {
 } HttpsTls;
 
 static HttpsStatusCallback https_status_callback;
+static int https_retryable;
+int httpsFailureRetryable(void) { return https_retryable; }
+static int tlsTransportError(int result)
+{
+    return result == 0 || result == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY ||
+           result == MBEDTLS_ERR_SSL_CONN_EOF || result == MBEDTLS_ERR_SSL_TIMEOUT;
+}
 static void *https_status_arg;
 static HttpsStatusCallback https_trace_callback;
 static void *https_trace_arg;
@@ -323,14 +330,29 @@ static void set_error(char *error, int error_size, const char *where, int code)
         snprintf(error, error_size, "%s", where);
 }
 
-static unsigned char *read_file(const char *path, int *size)
+/* Keep the PEM as a tracked compiler dependency so bundle changes rebuild
+ * the native HTTPS client. The final byte terminates it for Mbed TLS. */
+static const unsigned char embedded_ca[] = {
+#embed "../res/WLE-UPDATE-CA.PEM" suffix(, 0)
+};
+_Static_assert(sizeof(embedded_ca) > 1 && sizeof(embedded_ca) <= 256 * 1024 + 1,
+               "Invalid embedded HTTPS CA bundle size");
+
+unsigned char *httpsLoadCaBundle(const char *path, unsigned *size)
 {
     unsigned char *buf;
     s64 len;
     int fd, done = 0;
 
-    if (size)
-        *size = 0;
+    *size = 0;
+    if (!path[0]) {
+        buf = malloc(sizeof(embedded_ca));
+        if (buf) {
+            memcpy(buf, embedded_ca, sizeof(embedded_ca));
+            *size = sizeof(embedded_ca) - 1;
+        }
+        return buf;
+    }
     fd = genOpen(path, FIO_O_RDONLY);
     if (fd < 0)
         return NULL;
@@ -346,17 +368,19 @@ static unsigned char *read_file(const char *path, int *size)
     }
     while (done < len) {
         int r = genRead(fd, buf + done, (int)(len - done));
-        if (r <= 0) {
+        if (r <= 0 || r > len - done) {
             free(buf);
             genClose(fd);
             return NULL;
         }
         done += r;
     }
-    genClose(fd);
+    if (genClose(fd) < 0) {
+        free(buf);
+        return NULL;
+    }
     buf[len] = 0;
-    if (size)
-        *size = (int)len;
+    *size = (unsigned)len;
     return buf;
 }
 
@@ -428,7 +452,7 @@ static int tls_open(HttpsTls *tls, const char *host, const char *ca_path,
 {
     static const unsigned char personal[] = "Launchstation HTTPS";
     unsigned char *ca_data = NULL;
-    int ca_len = 0;
+    unsigned ca_len = 0;
     u32 network_start;
     int r;
 
@@ -440,22 +464,22 @@ static int tls_open(HttpsTls *tls, const char *host, const char *ca_path,
     mbedtls_ctr_drbg_init(&tls->ctr);
     mbedtls_entropy_init(&tls->entropy);
 
-    if (ca_path == NULL || ca_path[0] == '\0') {
+    if (ca_path == NULL) {
         set_error(error, error_size, "HTTPS CA bundle is required", 0);
         goto fail;
     }
-    httpsTrace("TLS begin host=%s CA=%s", host, ca_path);
+    httpsTrace("TLS begin host=%s CA=%s", host, *ca_path ? ca_path : "embedded");
     httpsStatus("Loading trusted certificates");
     if (https_ca_bundle && https_ca_size && https_ca_size <= 256 * 1024) {
         ca_len = https_ca_size;
         ca_data = malloc(ca_len + 1);
         if (ca_data) { memcpy(ca_data, https_ca_bundle, ca_len); ca_data[ca_len] = 0; }
-    } else ca_data = read_file(ca_path, &ca_len);
+    } else ca_data = httpsLoadCaBundle(ca_path, &ca_len);
     if (ca_data == NULL) {
         set_error(error, error_size, "Could not read HTTPS CA bundle", 0);
         goto fail;
     }
-    httpsTrace("CA loaded: %d bytes", ca_len);
+    httpsTrace("CA loaded: %u bytes", ca_len);
     r = mbedtls_x509_crt_parse(&tls->ca, ca_data, (size_t)ca_len + 1);
     httpsTrace("CA parse rc=%d", r);
     free(ca_data);
@@ -472,6 +496,7 @@ static int tls_open(HttpsTls *tls, const char *host, const char *ca_path,
     r = ps2_tcp_connect(&tls->sock, host);
     https_entropy_network_ticks ^= (cpu_ticks() - network_start) ^ cpu_ticks();
     if (r != 0) {
+        https_retryable = 1;
         set_error(error, error_size, "TCP connection", 0);
         goto fail;
     }
@@ -512,6 +537,7 @@ static int tls_open(HttpsTls *tls, const char *host, const char *ca_path,
             if (wait_tls_io(tls, r) == 0)
                 continue;
             httpsTrace("TLS handshake idle timeout host=%s", host);
+            https_retryable = 1;
             set_error(error, error_size, "TLS handshake timed out", 0);
             goto fail;
         }
@@ -519,8 +545,10 @@ static int tls_open(HttpsTls *tls, const char *host, const char *ca_path,
          * its flags here, before freeing the session, as well as on success. */
         if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED)
             tls_verify_error(tls, host, error, error_size, r);
-        else
+        else {
+            https_retryable = tlsTransportError(r);
             set_error(error, error_size, "TLS handshake", r);
+        }
         goto fail;
     }
     u32 verified = mbedtls_ssl_get_verify_result(&tls->ssl);
@@ -548,10 +576,12 @@ static int ssl_write_all(HttpsTls *tls, const void *data, int len,
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
             if (wait_tls_io(tls, r) == 0)
                 continue;
+            https_retryable = 1;
             set_error(error, error_size, "HTTPS write timed out", 0);
             return -1;
         }
         if (r <= 0) {
+            https_retryable = tlsTransportError(r);
             set_error(error, error_size, "HTTPS write", r);
             return -1;
         }
@@ -795,6 +825,7 @@ int httpsRequest(const char *method, const char *host, const char *path,
                  char *error, int error_size)
 {
     HttpsTls tls;
+    https_retryable = 0;
 
     if (response == NULL || method == NULL || host == NULL || path == NULL ||
         ca_path == NULL || body_len < 0)
@@ -848,6 +879,7 @@ typedef struct {
 typedef struct {
     unsigned char *data;
     int used, offset;
+    unsigned char *memory;
 } HttpsDownloadBuffer;
 
 /* TLS records and HTTP chunks have arbitrary lengths and source alignment.
@@ -887,6 +919,11 @@ static int download_write(int fd, HttpsDownloadBuffer *buffer,
     if (len < 0 || *written > max_bytes - len) {
         set_error(error, error_size, "HTTPS download exceeds the size limit", 0);
         return -1;
+    }
+    if (buffer->memory) {
+        memcpy(buffer->memory + *written, data, len);
+        buffer->offset += len;
+        done = len;
     }
     while (done < len) {
         int take = HTTPS_IO - buffer->used;
@@ -1050,17 +1087,18 @@ static int downloadPersistent(const char *headers)
     return download_batch;
 }
 
-static int downloadOnce(const char *url, int fd, const char *ca_path,
+static int downloadOnce(const char *url, int fd, void *memory, const char *ca_path,
                     int max_bytes, int *out_size,
                     unsigned char digest[32],
                     HttpsProgressCallback progress, void *progress_arg,
-                    char *error, int error_size, int *retry)
+                    HttpsDownloadControl control, char *error, int error_size, int *retry)
 {
     char current[HTTPS_LOCATION_MAX];
     int redirect;
     *retry = 0;
+    https_retryable = 0;
 
-    if (url == NULL || fd < 0 || ca_path == NULL || max_bytes <= 0)
+    if (url == NULL || (fd < 0 && !memory) || ca_path == NULL || max_bytes <= 0)
         return -1;
     if (strlen(url) >= sizeof(current)) {
         set_error(error, error_size, "HTTPS download URL is too long", 0);
@@ -1073,6 +1111,8 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
         memset(digest, 0, 32);
 
     for (redirect = 0; redirect < 6; redirect++) {
+        int stopped = control ? control(progress_arg) : 0;
+        if (stopped < 0) return stopped;
         HttpsTls *tls;
         int reused = 0, persistent = 0;
         char host[256], path[2048], request[4096];
@@ -1083,7 +1123,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
         mbedtls_sha256_context sha;
         mbedtls_sha256_context *checksum = digest ? &sha : NULL;
         HttpsChunkDecoder decoder;
-        HttpsDownloadBuffer buffer;
+        HttpsDownloadBuffer buffer = {.memory = memory};
 
         raw = malloc(HTTPS_HEADER_MAX + HTTPS_IO + 1);
         /* Keep TLS input and the aligned file-output batch separate. */
@@ -1136,6 +1176,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
                 downloadDrop(tls);
                 free(raw);
                 free(io_buf);
+                https_retryable = 1;
                 set_error(error, error_size, "HTTPS download timed out", 0);
                 return -1;
             }
@@ -1144,6 +1185,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
                 downloadDrop(tls);
                 free(raw);
                 free(io_buf);
+                https_retryable = tlsTransportError(r);
                 set_error(error, error_size, "Truncated HTTPS download headers", 0);
                 return -1;
             }
@@ -1212,6 +1254,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
             free(io_buf);
             if (error != NULL && error_size > 0)
                 snprintf(error, error_size, "HTTPS download returned HTTP %d", status);
+            https_retryable = status == 408 || status == 502 || status == 503 || status == 504;
             return status == 404 ? -ENOENT : -1;
         }
 
@@ -1247,7 +1290,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
 
         persistent = (chunked || content_length >= 0) && downloadPersistent(raw);
         complete = !chunked && content_length == 0;
-        if (genLseek(fd, 0, SEEK_SET) != 0) {
+        if (!memory && genLseek(fd, 0, SEEK_SET) != 0) {
             downloadDrop(tls);
             free(raw);
             free(io_buf);
@@ -1264,6 +1307,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
             return -1;
         }
         memset(&decoder, 0, sizeof(decoder));
+        if (control && (stopped = control(progress_arg)) < 0) goto cancelled;
         if (progress) progress(0, chunked || content_length < 0 ? 0 : content_length, progress_arg);
 
         if (body_len > 0) {
@@ -1298,6 +1342,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
         if (progress) progress(buffer.offset, chunked || content_length < 0 ? 0 : content_length, progress_arg);
 
         while (!complete) {
+            if (control && (stopped = control(progress_arg)) < 0) goto cancelled;
             r = mbedtls_ssl_read(&tls->ssl, io_buf, HTTPS_IO);
             if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) {
                 if (wait_tls_io(tls, r) == 0)
@@ -1305,6 +1350,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
                 mbedtls_sha256_free(&sha);
                 downloadDrop(tls);
                 free(io_buf);
+                https_retryable = 1;
                 set_error(error, error_size, "HTTPS download timed out", 0);
                 return -1;
             }
@@ -1313,6 +1359,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
                     mbedtls_sha256_free(&sha);
                     downloadDrop(tls);
                     free(io_buf);
+                    https_retryable = 1;
                     set_error(error, error_size, "Truncated chunked HTTPS download", 0);
                     return -1;
                 }
@@ -1320,6 +1367,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
                     mbedtls_sha256_free(&sha);
                     downloadDrop(tls);
                     free(io_buf);
+                    https_retryable = 1;
                     set_error(error, error_size, "Truncated HTTPS download", 0);
                     return -1;
                 }
@@ -1330,6 +1378,7 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
                 mbedtls_sha256_free(&sha);
                 downloadDrop(tls);
                 free(io_buf);
+                https_retryable = tlsTransportError(r);
                 set_error(error, error_size, "HTTPS download read failed", r);
                 return -1;
             }
@@ -1385,10 +1434,36 @@ static int downloadOnce(const char *url, int fd, const char *ca_path,
             *out_size = written;
         if (progress) progress(written, written, progress_arg);
         return 0;
+
+cancelled:
+        mbedtls_sha256_free(&sha);
+        downloadDrop(tls);
+        free(raw);
+        free(io_buf);
+        return stopped;
     }
 
     set_error(error, error_size, "Too many HTTPS redirects", 0);
     return -1;
+}
+
+int httpsDownloadFdControlled(const char *url, int fd, const char *ca_path,
+                              int max_bytes, int *out_size, unsigned char digest[32],
+                              HttpsProgressCallback progress, void *progress_arg,
+                              HttpsDownloadControl control, char *error, int error_size)
+{
+    int retry, ret = downloadOnce(url, fd, NULL, ca_path, max_bytes, out_size, digest,
+                                  progress, progress_arg, control, error, error_size, &retry);
+    /* Retry once only when a reused session failed before any file payload.
+     * Partial body failures are returned to the caller; never append a retry. */
+    if (ret < 0 && retry)
+        ret = downloadOnce(url, fd, NULL, ca_path, max_bytes, out_size, digest,
+                            progress, progress_arg, control, error, error_size, &retry);
+    if (ret >= 0) {
+        https_retryable = 0;
+        if (error && error_size > 0) error[0] = 0;
+    }
+    return ret;
 }
 
 int httpsDownloadFd(const char *url, int fd, const char *ca_path,
@@ -1396,13 +1471,18 @@ int httpsDownloadFd(const char *url, int fd, const char *ca_path,
                     HttpsProgressCallback progress, void *progress_arg,
                     char *error, int error_size)
 {
-    int retry, ret = downloadOnce(url, fd, ca_path, max_bytes, out_size, digest,
-                                  progress, progress_arg, error, error_size, &retry);
-    /* Retry once only when a reused session failed before any file payload.
-     * Partial body failures are returned to the caller; never append a retry. */
+    return httpsDownloadFdControlled(url, fd, ca_path, max_bytes, out_size, digest,
+                                     progress, progress_arg, NULL, error, error_size);
+}
+
+int httpsDownloadMemory(const char *url, void *data, int max_bytes, int *out_size,
+                        const char *ca_path, char *error, int error_size)
+{
+    int retry;
+    int ret = downloadOnce(url, -1, data, ca_path, max_bytes, out_size, NULL,
+                           NULL, NULL, NULL, error, error_size, &retry);
     if (ret < 0 && retry)
-        ret = downloadOnce(url, fd, ca_path, max_bytes, out_size, digest,
-                            progress, progress_arg, error, error_size, &retry);
-    if (ret >= 0 && error && error_size > 0) error[0] = 0;
+        ret = downloadOnce(url, -1, data, ca_path, max_bytes, out_size, NULL,
+                           NULL, NULL, NULL, error, error_size, &retry);
     return ret;
 }

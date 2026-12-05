@@ -39,7 +39,7 @@ int hddApaLimit(HddFsReadSector read, void *ctx, uint32_t sectors, uint32_t *lim
         *limit = sectors;
         return 0;
     }
-    /* APA Jail A2: first MBR entry covers APA; following entries cover
+    /* APA-Jail A2: first MBR entry covers APA; following entries cover
      * recovery and FAT/exFAT. Reject unfamiliar/overlapping hybrid maps. */
     if (b[450] != 0x17 || get32(b + 454) != 2048) return -EIO;
     for (i = 0; i < 4; i++) {

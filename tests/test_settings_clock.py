@@ -63,7 +63,7 @@ static MenuClockSettings preferences,expected_preferences;
 static int box_values,meridiem,shown_12h,dynamic_limits,limits_calls;
 static char shown_zone[20],shown_dst[20];
 static int current[6], expected[6], minimum[6], maximum[6], menus, field_reads, manual_writes, messages, last_icon;
-static int allow_wait=1,waits;
+static int allow_wait=1,waits, rtc_writes, preference_saves;
 static int dashWorkerAwaitAll(const char *title) { assert(title);waits++;return allow_wait; }
 static void filerRootMcPollIdle(void) {}
 static int menuTitleLoadSavedClockSettings(void) { return 1; }
@@ -190,8 +190,9 @@ static int menuTitleGetClockFields(int *y,int *m,int *d,int *h,int *mi,int *s,in
     field_reads++;*y=current[0];*m=current[1];*d=current[2];*h=current[3];*mi=current[4];*s=current[5];
     *u=preferences.use_12h;*f=preferences.date_format;return rtc_valid;
 }
-static int dashClockSetManualWithSettings(const int got[6],const MenuClockSettings *settings,char *result,int cap) {
-    assert(!memcmp(got,expected,sizeof(expected)));
+static int dashClockSetManualWithSettings(const int got[6],const MenuClockSettings *settings,int save_settings,char *result,int cap) {
+    if(got){ assert(!memcmp(got,expected,sizeof(expected)));rtc_writes++; }
+    preference_saves+=save_settings;
     assert(!memcmp(settings,&expected_preferences,sizeof(*settings)));
     manual_writes++;snprintf(result,cap,"%s",manual_ok?"Clock verified":"RTC write failed");return manual_ok;
 }
@@ -225,7 +226,7 @@ static void reset(void) {
     memcpy(current,initial,sizeof(current));memcpy(expected,initial,sizeof(expected));
     preferences=expected_preferences=(MenuClockSettings){-480,0,0,2};dynamic_limits=limits_calls=0;
     choice=-1;rtc_valid=manual_ok=1;font_width=7;shoulder_width=24;
-    menus=field_reads=manual_writes=messages=0;
+    menus=field_reads=manual_writes=rtc_writes=preference_saves=messages=0;
     flushes=ticks=renders=presents=input_count=input_index=0;
     memset(sounds,0,sizeof(sounds));panel_open=0;
     last_title[0]=last_body[0]=last_detail[0]=0;
@@ -234,7 +235,7 @@ static void reset(void) {
 #endif
 }
 static void acceptAndCheck(int fields[6]) {
-    press(DASH_IN_OK);assert(editClockDateTime(fields,&preferences));
+    press(DASH_IN_OK);assert(editClockDateTime(fields,&preferences,NULL));
     assert(!memcmp(&preferences,&expected_preferences,sizeof(preferences)));
     assert(!memcmp(fields,expected,sizeof(expected)) && input_index==input_count);
     assert(flushes==2 && sounds[0]==1 && !sounds[1] && renders==input_count-1);
@@ -309,7 +310,7 @@ int main(void) {
     /* Cancel leaves caller data intact after edits, including menu-button cancellation. */
     for(int cancel=0;cancel<2;cancel++) {
         reset();press(DASH_IN_UP);press(DASH_IN_RIGHT);press(DASH_IN_DOWN);
-        press(cancel?DASH_IN_MENU:DASH_IN_BACK);assert(!editClockDateTime(current,&preferences));
+        press(cancel?DASH_IN_MENU:DASH_IN_BACK);assert(!editClockDateTime(current,&preferences,NULL));
         assert(!memcmp(current,expected,sizeof(current)) && sounds[1]==1 && !sounds[0] && flushes==2);
     }
     /* Saved 12-hour format renders midnight/noon correctly and keeps canonical 24-hour values. */
@@ -337,7 +338,7 @@ int main(void) {
         if(control==7)assert(!strcmp(shown_zone,"-07:00"));
         if(control==8)assert(!strcmp(shown_dst,"On (+1h)"));
         reset();selectControl(control);repeatShoulder(DASH_IN_R1);press(DASH_IN_BACK);
-        assert(!editClockDateTime(current,&preferences));
+        assert(!editClockDateTime(current,&preferences,NULL));
         assert(!memcmp(&preferences,&expected_preferences,sizeof(preferences)) && !manual_writes);
     }
     /* The boundary date is reclamped in the same frame as a preference change. */
@@ -364,7 +365,7 @@ int main(void) {
         press(0);acceptAndCheck(current);
         reset();preferences.timezone_minutes=expected_preferences.timezone_minutes=saved_zones[i];
         selectControl(7);press(DASH_IN_UP);press(DASH_IN_BACK);
-        assert(!editClockDateTime(current,&preferences));
+        assert(!editClockDateTime(current,&preferences,NULL));
         assert(!memcmp(&preferences,&expected_preferences,sizeof(preferences)));
     }
     /* The first edit reaches the next whole hour in either direction, across zero too. */
@@ -388,7 +389,7 @@ int main(void) {
     assert(field_reads==1 && !manual_writes && !messages && flushes==2);
     reset();choice=0;selectField(3);press(DASH_IN_UP);expected[3]++;press(DASH_IN_OK);dashSettingsSetPs2Clock();
     assert(manual_writes==1 && messages==1 && last_icon==DI_CHECK && !strcmp(last_title,"PS2 clock updated"));
-    assert(!strcmp(last_detail,"08/11/2026 09:30:15"));
+    assert(rtc_writes==1 && !preference_saves && !strcmp(last_detail,"08/11/2026 09:30:15"));
 #ifdef ETH
     assert(waits==2 && !syncs); /* Storage settles; manual entry never starts the network. */
 #endif
@@ -396,7 +397,30 @@ int main(void) {
     current[3]=expected[3]=0;selectControl(6);press(DASH_IN_UP);expected[3]=12;
     press(DASH_IN_OK);dashSettingsSetPs2Clock();
     assert(manual_writes==1 && !strcmp(last_detail,"08/11/2026 12:30:15 PM"));
-    reset();choice=0;manual_ok=0;press(DASH_IN_OK);dashSettingsSetPs2Clock();
+    /* Save each preference on its own, without writing the staged local time to RTC. */
+    for(int control=7;control<=9;control++) {
+        reset();choice=0;selectControl(control);press(DASH_IN_UP);
+        if(control==7)expected_preferences.timezone_minutes=-420;
+        if(control==8)expected_preferences.daylight_saving=1;
+        if(control==9)expected_preferences.use_12h=1;
+        press(DASH_IN_OK);dashSettingsSetPs2Clock();
+        assert(manual_writes==1 && preference_saves==1 && !rtc_writes);
+        assert(!strcmp(last_title,"Clock preferences saved") && !last_detail[0]);
+    }
+    /* Clamping the editor at a boundary during a preference edit is not a time edit. */
+    reset();choice=0;dynamic_limits=1;memcpy(current,west_min,sizeof(current));
+    selectControl(8);press(DASH_IN_UP);expected_preferences.daylight_saving=1;
+    press(DASH_IN_OK);dashSettingsSetPs2Clock();
+    assert(preference_saves==1 && !rtc_writes);
+    /* Combined updates dispatch the staged time and preferences together. */
+    reset();choice=0;selectControl(3);press(DASH_IN_UP);expected[3]++;
+    selectField(3);press(DASH_IN_UP);expected_preferences.timezone_minutes=-420;
+    press(DASH_IN_OK);dashSettingsSetPs2Clock();
+    assert(rtc_writes==1 && preference_saves==1 && !strcmp(last_detail,"08/11/2026 09:30:15"));
+    reset();choice=0;press(DASH_IN_OK);dashSettingsSetPs2Clock();assert(!manual_writes);
+    reset();choice=0;press(DASH_IN_UP);press(DASH_IN_DOWN);press(DASH_IN_OK);
+    dashSettingsSetPs2Clock();assert(!manual_writes);
+    reset();choice=0;manual_ok=0;press(DASH_IN_UP);expected[0]++;press(DASH_IN_OK);dashSettingsSetPs2Clock();
     assert(manual_writes==1 && messages==1 && last_icon==DI_WARNING && !strcmp(last_body,"RTC write failed"));
     reset();choice=0;rtc_valid=0;memcpy(expected,lower,sizeof(expected));press(0);press(DASH_IN_OK);dashSettingsSetPs2Clock();
     assert(manual_writes==1 && messages==1 && !strcmp(last_detail,"01/01/2000 00:00:00"));
