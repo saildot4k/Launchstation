@@ -92,6 +92,13 @@ static void dashHomeRebuild(void) {}
 static void dashAppsRebuildView(void) {}
 static void updateIpConfigRuntimeState(void) {}
 """
+if "static void restorePageSelection(" in source:
+    code += """
+typedef struct { int unused; } SetItem;
+static int page, item;
+static const SetItem *pageItemAt(int p, int i) { (void)p; (void)i; return NULL; }
+static void restorePageSelection(const SetItem *selected) { (void)selected; }
+"""
 code += source[source.index("static int session;"):source.index("static const char *const onoff")]
 if "enum { SESSION_SAVE_CNF" in source:
     code += source[source.index("enum { SESSION_SAVE_CNF"):source.index("static void cfgSaveRun(")]

@@ -14,9 +14,6 @@
 
 #define RIP_CHUNK 32
 #define DVD_MAX_LAYER 2300000u
-#ifdef EXFAT
-#define RIP_ATA_POPS "ata0:/POPS"
-#endif
 
 enum { RIP_ISO, RIP_HDL, RIP_BIN, RIP_VCD };
 
@@ -305,26 +302,44 @@ static int ripCanStage(const char *path)
            !strncmp(path, "mx4sio", 6) || !strncmp(path, "cf", 2);
 }
 
-#ifdef EXFAT
-static int ripToAtaPops(const DiscRip *job)
+static int ripMemoryCardPath(const char *path)
 {
-    return job->format == RIP_VCD && !stricmp(job->folder, RIP_ATA_POPS "/");
+    return !strncmp(path, "mc", 2) || !strncmp(path, "vmc", 3);
 }
 
-static int ensureAtaPopsDirectory(void)
+static int ripDirectoryStatus(char *path)
 {
     iox_stat_t stat;
-    int ret = genGetStat(RIP_ATA_POPS, &stat);
-    if (ret == -ENOENT) {
-        int created = genMkdir(RIP_ATA_POPS, 0777);
-        if (created >= 0) return 0;
-        /* Another operation may have created the directory after the stat. */
-        ret = genGetStat(RIP_ATA_POPS, &stat);
-        if (ret < 0) return created;
-    }
-    return ret < 0 ? ret : FIO_S_ISDIR(stat.mode) ? 0 : -ENOTDIR;
+    int ret = genGetStat(path, &stat);
+    if (ret >= 0) return FIO_S_ISDIR(stat.mode) ? 0 : -ENOTDIR;
+    if (strncmp(path, "host", 4) && strncmp(path, "udpfs", 5)) return ret;
+
+    /* Network drivers can lack stat support. */
+    int fd = genDopen(path);
+    if (fd < 0) return -ENOENT;
+    genDclose(fd);
+    return 0;
 }
-#endif
+
+static int ensureRipPopsDirectory(const char *folder)
+{
+    char path[MAX_PATH];
+    int ret = genFixPath(folder, path);
+    if (ret < 0) return ret;
+    if (ripMemoryCardPath(path)) return -EACCES;
+    size_t len = strlen(path);
+    if (len && (path[len - 1] == '/' || path[len - 1] == '\\')) path[len - 1] = '\0';
+
+    ret = ripDirectoryStatus(path);
+    if (ret == -ENOENT) {
+        int created = genMkdir(path, 0777);
+        if (created >= 0) return 0;
+        /* A concurrent mkdir can win before ours. */
+        ret = ripDirectoryStatus(path);
+        if (ret == -ENOENT) return created;
+    }
+    return ret;
+}
 
 static int copyDiscFile(DiscRip *job, RipTransfer *transfer)
 {
@@ -333,13 +348,15 @@ static int copyDiscFile(DiscRip *job, RipTransfer *transfer)
     int image_published = 0, cue_opened = 0;
     int ret;
     if (job->cancel) return -ECANCELED;
-#ifdef EXFAT
-    if (ripToAtaPops(job) && (ret = ensureAtaPopsDirectory()) < 0) return ret;
-#endif
     ret = genFixPath(job->output, image);
+    if (ret < 0) return ret;
+    if (ps1(job) && ripMemoryCardPath(image)) return -EACCES;
+    if (job->format == RIP_VCD && strncmp(job->folder, "hdd0:/", 6))
+        ret = ensureRipPopsDirectory(job->folder);
     if (ret >= 0) ret = missingPath(image);
     if (ret >= 0 && job->cue[0]) {
         ret = genFixPath(job->cue, cue);
+        if (ret >= 0 && ps1(job) && ripMemoryCardPath(cue)) return -EACCES;
         if (ret >= 0) ret = missingPath(cue);
     }
     if (ret < 0) return ret;
@@ -460,7 +477,7 @@ static void awaitRip(int id, DiscRip *job)
 static int outputDevice(const char *path, int allow_usb)
 {
     const char *colon = strchr(path, ':');
-    if (!colon || !strncmp(path, "mc", 2) || !strncmp(path, "vmc", 3) ||
+    if (!colon || ripMemoryCardPath(path) ||
         !strncmp(path, "cdfs", 4) || (!allow_usb && (!strncmp(path, "usb", 3) || !strncmp(path, "mass", 4))))
         return 0;
     if ((!strncmp(path, "host", 4) || !strncmp(path, "udpfs", 5)) && !setting->HOSTwrite) return 0;
@@ -472,23 +489,38 @@ static int outputDevice(const char *path, int allow_usb)
 static int isoDestination(const char *path) { return outputDevice(path, 0); }
 static int ps1Destination(const char *path) { return outputDevice(path, 1); }
 
+static int vcdDestination(const char *path)
+{
+    if (!ps1Destination(path)) return 0;
+    const char *dir = strchr(path, ':') + 1;
+    int root = !*dir || !strcmp(dir, "/");
+
+    if (!strncmp(path, "hdd0:", 5)) {
+        if (root) return 1;
+        if (*dir++ != '/' || strncmp(dir, "__.POPS", 7)) return 0;
+        const char *suffix = dir + 7;
+        return !strcmp(suffix + strspn(suffix, "0123456789"), "/") ? 2 : 0;
+    }
+
+    /* Other APA devices and mounted PFS aliases have no writable device root. */
+    if (!strncmp(path, "hdd", 3) || !strncmp(path, "dvr_hdd", 7) ||
+        !strncmp(path, "pfs", 3) || !strncmp(path, "dvr_pfs", 7)) return 0;
+    return root ? 2 : 0;
+}
+
 static int chooseRipFolder(DiscRip *job)
 {
-    const char *title = "Choose rip destination";
-    int browse = 1;
-#ifdef EXFAT
-    if (job->format == RIP_VCD && filerShowAtaUnit(0) && !console_is_PSX) {
-        static const char *const destinations[] = {RIP_ATA_POPS "/ (exFAT HDD)", "Browse folders"};
-        int selection = dashModalSelect(title, destinations, 2, 0);
-        if (selection < 0) return 0;
-        browse = selection == 1;
-        if (!browse) strcpy(job->folder, RIP_ATA_POPS "/");
+    const char *title = job->format == RIP_VCD ? "Choose POPS destination" : "Choose rip destination";
+    int (*filter)(const char *) = job->format == RIP_VCD ? vcdDestination :
+                                  job->format == RIP_BIN ? ps1Destination : isoDestination;
+    if (!dashPickFolderFiltered(title, filter, job->folder, sizeof(job->folder))) return 0;
+    if (job->format == RIP_VCD && strncmp(job->folder, "hdd0:/", 6)) {
+        char *dir = strchr(job->folder, ':') + 1;
+        if (sizeof(job->folder) - (dir - job->folder) < sizeof("/POPS/")) return 0;
+        strcpy(dir, "/POPS/");
     }
-#endif
-    if (browse && !dashPickFolderFiltered(title, ps1(job) ? ps1Destination : isoDestination,
-                                          job->folder, sizeof(job->folder))) return 0;
 #ifdef EXFAT
-    if (ripToAtaPops(job))
+    if (job->format == RIP_VCD && !strcmp(job->folder, "ata0:/POPS/"))
         dashModalMessage(DI_INFO, "POPStarter playback from exFAT HDD",
                          "Download usbd.irx and usbhdfsd.irx from ATA Assault Releases. "
                          "Copy both files to mc0:/POPSTARTER/ or mc1:/POPSTARTER/.",
@@ -577,6 +609,7 @@ static void ripFailure(const DiscRip *job)
         job->result == -ENOSPC ? "The destination is full." :
         job->result == -ENOTDIR ? "The destination path is not a folder." :
         job->result == -EEXIST ? "An output or temporary name already exists." :
+        job->result == -EACCES ? "The destination is not writable." :
         job->result == -EFBIG ? "The destination cannot store a file this large." :
         job->result == -ECANCELED ? "The rip was cancelled." : "The rip could not finish.";
     if (job->read_error) snprintf(body, sizeof(body), "The drive could not read sector %u.", job->failed_lba);

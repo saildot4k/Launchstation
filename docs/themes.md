@@ -63,18 +63,6 @@ the color-swap selection.
   edited one).
 * **Customize theme** opens the theme's customization groups.
 * **Screen calibration** contains video mode, X/Y position and screen reset.
-* **Background motion**: 0-200% in 10% steps. 0% freezes the scene, 100%
-  is the normal speed, and 200% doubles it. This does not change visual detail.
-* **Background detail**: Low or High (default). Appears immediately below
-  Background motion for backgrounds with a reduced-detail version. Low
-  reduces elements, glow or trail samples; High keeps the complete scene,
-  including when motion is 0%. The choice stays fixed at any frame rate.
-  Supported presets: OSD Classic, PS2 Towers, PS2 Blue Mist, OSD Minimal,
-  System Clock, Boot Lines, Wireframe Cubes, Data Stream, BIOS Blue, CRT,
-  PSX, Crystal and Disc Error Red. Custom Light Streaks and Drift Clouds
-  backgrounds also support it. Other backgrounds hide this setting.
-* **Menu animation**: 0-200% in 10% steps. 0% makes transitions instant;
-  larger values keep transitions moving for longer.
 * **Theme files & resets** contains import, export, theme name, reset to the
   current preset and restore PS2 Towers.
 * **Reset appearance** restores screen calibration, motion, detail, animation,
@@ -88,21 +76,32 @@ puts that group back to the values of the preset the theme started from.
 
 | Group | Options |
 |-------|---------|
-| Background | Background type, Color, Second color, Brightness (10-200 %), CRT scanlines, Wallpaper image... |
+| Background | Background type, Background motion, Background detail (where supported), Color, Second color, Brightness (10-200 %), CRT scanlines, Wallpaper image... |
 | Interface colors | Text, Secondary text, Muted text, Selected text, Accent, Selection (with opacity), Panels (with opacity), Borders (with opacity), Warnings |
-| Tiles & menus | Tile style (memory card, rounded, chamfered, floating object, crystal slab), Selection style (solid bar, accent bar, outline, text color), Corners (square, soft, round), Glow |
+| Tiles & menus | Tile style (memory card, rounded, chamfered, floating object, crystal slab), Selection style (solid bar, accent bar, outline, text color), Corners (square, soft, round), Glow, Menu animation, Panel transparency |
 | Text | Font (Roboto, System, Emotion Engine), external System font file, Text size (90-115 %), Style (Regular/Bold), Text shadow |
-| Icons | Icon color (text colors, accent, monochrome), Default app icon (application, device, initials), Custom app icon image... |
+| Icons | Icon color (text colors, accent, monochrome), Control icon backings, Default app icon (application, device, initials), Custom app icon image... |
 | Clock | Clock (off, standard, system), Position (header, footer), Hours (system, 24-hour, 12-hour), Seconds, Date (system, YYYY/MM/DD, MM/DD/YYYY, DD/MM/YYYY, off) |
 | Artwork background | App artwork background (off, focused app), Artwork dimming. Enable artwork loading under Settings > Home & applications. |
 
-Motion, animation and Panel transparency belong to Appearance. Transparency
-uses 0% for fully opaque panels and 100% for fully transparent panels. The
-default PS2 Towers theme uses about 33% transparency. The Panels color under
-Interface colors edits opacity, where 70% opacity corresponds to 30%
-transparency. Group resets only reset that group's
-controls; resetting Tiles & menus does not change panel opacity. Clock
-format controls are unavailable while the clock is off; artwork-background
+In **Customize theme > Background**, **Background motion** sets the speed in
+10% steps. 0% freezes the scene, 100% is normal speed, and 200% doubles it.
+**Background detail** sits just below it for supported backgrounds. Low
+reduces elements, glow or trail samples. High keeps the complete scene at any
+speed and is the default. Supported presets include OSD Classic, PS2 Towers,
+PS2 Blue Mist, OSD Minimal, System Clock, Boot Lines, Wireframe Cubes, Data
+Stream, BIOS Blue, CRT, PSX, Crystal and Disc Error Red. Custom Light Streaks
+and Drift Clouds backgrounds also support it.
+
+In **Customize theme > Tiles & menus**, **Menu animation** ranges from 0% to
+200% in 10% steps. 0% makes transitions instant. Higher values extend them.
+**Panel transparency** uses 0% for fully opaque panels and 100% for fully
+transparent panels. The default PS2 Towers theme uses about 33% transparency.
+The **Panels** color editor in **Interface colors** uses opacity, where 70%
+opacity corresponds to 30% transparency. Press **Square** on **Panel
+transparency** to restore the preset's value.
+
+Clock format controls are unavailable while the clock is off. Artwork background
 controls explain their artwork-loading dependency when unavailable.
 
 ### Color editor

@@ -905,6 +905,12 @@ static void pickListDone(void *arg)
 				continue;
 			if (!is_dir && pk.mode == DASH_PICK_LAUNCH && !genCmpFileExt(f->name, "ELF"))
 				continue;
+			if (is_dir && pk.folder_filter) {
+				char path[MAX_PATH];
+				if (snprintf(path, sizeof(path), "%s%s/", j->path, f->name) >= (int)sizeof(path) ||
+				    !pk.folder_filter(path))
+					continue;
+			}
 			dashStrCopy(pk.entries[pk.n].name, f->name, MAX_NAME);
 			pk.entries[pk.n].dir = (u8)is_dir;
 			pk.n++;

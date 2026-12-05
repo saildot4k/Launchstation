@@ -195,11 +195,6 @@ static const SetItem appearance_items[] = {
     {ST_CHOICE, S_T_PRESET, "Theme preset", "Confirm opens a live preview. Cancel restores the previous theme."},
     {ST_PAGE, P_THEME, "Customize theme", "Background, colors, tiles, text, icons, clock and artwork background."},
     {ST_PAGE, P_SCREEN, "Screen calibration", "Video mode and picture position for your TV."},
-    {ST_CHOICE, S_EFFECTS, "Background motion", "0% freezes backgrounds; 100% is normal; 200% doubles their motion."},
-    {ST_CHOICE, S_BG_DETAIL, "Background detail", "Low uses fewer background elements; High shows the complete scene. Motion speed is independent."},
-    {ST_CHOICE, S_ANIM, "Menu animation", "0% makes transitions instant; higher values increase movement and transition duration."},
-    {ST_CHOICE, S_T_PANEL_A, "Panel transparency", "0% makes panels fully opaque; 100% makes them fully transparent."},
-    {ST_CHOICE, S_ICON_BACKING, "Control icon backings", "Show or hide backing shapes behind text-style controls and quick actions."},
     {ST_PAGE, P_THEME_MANAGE, "Theme files & resets", "Import, export, rename or reset your theme."},
     {ST_ACTION, S_DISPLAY_THEME_RESET, "Reset appearance", "Restore screen calibration, motion, detail, animation, control icon backings and the PS2 Towers theme."},
 };
@@ -323,11 +318,11 @@ static const SetItem system_items[] = {
 
 #define NITEMS(a) ((int)(sizeof(a) / sizeof(a[0])))
 static const SetItem theme_items[] = {
-    {ST_PAGE, P_THEME_BG, "Background", "Scene, colors, brightness, scanlines and wallpaper image."},
+    {ST_PAGE, P_THEME_BG, "Background", "Scene, motion, detail, colors, brightness and wallpaper image."},
     {ST_PAGE, P_THEME_COLORS, "Interface colors", "Text, selection, accent, panels and borders."},
-    {ST_PAGE, P_THEME_STYLE, "Tiles & menus", "Application tile shape, selection style, corners and glow."},
+    {ST_PAGE, P_THEME_STYLE, "Tiles & menus", "Tile shapes, selection style, animation and panel transparency."},
     {ST_PAGE, P_THEME_TEXT, "Text", "Font, size, weight and shadow."},
-    {ST_PAGE, P_THEME_ICONS, "Icons", "Icon colors and artwork-free application icons."},
+    {ST_PAGE, P_THEME_ICONS, "Icons", "Icon colors, control icon backings and default application icons."},
     {ST_PAGE, P_THEME_CLOCK, "Clock", "Position, time format, seconds and date."},
     {ST_PAGE, P_THEME_WALL, "Artwork background", "Use the focused application's cover behind Home and Apps."},
 };
@@ -335,6 +330,8 @@ static const SetItem theme_items[] = {
 /* Theme editor groups (order = enum DashThemeGroup, then Manage). */
 static const SetItem tbg_items[] = {
     {ST_CHOICE, S_T_BG, "Background", "PS2-inspired scenes, plain colors or your own wallpaper image."},
+    {ST_CHOICE, S_EFFECTS, "Background motion", "0% freezes the scene. 100% is normal speed and 200% doubles it."},
+    {ST_CHOICE, S_BG_DETAIL, "Background detail", "Low uses fewer background elements. High shows the complete scene at any speed."},
     {ST_COLOR, S_T_BG1, "Color", "Main color of the background (the solid color, gradient top or scene tint)."},
     {ST_COLOR, S_T_BG2, "Second color", "Base or gradient bottom color."},
     {ST_CHOICE, S_T_BRIGHT, "Brightness", "Darken the background behind the menus."},
@@ -359,6 +356,8 @@ static const SetItem tstyle_items[] = {
     {ST_CHOICE, S_T_TILE, "Tile style", "Application tiles: memory card, rounded, chamfered, floating object or crystal slab."},
     {ST_CHOICE, S_T_CORNER, "Corners", NULL},
     {ST_CHOICE, S_T_GLOW, "Glow", "Soft light behind focused items."},
+    {ST_CHOICE, S_ANIM, "Menu animation", "0% makes transitions instant. Higher values increase movement and transition duration."},
+    {ST_CHOICE, S_T_PANEL_A, "Panel transparency", "0% makes panels fully opaque. 100% makes them fully transparent."},
     {ST_ACTION, S_T_RESETCAT, "Reset style", "Back to the values of the theme's preset."},
 };
 static const SetItem ttype_items[] = {
@@ -371,6 +370,7 @@ static const SetItem ttype_items[] = {
 };
 static const SetItem ticon_items[] = {
     {ST_CHOICE, S_T_ICONTINT, "Icon color", NULL},
+    {ST_CHOICE, S_ICON_BACKING, "Control icon backings", "Show or hide backing shapes behind text-style controls and quick actions."},
     {ST_CHOICE, S_T_APPICON, "Default app icon", "Shown for applications without artwork."},
     {ST_ACTION, S_T_APPICON_IMG, "Custom app icon image...", "A PNG used as the default application icon (up to 128x128 is kept)."},
     {ST_ACTION, S_T_RESETCAT, "Reset icons", "Back to the values of the theme's preset."},
@@ -417,17 +417,17 @@ static const SetPage pages[P_COUNT] = {
     [P_SYSTEM] = PAGE("System", DI_TOOLS, "Language, console clock, backup rules and settings locations.", system_items),
     [P_LANGUAGE] = PAGE("Language", DI_TEXT, "These translations apply to file operations and tools.", language_items),
     [P_PSU] = PAGE("Memory card backup files", DI_MC, "Naming and overwrite behavior when creating PSU backups.", psu_items),
-    [P_THEME_BG] = PAGE("Background", DI_IMAGE, "Scene, brightness and static wallpaper.", tbg_items),
+    [P_THEME_BG] = PAGE("Background", DI_IMAGE, "Scene, motion, detail, brightness and static wallpaper.", tbg_items),
     [P_THEME_COLORS] = PAGE("Interface colors", DI_PALETTE, "Colors and opacity for text, focus and panels.", tcol_items),
-    [P_THEME_STYLE] = PAGE("Tiles & menus", DI_VIEW_GRID, "Tile silhouettes and menu selection styling.", tstyle_items),
+    [P_THEME_STYLE] = PAGE("Tiles & menus", DI_VIEW_GRID, "Tiles, selection, menu animation and panel transparency.", tstyle_items),
     [P_THEME_TEXT] = PAGE("Text", DI_TEXT, "Font and readability. System can use your external font file.", ttype_items),
-    [P_THEME_ICONS] = PAGE("Icons", DI_APPS, "Fallback icons for applications without artwork.", ticon_items),
+    [P_THEME_ICONS] = PAGE("Icons", DI_APPS, "Icon color, control icon backings and fallback icons for applications.", ticon_items),
     [P_THEME_CLOCK] = PAGE("Clock", DI_CLOCK, "Clock placement and date/time format.", tclock_items),
     [P_THEME_WALL] = PAGE("Artwork background", DI_IMAGE, "Requires Application artwork in Home & applications.", twall_items),
     [P_THEME_MANAGE] = PAGE("Theme files & resets", DI_FOLDER, "Export writes a theme file immediately. Resets stay in this Settings session.", tmanage_items),
 };
 
-/* Appearance has one optional row, based on the active background type.
+/* The Background page has one optional row, based on the active background type.
  * Navigation, drawing and help all use these same visible indices. */
 static int pageItemVisible(const SetItem *it)
 {
@@ -462,6 +462,26 @@ static float item_anim;
 static float item_top_anim = -1.0f;
 static struct { int page, item, top; } page_stack[PAGE_DEPTH];
 static int page_depth;
+
+/* Keep the same setting focused when a scene change adds or removes Detail. */
+static void restorePageSelection(const SetItem *selected)
+{
+	int row = 0;
+	for (int i = 0; i < pages[page].n; i++) {
+		const SetItem *entry = &pages[page].items[i];
+		int visible = pageItemVisible(entry);
+		if (entry == selected) {
+			if (!visible && row > 0) row--;
+			if (item != row) {
+				item = row;
+				item_anim = (float)row;
+				item_top_anim = -1.0f;
+			}
+			return;
+		}
+		row += visible;
+	}
+}
 
 static void openPage(int next)
 {
@@ -1815,9 +1835,11 @@ static void settingsRevert(void)
 	if (dash_dirty) {
 		int recent = dashCfg.recent_count != snap_dash.recent_count;
 		int art = dashCfg.artwork != snap_dash.artwork;
+		const SetItem *selected = pageItemAt(page, item);
 
 		dashCfg = snap_dash;
 		dashThemeRestore(&snap_theme, snap_theme_preset, snap_theme_custom);
+		restorePageSelection(selected);
 		DashThemeSetLegacyEnabled(1);
 		if (dashCfg.sound || dashCfg.bgm)
 			dashSoundInit();
@@ -2520,6 +2542,8 @@ static void settingsInput(const DashInput *in)
 		}
 	} else if (it->type == ST_ACTION && (in->pressed & DASH_IN_OK)) {
 		runAction(it->id);
+		if (page == P_THEME_BG)
+			restorePageSelection(it);
 	}
 }
 

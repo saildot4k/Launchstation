@@ -11,6 +11,10 @@ apply_title = dashboard[dashboard.index("static void applyRipTitle("):
                         dashboard.index("static void lookupRipTitle(")]
 progress = dashboard[dashboard.index("static DashTransferStats ripTransferStats("):
                      dashboard.index("static int outputDevice(")]
+destinations = dashboard[dashboard.index("static int outputDevice("):
+                         dashboard.index("static const char invalidFilenameChars[]")]
+pops_folder = dashboard[dashboard.index("static int ripMemoryCardPath("):
+                        dashboard.index("static int copyDiscFile(")]
 header = (root / "include/dash.h").read_text()
 stats_type = header[header.index("typedef struct\n{\n\tu64 written_total;"):
                     header.index("} DashTransferStats;") + len("} DashTransferStats;")]
@@ -35,7 +39,7 @@ enum { RIP_ISO, RIP_HDL, RIP_BIN, RIP_VCD };
 typedef uint64_t u64;
 typedef struct {
     RipLayout layout;
-    char title[65], id[12], output[MAX_PATH], partition[33];
+    char title[65], id[12], output[MAX_PATH], partition[33], folder[MAX_PATH];
     int format, cancel;
 } DiscRip;
 typedef struct { int pressed; } DashInput;
@@ -63,13 +67,85 @@ static void dashLoadingTransferFrame(const char *title, const char *path, int do
     frames++;
 }
 static void dashLoadingEnd(void) { assert(dashWorkerDone(1)); closed++; }
-''' + validate + apply_title + progress + r'''
+
+static struct { int HOSTwrite; } settings, *setting = &settings;
+static const char *picked_folder;
+static int dashPickFolderFiltered(const char *title, int (*filter)(const char *), char *out, int size) {
+    assert(title);
+    if (filter(picked_folder) != 2) return 0;
+    assert(snprintf(out, size, "%s", picked_folder) < size);
+    return 1;
+}
+
+typedef struct { int mode; } iox_stat_t;
+#define FIO_S_ISDIR(mode) ((mode) == 1)
+static int mkdir_calls, directory_status = -ENOENT;
+static int genFixPath(const char *path, char *out) {
+    assert(!strcmp(path, "usb0:/POPS/"));
+    strcpy(out, "mass0:POPS/");
+    return 0;
+}
+static int genGetStat(const char *path, iox_stat_t *stat) {
+    assert(!strcmp(path, "mass0:POPS"));
+    stat->mode = directory_status;
+    return directory_status < 0 ? directory_status : 0;
+}
+static int genMkdir(const char *path, int mode) {
+    assert(!strcmp(path, "mass0:POPS") && mode == 0777);
+    mkdir_calls++;
+    directory_status = 1;
+    return 0;
+}
+static int genDopen(char *path) { (void)path; return -ENOTSUP; }
+static int genDclose(int fd) { (void)fd; return 0; }
+''' + validate + apply_title + progress + pops_folder + destinations + r'''
+
+static void checkDestinations(void) {
+    DiscRip job = {.format = RIP_VCD};
+    assert(vcdDestination("hdd0:/") == 1);
+    assert(!vcdDestination("hdd0:/__common/"));
+    assert(!vcdDestination("hdd0:/__.POPS/subdir/"));
+    assert(!vcdDestination("hdd0:/__POPS1/"));
+    assert(!vcdDestination("hdd0:/__.POPS12extra/"));
+    assert(!vcdDestination("hdd0:/__.POPS2/subdir/"));
+    assert(!vcdDestination("usb0:/games/"));
+    assert(!vcdDestination("host:/"));
+    setting->HOSTwrite = 1;
+    assert(vcdDestination("host:/") == 2);
+
+    picked_folder = "usb0:/";
+    assert(chooseRipFolder(&job) && !strcmp(job.folder, "usb0:/POPS/"));
+    assert(ensureRipPopsDirectory(job.folder) == 0 && mkdir_calls == 1);
+    assert(ensureRipPopsDirectory(job.folder) == 0 && mkdir_calls == 1);
+    directory_status = 0;
+    assert(ensureRipPopsDirectory(job.folder) == -ENOTDIR && mkdir_calls == 1);
+
+    picked_folder = "hdd0:/__.POPS/";
+    assert(chooseRipFolder(&job) && !strcmp(job.folder, picked_folder));
+    picked_folder = "hdd0:/__.POPS1/";
+    assert(chooseRipFolder(&job) && !strcmp(job.folder, picked_folder));
+    picked_folder = "hdd0:/__.POPS12/";
+    assert(chooseRipFolder(&job) && !strcmp(job.folder, picked_folder));
+    for (int format = RIP_BIN; format <= RIP_VCD; format++) {
+        job.format = format;
+        picked_folder = "mc0:/";
+        assert(!chooseRipFolder(&job));
+        picked_folder = "mc1:/games/";
+        assert(!chooseRipFolder(&job));
+        picked_folder = "vmc0:/";
+        assert(!chooseRipFolder(&job));
+    }
+    job.format = RIP_BIN;
+    picked_folder = "usb0:/games/";
+    assert(chooseRipFolder(&job) && !strcmp(job.folder, picked_folder));
+}
 
 static uint32_t le32(const uint8_t *p) {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
 int main(void) {
+    checkDestinations();
     DiscRip job = {.title = "SLUS_123.45", .format = RIP_ISO};
     applyRipTitle(&job, "  .Game: C\303\263ver / Part 2? .  ");
     assert(!strcmp(job.title, "Game Cover Part 2"));

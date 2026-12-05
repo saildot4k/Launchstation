@@ -92,7 +92,12 @@ static int dashModalMenu(const char *t,const char *d,DashMenuItem *m,int n,int s
     assert(m[0].disabled == !(dirty || failed) && m[1].disabled == !dirty);
     return modal_result;
 }
-static void runAction(int id) { if(id==S_SAVE_CLASSIC) saves++; else if(id==S_REVERT) reverts++; }
+static void runAction(int id) {
+    if (id == S_SAVE_CLASSIC) saves++;
+    else if (id == S_REVERT) reverts++;
+    else if (id == S_T_IMAGE) dashTheme.bg = DASH_BG_IMAGE;
+    else if (id == S_T_RESETCAT && page == P_THEME_BG) dashTheme.bg = DASH_BG_TUNNEL;
+}
 static void dashSwitchSection(int s) { assert(s == DASH_SEC_HOME); home++; }
 static void dashToast(int kind,const char *msg) { (void)kind; assert(msg); toast++; }
 static void colorEditor(const char *name,int id) { (void)name; (void)id; edits++; }
@@ -134,8 +139,7 @@ for signature in (
 ):
     code += function(settings, signature)
 
-# Baseline visible controls, excluding page links, scoped resets and the
-# separate panel-opacity alias (Panels already edits that same alpha).
+# Baseline visible controls, excluding page links and scoped resets.
 expected = """
 S_TVMODE S_SCREEN_X S_SCREEN_Y S_EFFECTS S_BG_DETAIL S_ANIM S_SCREEN_RESET
 S_DISPLAY_THEME_RESET S_SOUND S_SVOL S_BGM S_BGMVOL S_START S_VIEW
@@ -148,8 +152,8 @@ S_NET_NM S_NET_GW S_HOSTWRITE S_LANGUAGE S_GAMEID S_GAMEID_DISC
 S_PSU_HUGE S_PSU_DATE S_PSU_NOOVER S_SAVE_AS S_T_PRESET S_T_LOAD S_T_SAVE
 S_T_DEFAULT S_T_BG S_T_BG1 S_T_BG2 S_T_BRIGHT S_T_SCAN S_T_IMAGE
 S_T_TEXT S_T_TEXT2 S_T_TEXT3 S_T_SELTEXT S_T_ACCENT S_T_SELECT S_T_PANEL
-S_T_BORDER S_T_WARN S_T_HL S_T_CORNER S_T_TILE S_T_GLOW S_T_FONT
-S_T_FSCALE S_T_BOLD S_T_SHADOW S_T_ICONTINT S_T_APPICON S_T_APPICON_IMG
+S_T_BORDER S_T_WARN S_T_HL S_T_CORNER S_T_TILE S_T_GLOW S_T_PANEL_A S_T_FONT
+S_T_FSCALE S_T_BOLD S_T_SHADOW S_T_ICONTINT S_ICON_BACKING S_T_APPICON S_T_APPICON_IMG
 S_T_CLOCK S_T_CLOCKPOS S_T_HOURS S_T_SECONDS S_T_DATE S_T_WALL S_T_WALLDIM
 S_T_RENAME S_T_RESTORE_PRESET S_CLOCK S_TEMP_UNITS
 """.split()
@@ -176,14 +180,17 @@ int main(void) {
      * Changing presets must keep visible indexing and wrap navigation valid. */
     for(int bg=0;bg<DASH_BG_COUNT;bg++) {
         dashTheme.bg=bg;
-        int supported=dashBgSupportsDetail(bg), count=pageItemCount(P_APPEARANCE);
-        assert(count==pages[P_APPEARANCE].n-!supported);
-        select_id(P_APPEARANCE,S_EFFECTS);
-        int motion_row=item;
+        int supported=dashBgSupportsDetail(bg), count=pageItemCount(P_THEME_BG);
+        assert(count==pages[P_THEME_BG].n-!supported);
+        assert(pageItemCount(P_APPEARANCE)==pages[P_APPEARANCE].n);
+        select_id(P_THEME_BG,S_T_BG);
+        assert(item==0);
         press(DASH_IN_DOWN);
-        assert(curItem()->id==(supported?S_BG_DETAIL:S_ANIM));
-        if(supported) { press(DASH_IN_DOWN);assert(curItem()->id==S_ANIM); }
-        assert(item==motion_row+1+supported);
+        assert(curItem()->id==S_EFFECTS);
+        press(DASH_IN_DOWN);
+        assert(curItem()->id==(supported?S_BG_DETAIL:S_T_BG1));
+        if(supported) { press(DASH_IN_DOWN);assert(curItem()->id==S_T_BG1); }
+        assert(item==2+supported);
         press(DASH_IN_R2);assert(item==count-1);
         press(DASH_IN_DOWN);assert(item==0);
         press(DASH_IN_UP);assert(item==count-1);
@@ -224,6 +231,26 @@ int main(void) {
     assert(!resets && !edits);
     item=0; press(DASH_IN_OK); assert(page==P_APPEARANCE && page_depth==1);
     item=1; press(DASH_IN_RIGHT); assert(page==P_THEME);
+    press(DASH_IN_OK); assert(page==P_THEME_BG && page_depth==3 && curItem()->id==S_T_BG);
+    select_id(P_THEME_BG,S_T_IMAGE);
+    press(DASH_IN_OK); assert(dashTheme.bg==DASH_BG_IMAGE && curItem()->id==S_T_IMAGE);
+    select_id(P_THEME_BG,S_T_RESETCAT);
+    press(DASH_IN_OK); assert(dashTheme.bg==DASH_BG_TUNNEL && curItem()->id==S_T_RESETCAT);
+    select_id(P_THEME_BG,S_BG_DETAIL);
+    const SetItem *detail = curItem();
+    dashTheme.bg=DASH_BG_IMAGE;
+    restorePageSelection(detail);
+    assert(curItem()->id==S_EFFECTS);
+    dashTheme.bg=DASH_BG_TUNNEL;
+    press(DASH_IN_BACK); assert(page==P_THEME && item==0);
+    item=2; press(DASH_IN_OK); assert(page==P_THEME_STYLE);
+    press(DASH_IN_R2); assert(curItem()->id==S_T_RESETCAT);
+    press(DASH_IN_UP); assert(curItem()->id==S_T_PANEL_A);
+    press(DASH_IN_UP); assert(curItem()->id==S_ANIM);
+    press(DASH_IN_BACK); assert(page==P_THEME && item==2);
+    item=4; press(DASH_IN_OK); assert(page==P_THEME_ICONS && curItem()->id==S_T_ICONTINT);
+    press(DASH_IN_DOWN); assert(curItem()->id==S_ICON_BACKING);
+    press(DASH_IN_BACK); assert(page==P_THEME && item==4);
     item=1; press(DASH_IN_OK); assert(page==P_THEME_COLORS && page_depth==3);
     press(DASH_IN_R2); assert(item==pages[page].n-1);
     item_top=item-ITEM_ROWS+1;

@@ -269,7 +269,7 @@ interface can continue responding.
 
 | Group | Contents |
 |-------|----------|
-| Appearance | Theme preset, customization groups, screen calibration, motion, animation, theme files and resets. Panel transparency: 0% opaque, 100% transparent, default 30%. Panel color/opacity is under Interface colors > Panels. |
+| Appearance | Theme preset, Customize theme, screen calibration, theme files and resets. Find motion and detail under Background, menu animation and panel transparency under Tiles & menus, and control icon backings under Icons. |
 | Home & applications | Start screen, view, artwork, recent count/history and Application library (folders and refresh). |
 | Sound | Interface effects, music and their separate volumes. |
 | Input | Confirm button, on-screen keyboard and USB keyboard (driver and map). |

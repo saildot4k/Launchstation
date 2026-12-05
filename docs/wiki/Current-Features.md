@@ -31,7 +31,9 @@ Default app scanning: `mc:/APPS`, `mc:/BOOT`, `mass:/APPS`, `mass:/BOOT`, each o
 
 The ripper looks up the disc ID in the PSBBN DP title catalog and suggests an editable game title or filename. If the lookup is unavailable, it uses the disc ID, or a generic disc name when the ID cannot be read.
 
-For a PS1 VCD, choose **ata0:/POPS/ (exFAT HDD)** to rip directly to the internal drive. Launchstation creates the `POPS` folder if needed. To play these VCDs in POPStarter, download `usbd.irx` and `usbhdfsd.irx` and copy both files to `mc0:/POPSTARTER/` or `mc1:/POPSTARTER/`. [ATA Assault releases](https://github.com/saildot4k/ATA-Assault/releases)
+PS1 VCD and BIN/CUE destinations exclude physical and virtual memory cards. VCD rips go to the selected device's root `POPS` folder, which Launchstation creates if needed. For an internal APA HDD, choose an existing `hdd0:/__.POPS/` or numbered partition such as `hdd0:/__.POPS2/`.
+
+Choose **exFAT HDD** to rip a VCD to `ata0:/POPS/`. To play these VCDs in POPStarter, download `usbd.irx` and `usbhdfsd.irx` and copy both files to `mc0:/POPSTARTER/` or `mc1:/POPSTARTER/`. [ATA Assault releases](https://github.com/saildot4k/ATA-Assault/releases)
 
 **HDD Manager → Options → Create game mini partitions** appears when the HOSDMenu or PSBBN DP executable is present. It accepts multiple images and writes an 8 MiB `PP.*` launcher for each game. Place PS2 ISOs in `ata0:/CD` or `ata0:/DVD`, POPStarter VCDs in `hdd0:/__.POPS`, and Ember BIN/CUE pairs in `ata0:/Ember/games/<Game>/` before selecting them.
 
