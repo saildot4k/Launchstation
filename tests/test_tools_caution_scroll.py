@@ -26,7 +26,7 @@ assert "dashTextWrapScrollTimed(dx + 42, dy + dh - 58, dw - 62, 36, t->note," in
 assert "18, dashUiFocusAge()" in draw
 assert re.search(r"if \(t->action == TA_EDITOR\)\s*drawEditorExtensions\(", draw)
 literal = r'"(?:\\.|[^"\\])*"'
-table = tools[tools.index("static const Tool tools[]"):tools.index("#define NTOOLS")]
+table = tools[tools.index("static const Tool all_tools[]"):tools.index("#define NTOOLS")]
 notes = re.findall(r"\{TA_\w+,\s*\w+,\s*(" + literal + r"),\s*" + literal +
                    r",\s*(" + literal + r"),", table)
 assert notes and any(name == '"FTP Server"' for name, note in notes)
@@ -97,6 +97,7 @@ static const struct { int action; } tools[]={{TA_HEADER},{1},{1}};
 #define NTOOLS 3
 static int tsel=1;
 static float tsel_anim=1,ttop_anim=-1;
+static void filterTools(void) {}
 '''
 code += function(tools, "static int tMove(") + function(tools, "static void toolsEnter(")
 code += r'''
@@ -194,3 +195,55 @@ with tempfile.TemporaryDirectory(prefix="tools-caution-scroll-") as folder:
     subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                     str(path / "scroll.c"), "-lm", "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True, timeout=10)
+
+# The same filtered list drives display, focus and invocation.
+profiles = tools[tools.index("enum ToolAction"):tools.index("static int tsel =")]
+icons = sorted(set(re.findall(r"\bDI_[A-Z_]+\b", profiles)))
+visibility = r'''
+#include <assert.h>
+#include <string.h>
+#include <stddef.h>
+#define ETH
+#define WLE_NATIVE_HTTPS
+static char ROMVER_data[16];
+static int console_is_PSX;
+'''
+profiles = re.sub(r'#define MISC\([^\n]+', '#define MISC(field) 0', profiles)
+visibility += "enum {" + ", ".join(icons) + "};\n" + profiles
+visibility += r'''
+static int installerRow(const char *rom, int psx)
+{
+    strcpy(ROMVER_data, rom);
+    console_is_PSX=psx;
+    filterTools();
+    for(int i=0;i<NTOOLS;i++){
+        if(tools[i].action!=TA_HDD_EXPLOIT)continue;
+        assert(i>0&&tools[i].icon==DI_HDD);
+        assert(!strcmp(tools[i-1].name,"Memory card exploit installer"));
+        assert(!strcmp(tools[i].name,"HDD exploit installer"));
+        assert(!strcmp(tools[i].desc,"Install HDD system update to APA or APA-JAIL formatted drive. Requires internet access."));
+        assert(strstr(tools[i].note,"OSDMenu MBR and HOSDMenu by pcm720"));
+        return i;
+    }
+    return -1;
+}
+int main(void)
+{
+    assert(installerRow("0100JC",0)>0);
+    assert(installerRow("0180EC",0)>0);
+    assert(installerRow("0190AC",0)>0);
+    assert(installerRow("0180JC",0)==-1);
+    assert(installerRow("0170JC",1)==-1);
+    assert(installerRow("0200JC",0)==-1);
+    assert(installerRow("0210JC",0)==-1);
+    assert(installerRow("",0)==-1);
+    assert(installerRow("018xJC",0)==-1);
+}
+'''
+with tempfile.TemporaryDirectory(prefix="hdd-tools-eligibility-") as temp:
+    source = Path(temp) / "visibility.c"
+    binary = Path(temp) / "visibility"
+    source.write_text(visibility)
+    subprocess.run(["gcc", "-std=c99", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+print("PASS: HDD exploit installer uses the hdd0 icon and appears only on eligible ROM versions")

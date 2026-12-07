@@ -176,7 +176,7 @@ code += widgets[ip_start:ip_end] + "*selected=sel; *animated=sel_anim; }\n"
 for macro in ("LIST_Y", "ROW_H", "ROWS"):
     code += re.search(r"^#define " + macro + r" .+$", hdd, re.M).group() + "\n"
 code += "static struct { int n; } hm;\n"
-hdd_start = hdd.index("\t\tif (hm.n > 0)", hdd.index("void dashHddManager("))
+hdd_start = hdd.index("\t\tif (hm.n > 0)", hdd.index("static void hddManagerOpen("))
 hdd_end = hdd.index("\t\tif (sel != prev)", hdd_start)
 code += "static void hddNavigate(DashInput in) { int wrapped=0;\n" + hdd[hdd_start:hdd_end] + "}\n"
 code += r"""

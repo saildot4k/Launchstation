@@ -271,14 +271,22 @@ Progress counts bytes accepted by storage, including the final buffered flush.
   also gets an **8 MiB PFS launcher partition** with PATINFO and its HDD icon,
   using persistent `hdd0:__common:pfs:/APPS/...` paths. The two launchers add
   16 MiB of APA allocation. No PSBBN/Linux partitions are created.
-- **APA-Jail:** format only, or install PSBBN DP, OSDMenu MBR,
-  HOSDMenu, WLE-R3Z, R3CONFIGURATOR, RiptOPL, Neutrino, and Ember. Apps live on exFAT under `ata0:/APPS`.
+- **APA-Jail:** choose **No software, format only**, **PSBBN DP, HOSDMenu**,
+  or **HOSDMenu**. Both software choices install OSDMenu MBR, HOSDMenu, WLE-R3Z,
+  R3CONFIGURATOR, RiptOPL, Neutrino and Ember with their settings. Apps live on
+  exFAT under `ata0:/APPS`.
   WLE-R3Z, R3CONFIGURATOR and the game frontend each get an **8 MiB PFS
   launcher partition** with PATINFO, HDD icons and PSBBN browser metadata.
   Current installs add a hidden 8 MiB launcher for the Navigator's HOSDMenu
   shortcut. The executables live on exFAT or `__system`.
 
-APA-Jail software installs create DP's required Linux system/swap/data partitions.
+Both APA-Jail software choices create the same APA layout. **HOSDMenu**
+boots directly into HOSDMenu and leaves the Navigator's Linux volumes
+unpopulated at the selected sizes so they are available for a future PSBBN DP
+installation. With standalone PS2 Linux selected, this profile extracts just
+the patched Linux bootloader from the system archive and installs the separate
+Linux root and home. Hold Circle at power-on to boot PS2 Linux.
+
 The user chooses Music and Contents sizes (both default to 1 GiB), whether to
 install standalone PS2 Linux (default Off), and additional APA space to leave
 free for future use (default zero). The required allocation is calculated from
@@ -309,6 +317,22 @@ and future reserve.
 It uses 24-pixel rows and scrolls with Up/Down or Left/Right for a visible page
 when the current video mode cannot fit every row. The separate final erase
 confirmation remains.
+
+**Tools → HDD exploit installer** appears on boot ROMs below 2.00, excluding
+1.80J and PSX/DESR. It requires Internet access. A connected unformatted or
+exFAT-only drive opens **Format HDD**. On an existing pure APA or APA-Jail A2
+drive, the installer checks the layout and asks before replacing the HDD
+system update with OSDMenu MBR and HOSDMenu. It reuses compatible launcher
+partitions and creates missing ones from available APA space. An installed
+PSBBN DP can use the existing update flow. A new PSBBN DP installation on an
+APA-Jail drive requires compatible Navigator and Contents partitions and
+keeps the Contents files and an existing FAT32 Music filesystem.
+
+Standalone PS2 Linux uses `__linux.3` for root, `__linux.10` for home, and
+`__linux.2` for swap. The in-place installer offers Linux when all three
+extents are compatible. It reinitializes root and swap and preserves an
+existing ext2 home. A fresh HOSDMenu install initializes swap when standalone
+Linux is selected.
 
 Japanese also installs DP's Japanese PSBBN kernel and latest Japanese channel
 archive into `__linux.9`. Its download can approach 1 GiB and is included in
@@ -685,14 +709,16 @@ rewrite PSBBN entries or other saved paths referring to the old partition ID.
 The PSBBN DP installer is labeled **Experimental** in its software choice,
 review and installer-log popups. Format/install choice lists use
 only the cursor to indicate focus; initial defaults do not receive check marks.
-The APA-Jail software menu offers **No software, format only** and
-**PSBBN DP, HOSDMenu**, with **EXPERIMENTAL** in the second row's detail column.
+The APA-Jail software menu offers **No software, format only**,
+**PSBBN DP, HOSDMenu** with **EXPERIMENTAL** in its detail column, and
+**HOSDMenu**.
 Selecting PSBBN immediately shows the Sony Network Adapter / GameStar warning,
 then asks for the default PS2 game core: **Neutrino (RiptOPL)**, listed before
 **OPL (RiptOPL)**.
 After the unnumbered compatibility notice, its six numbered dialogs cover
 the PS2 game core, Music size, Contents size, standalone PS2 Linux, future APA
-reserve and language. The format review and final erase confirmation are
+reserve and language. **HOSDMenu** offers the same first five choices and
+uses the English app defaults. The format review and final erase confirmation are
 unnumbered. The Linux dialog
 lists **Do not install PS2 Linux**, then **1 GiB**, **2 GiB**, **4 GiB** and
 **8 GiB** home sizes, subject to the driver's extent limit. These share one

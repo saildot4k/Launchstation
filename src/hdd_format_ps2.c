@@ -236,6 +236,25 @@ int hddInstallUpdateDisk(HddFormatPlan *plan)
     return 0;
 }
 
+int hddInstallExistingDisk(HddFormatPlan *plan)
+{
+    unsigned char header[512] __attribute__((aligned(64)));
+    int capacity = fileXioDevctl("hdd0:", HDIOC_TOTALSECTOR, NULL, 0, NULL, 0);
+    if (capacity >= -4095 && capacity <= 0) return capacity ? capacity : -ENODEV;
+    uint32_t limit, sectors = (uint32_t)capacity;
+    int ret = hddApaLimit(readApa, "hdd0:", sectors, &limit);
+    if (ret < 0) return ret;
+    if (limit != sectors) return hddInstallUpdateDisk(plan);
+    ret = readApa("hdd0:", 0, header);
+    if (ret < 0) return ret;
+    if (memcmp(header + 16, "__mbr", sizeof("__mbr")) || updateRead32(header + 72) != 1 ||
+        updateRead32(header + 76) || updateRead32(header + 68) < 262144) return -EINVAL;
+    /* Use the APA MBR creation time, which survives allocation and boot updates. */
+    *plan = (HddFormatPlan){.kind = HDD_FORMAT_APA, .sectors = sectors, .apa_sectors = limit,
+                           .serial = updateRead32(header + 80) ^ updateRead32(header + 84)};
+    return 0;
+}
+
 int hddInstallUpdateMbrPresent(void)
 {
     unsigned char header[512] __attribute__((aligned(64)));
@@ -441,7 +460,8 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
 int hddInstallFinishExisting(const HddFormatPlan *plan, const char *mbr, int *started,
                              HddInstallPopulate populate, void *context)
 {
-    if (!plan || !started || plan->kind != HDD_FORMAT_APA_JAIL) return -EINVAL;
+    if (!plan || !started || (plan->kind != HDD_FORMAT_APA && plan->kind != HDD_FORMAT_APA_JAIL)) return -EINVAL;
+    if (plan->kind == HDD_FORMAT_APA && (plan->apa_sectors != plan->sectors || plan->exfat_start)) return -EINVAL;
     if (!mbr && !populate) { *started = 0; return 0; }
     return finishSoftware(plan, mbr, started, populate, context, 1);
 }

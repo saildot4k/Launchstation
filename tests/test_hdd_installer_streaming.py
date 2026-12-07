@@ -53,7 +53,7 @@ static const char *work;
 static unsigned mounted,unmounted,created,finished,config_writes,entries,archive_opens,slots=4;
 static HddInstall settings;
 static unsigned destinations,linux1,linux4,archive_seeks;
-static unsigned rebuilt,overlay_opens,replays;
+static unsigned rebuilt,overlay_opens,replays,swap_writes;
 static int fail_rebuild;
 static int scenario, pauses;
 int DIntr(void){return 1;}
@@ -75,7 +75,7 @@ int installExt2Create(InstallExt2 **out,const HddFormatIo *io,uint32_t a,uint32_
  unsigned route=(a-8192-(scenario>=20?262144:2048))/10000000;
  assert(route<HDD_INSTALL_LINUX_PARTITIONS);
  assert(a==settings.linux[route].start+8192&&b==settings.linux[route].sectors-8192);
- if(scenario>=20)assert(settings.update_rebuild&&!overlay_opens&&raw_flushes);
+ if(scenario>=20&&scenario<=25)assert(settings.update_rebuild&&!overlay_opens&&raw_flushes);
  (*out)->route=route;rebuilt|=1u<<route;created++;return 0;
 }
 int installExt2Begin(InstallExt2 *fs,const InstallTarEntry *e){
@@ -93,7 +93,10 @@ int installExt2End(InstallExt2 *fs){
 }
 int installExt2Finish(InstallExt2 *fs){assert(fs);finished++;return 0;}
 void installExt2Free(InstallExt2 *fs){free(fs);}
-int installPsbbnSwap(const HddFormatIo *io,uint32_t a,uint32_t b){(void)io;(void)a;(void)b;return 0;}
+int installPsbbnSwap(const HddFormatIo *io,uint32_t a,uint32_t b){
+ assert(io&&a==settings.linux[1].start+8192&&b==settings.linux[1].sectors-8192);
+ swap_writes++;return 0;
+}
 int installPsbbnMusic(const HddFormatIo *io,uint32_t a,uint32_t b,uint32_t c){(void)io;(void)a;(void)b;(void)c;return 0;}
 int hddInstallResumeSave(HddInstall *in){assert(in);return 0;}
 int hddInstallOverlayOpen(HddInstallOverlay **out,HddInstall *in,const HddFormatIo *io,HddFormatIo *staged){
@@ -215,24 +218,30 @@ static int rawRead(void *ctx,uint32_t lba,unsigned n,void *p){
 }
 static int rawFlush(void *ctx){assert(ctx);raw_flushes++;return 0;}
 int main(int argc,char **argv){
- assert(argc==3);work=argv[1];scenario=atoi(argv[2]);int linux=scenario==5||scenario==6||scenario==19;
- settings.flags=7|(linux?HDD_INSTALL_PS2LINUX:0);settings.jail=1;
+ assert(argc==3);work=argv[1];scenario=atoi(argv[2]);int linux=scenario==5||scenario==6||scenario==19||scenario>=26;
+ settings.flags=(scenario>=26?HDD_INSTALL_HOSD|HDD_INSTALL_APPS|HDD_INSTALL_JAIL_HOSD:7)|
+                (linux?HDD_INSTALL_PS2LINUX:0);settings.jail=1;
  settings.stage_on_ata=scenario==14||scenario>=20;slots=settings.stage_on_ata?0:4;
  strcpy(settings.stage,settings.stage_on_ata?"ata0:/tmp":"pfs2:/tmp");
- if(scenario>=20)strcpy(settings.stage,HDD_INSTALL_UPDATE_STAGE);
+ if(scenario>=20&&scenario<=25)strcpy(settings.stage,HDD_INSTALL_UPDATE_STAGE);
  settings.apa_sectors=131072*2048;
  for(unsigned i=0;i<10;i++){
   settings.linux[i].start=(scenario>=20?262144:2048)+i*10000000;
   settings.linux[i].sectors=hddInstallPartitionMb(&settings,i)*2048;
  }
+ if(scenario==28){
+  settings.flags=(settings.flags&~HDD_INSTALL_JAIL_HOSD)|HDD_INSTALL_EXISTING|HDD_INSTALL_KEEP_HOME;
+  settings.jail=settings.stage_on_ata=0;slots=4;strcpy(settings.stage,"pfs2:/tmp");
+ }
  const unsigned assets[]={HI_SYSTEM,HI_LANGUAGE,HI_PS2LINUX};
  for(unsigned i=0;i<(linux?3u:2u);i++){
   char path[2048];struct stat st;
   snprintf(path,sizeof(path),"%s/%s",settings.stage,hddInstallAssetName(assets[i]));
+  if(scenario>=26&&assets[i]==HI_LANGUAGE)continue;
   assert(!stat(translate(path),&st));settings.sizes[assets[i]]=st.st_size;
  }
  HddFormatIo io={.context=&settings,.read=rawRead,.flush=rawFlush};
- if(scenario>=20){
+ if(scenario>=20&&scenario<=25){
   /* The real updater starts with empty cached extents for protected volumes. */
   for(unsigned i=0;i<10;i++)if(!((1u<<i)&(SYSTEM_REBUILD|CHANNEL_REBUILD|(1u<<4))))settings.linux[i].sectors=0;
   strcpy(settings.language.code,"eng");
@@ -268,6 +277,15 @@ int main(int argc,char **argv){
  }
  if(scenario==17){hddInstallRecoveryBegin();hddInstallCancelStart();}
  int ret=hddInstallPsbbnPayload(&settings,&io);
+ if(scenario>=26){
+  unsigned installed=scenario==28?1:2;
+  assert(created==installed&&rebuilt==(scenario==28?(1u<<8):((1u<<8)|(1u<<9)))&&swap_writes==1);
+  assert(!config_writes&&!linux1&&!linux4);
+  assert(!archive_seeks&&archive_fd<0&&slots==(scenario==28?4u:0u)&&mounted==unmounted);
+  if(scenario!=27)assert(!ret&&settings.populated&&finished==installed&&archive_opens==2&&raw_flushes==1);
+  else assert(ret==-EINVAL&&!settings.populated&&!finished&&archive_opens==1&&!raw_flushes);
+  return 0;
+ }
  if(scenario==17){
   assert(ret==-ECANCELED&&pauses==1&&!settings.populated&&!settings.error[0]&&archive_opens==1);
   hddInstallRecoveryEnd();
@@ -418,6 +436,31 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-streaming-') as directory
             assert (work / 'pfs1/conf/system.ini').read_bytes() == b'existing configuration'
             assert (work / 'pfs3/fixture').read_bytes() == b'existing contents'
         assert not list(work.rglob('.LSINST-*'))
+    for scenario in (26, 27, 28):
+        work = d / str(scenario)
+        for part in ('pfs0', 'pfs1', 'pfs3'):
+            (work / part).mkdir(parents=True)
+        stage = work / ('pfs2/tmp' if scenario == 28 else 'ata/tmp')
+        stage.mkdir(parents=True)
+        loader = bytearray(128)
+        loader[:6] = b'\x7fELF\x01\x01'
+        loader[18] = 0 if scenario == 27 else 8
+        archive(stage / 'system.tar.gz', [
+            ('__linux.1/bin/sh', b'Navigator payload'),
+            ('__system/p2lboot/osdboot.elf', loader),
+            ('__system/p2lboot/vmlinux', b'Navigator kernel'),
+        ])
+        archive(stage / 'PS2Linux.tar.gz', [('sbin/init', b'init'), ('bin/sh', b'shell')])
+        subprocess.run([str(d / 'test'), str(work), str(scenario)], check=True)
+        target = work / 'pfs0/p2lboot/linuxboot.elf'
+        if scenario != 27:
+            assert target.read_bytes() == loader
+        else:
+            assert not target.exists()
+        assert not (work / 'pfs0/p2lboot/osdboot.elf').exists()
+        assert not (work / 'pfs0/p2lboot/vmlinux').exists()
+        assert not list(work.rglob('.LSINST-*'))
+    print('PASS: standalone Linux initializes swap, writes its loader and root, and preserves an existing ext2 home')
     print('PASS: large archives stream once from PFS and ATA staging, with logs saved at archive and destination boundaries')
     print('PASS: archive and ext2 write failures preserve existing PFS files without publishing partial files')
     print('PASS: required files survive invalid overlays and archive reads handle short reads without seeking')

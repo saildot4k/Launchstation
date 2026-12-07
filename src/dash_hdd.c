@@ -96,7 +96,8 @@ enum {
 	HOP_PARTITION_DATES,
 	HOP_UPDATE_READ,
 	HOP_UPDATE_DOWNLOAD,
-	HOP_UPDATE_APPLY
+	HOP_UPDATE_APPLY,
+	HOP_INSPECT_INSTALL
 };
 
 typedef struct
@@ -477,6 +478,31 @@ static void hddJobRun(void *arg)
 			hddInstallLogFlush(j->installer);
 			break;
 #endif
+		case HOP_INSPECT_INSTALL:
+			j->ret = hddInstallExistingDisk(&j->format_plan);
+			if (j->ret >= 0) {
+				j->installer->jail = j->format_plan.kind == HDD_FORMAT_APA_JAIL;
+				j->installer->apa_sectors = j->format_plan.apa_sectors;
+				j->ret = hddInstallInspectPartitions(j->installer);
+			}
+			if (j->ret > 0) {
+				/* Record which data filesystems predate this installation, so
+				 * a retry can finish initializing any newly created ones. */
+				unsigned char sector[512] __attribute__((aligned(64)));
+				if (j->ret & HDD_INSTALL_PSBBN) {
+					int ret = hddReadFormatSector("hdd0:", j->installer->linux[HDD_INSTALL_MUSIC_INDEX].start + 8192, sector);
+					if (ret < 0) j->ret = ret;
+					else if (!memcmp(sector + 82, "FAT32   ", 8) && sector[510] == 0x55 && sector[511] == 0xaa)
+						j->size |= HDD_INSTALL_KEEP_MUSIC;
+				}
+				if (j->ret > 0 && (j->ret & HDD_INSTALL_PS2LINUX)) {
+					int ret = hddReadFormatSector("hdd0:", j->installer->linux[HDD_INSTALL_HOME_INDEX].start + 8194, sector);
+					if (ret < 0) j->ret = ret;
+					else if (sector[56] == 0x53 && sector[57] == 0xef)
+						j->size |= HDD_INSTALL_KEEP_HOME;
+				}
+			}
+			break;
 		case HOP_DOWNLOAD_INSTALLER:
 			hddInstallLog("JOB download: opening temporary storage");
 			j->ret = hddInstallMountStage(j->installer);
@@ -497,6 +523,15 @@ static void hddJobRun(void *arg)
 			filerSizeCacheInvalidate("hdd0:/");
 			filerSizeCacheInvalidate("ata0:/");
 			j->ret = hddInstallCancelPoint();
+			if (j->ret >= 0 && (j->installer->flags & HDD_INSTALL_EXISTING)) {
+				HddFormatPlan actual;
+				j->ret = hddInstallExistingDisk(&actual);
+				if (j->ret >= 0 && memcmp(&actual, &j->format_plan, sizeof(actual))) j->ret = -EINVAL;
+				if (j->ret >= 0 && j->installer->applied) j->ret = hddInstallValidateExistingPartitions(j->installer);
+				if (j->ret < 0)
+					snprintf(j->installer->error, sizeof(j->installer->error),
+					         "The current HDD does not match the confirmed installation layout (error %d).", j->ret);
+			}
 			if (j->ret >= 0 && !j->installer->applied) j->ret = hddInstallApply(j->installer);
 			if (j->ret >= 0) j->installer->applied = 1;
 			if (j->ret >= 0) j->ret = hddInstallMountStage(j->installer);
@@ -515,8 +550,12 @@ static void hddJobRun(void *arg)
 					snprintf(mbr, sizeof(mbr), "%s/OSDMBR.XLF", j->installer->stage);
 					payload = mbr;
 				}
-				j->ret = j->installer->committed ? 0 : hddInstallFinish(&j->format_plan, payload, &j->format_started,
-				                     (j->installer->flags & HDD_INSTALL_PSBBN) && !j->installer->populated ? hddInstallPsbbnPayload : NULL, j->installer);
+				HddInstallPopulate populate = (j->installer->flags & HDD_INSTALL_PAYLOAD) && !j->installer->populated ?
+				                             hddInstallPsbbnPayload : NULL;
+				if (j->installer->committed) j->ret = 0;
+				else if (j->installer->flags & HDD_INSTALL_EXISTING)
+					j->ret = hddInstallFinishExisting(&j->format_plan, payload, &j->format_started, populate, j->installer);
+				else j->ret = hddInstallFinish(&j->format_plan, payload, &j->format_started, populate, j->installer);
 				if (j->ret >= 0 && !j->installer->committed) j->ret = hddInstallRecordVersions(j->installer);
 				if (j->ret >= 0 && !j->installer->committed) j->ret = hddInstallEnableBoot(j->installer);
 				if (j->ret >= 0) { j->installer->committed = 1; j->ret = hddInstallResumeSave(j->installer); }
@@ -563,18 +602,19 @@ static HddJob *jobNew(int op)
  * out (cancelable only) or it could not be queued (j freed or abandoned). */
 static int runJob(HddJob *j, const char *title, int cancelable)
 {
-	int probing = j->op == HOP_RESUME_LOOKUP || j->op == HOP_RESUME_AVAILABLE;
+	int probing = j->op == HOP_RESUME_LOOKUP || j->op == HOP_RESUME_AVAILABLE || j->op == HOP_INSPECT_INSTALL;
 	int recoverable = j->installer && (probing || j->op == HOP_DOWNLOAD_INSTALLER || j->op == HOP_INSTALL_SOFTWARE);
-	int show_fault_log = j->installer && (j->installer->flags & HDD_INSTALL_PSBBN) && j->op == HOP_INSTALL_SOFTWARE;
+	int show_fault_log = j->installer && (j->installer->flags & (HDD_INSTALL_JAIL_SOFTWARE | HDD_INSTALL_EXISTING)) &&
+	                     j->op == HOP_INSTALL_SOFTWARE;
 	int can_cancel = recoverable && !probing && !j->installer->committed &&
-	                 (j->installer->flags & HDD_INSTALL_PSBBN);
+	                 (j->installer->flags & (HDD_INSTALL_JAIL_SOFTWARE | HDD_INSTALL_EXISTING));
 	int owns_loading = recoverable && !dashLoadingActive();
 	if (owns_loading) dashLoadingBegin(title);
 	/* Both fresh and resumed installs reach here after the download worker has
 	 * closed/unmounted staging. Reset on the UI thread before any raw session
 	 * or archive is open. Never reset an already populated/committed install. */
 	if (j->installer && j->op == HOP_INSTALL_SOFTWARE && !j->installer->committed) {
-		j->ret = (j->installer->flags & HDD_INSTALL_PSBBN) && !j->installer->populated ?
+		j->ret = (j->installer->flags & HDD_INSTALL_PAYLOAD) && !j->installer->populated ?
 		         dashHddInstallPrepareExtraction(j->installer) : hddFormatLoad();
 		if (j->ret < 0) { if (owns_loading) dashLoadingEnd(); return 1; }
 	}
@@ -592,7 +632,7 @@ static int runJob(HddJob *j, const char *title, int cancelable)
 			if (owns_loading) dashLoadingEnd();
 			return 0;
 		}
-		if (!(recoverable || (j->installer && (j->installer->flags & HDD_INSTALL_PSBBN)) ?
+		if (!(recoverable || (j->installer && (j->installer->flags & HDD_INSTALL_JAIL_SOFTWARE)) ?
 		      dashHddInstallAwait(id, title, show_fault_log) : dashWorkerAwait(id, title, cancelable))) {
 			j->abandoned = 1; return 0;
 		}
@@ -1088,6 +1128,25 @@ static void actRenameGame(HddPart *p)
 	hddJobFree(j);
 }
 
+#ifndef NO_IOP_RESET
+static int runInstallerJob(HddInstall *install, const HddFormatPlan *plan, int operation, const char *title)
+{
+	HddJob *j = jobNew(operation);
+	if (!j) return -ENOMEM;
+	j->installer = install;
+	j->format_plan = *plan;
+	if (!runJob(j, title, 0)) return -EBUSY;
+	int ret = j->ret;
+	if (j->format_started) {
+		hddInstallLog("Install completed rc=%d; resetting IOP", ret);
+		rebootIopAndReloadCoreStackSilent();
+		loadHddModules();
+	}
+	hddJobFree(j);
+	return ret;
+}
+#endif
+
 static void actFormat(void)
 {
 #ifndef NO_IOP_RESET
@@ -1123,16 +1182,21 @@ static void actFormat(void)
 	if (kind != HDD_FORMAT_EXFAT && !dashHddInstallChoose(&install, kind == HDD_FORMAT_APA_JAIL)) return;
 	if (kind == HDD_FORMAT_APA_JAIL) {
 		int max = (int)hddFormatMaxReserve((u32)total);
-		int minimum = install.flags & HDD_INSTALL_PSBBN ? 6400 : install.flags & HDD_INSTALL_APPS ? 256 : 0;
-		if (install.flags & HDD_INSTALL_PSBBN) {
+		int minimum = install.flags & HDD_INSTALL_APPS ? 256 : 0;
+		if (install.flags & HDD_INSTALL_JAIL_SOFTWARE) {
 			HddFormatPlan base;
 			int needed, free_reserve;
 			int extent = fileXioDevctl("hdd0:", HDIOC_MAXSECTOR, NULL, 0, NULL, 0);
 			if (extent < 2048 * 2048 || hddFormatPlan(&base, kind, (u32)total, 0, 0) < 0) {
-				dashModalMessage(DI_WARNING, "Drive too small for PSBBN", "This installer needs the existing HDD driver to support a single 2 GiB APA extent for PSBBN's data partition.", NULL);
+				dashModalMessage(DI_WARNING, "Drive too small for this layout", "The HDD driver needs to support a single 2 GiB APA extent for the selected APA-Jail layout.", NULL);
 				return;
 			}
 			if (max > 131072 - (int)(base.apa_sectors / 2048)) max = 131072 - (int)(base.apa_sectors / 2048);
+			needed = hddInstallRequiredMb(&install, base.apa_sectors / 2048);
+			if (needed < 0 || needed > max) {
+				dashModalMessage(DI_WARNING, "Not enough APA space", "This drive cannot fit the minimum APA-Jail layout for the selected software.", NULL);
+				return;
+			}
 			for (;;) {
 				if (!dashHddInstallConfigure(&install, (unsigned)extent / 2048)) return;
 				install.reserved_mb = 0;
@@ -1178,10 +1242,10 @@ static void actFormat(void)
 			REVIEW("exFAT label / cluster", "PS2 / 32 KiB");
 		}
 		REVIEW("Software", "%s", install.flags & HDD_INSTALL_PSBBN ? "PSBBN DP, HOSDMenu (EXPERIMENTAL)" :
-		       install.flags == (HDD_INSTALL_HOSD | HDD_INSTALL_APPS) ? "MBR, HOSDMenu and apps" :
+		       (install.flags & HDD_INSTALL_APPS) && (install.flags & HDD_INSTALL_HOSD) ? "MBR, HOSDMenu and apps" :
 		       install.flags & HDD_INSTALL_HOSD ? "MBR and HOSDMenu" : install.flags & HDD_INSTALL_APPS ? "WLE-R3Z and R3CONFIGURATOR" : "No software, format only");
-		if (install.flags & HDD_INSTALL_PSBBN) {
-			REVIEW("PSBBN language", "%s", install.language.name);
+		if (install.flags & HDD_INSTALL_PSBBN) REVIEW("PSBBN language", "%s", install.language.name);
+		if (install.flags & HDD_INSTALL_JAIL_SOFTWARE) {
 			REVIEW("Download temp location", "%s", HDD_INSTALL_ATA_TEMP);
 			REVIEW("Default game launcher", "%s", hddInstallGameName(install.game_launcher));
 			REVIEW("Music", "%u MiB", install.music_mb);
@@ -1239,33 +1303,8 @@ static void actFormat(void)
 		hddInstallLog("Preparing network and storage after format");
 		ret = dashHddInstallPrepareStorage(&install);
 		hddInstallLog("Storage preparation rc=%d stage=%s", ret, install.stage);
-		if (ret >= 0) {
-			j = jobNew(HOP_DOWNLOAD_INSTALLER);
-			if (!j) ret = -ENOMEM;
-			else {
-				j->installer = &install;
-				if (!runJob(j, "Downloading PSBBN DP installer", 0)) ret = -EBUSY;
-				else { ret = j->ret; hddJobFree(j); }
-			}
-		}
-		if (ret >= 0) {
-			j = jobNew(HOP_INSTALL_SOFTWARE);
-			if (!j) ret = -ENOMEM;
-			else {
-				j->installer = &install;
-				j->format_plan = plan;
-				if (!runJob(j, "Installing system software", 0)) ret = -EBUSY;
-				else {
-					ret = j->ret;
-					if (j->format_started) {
-						hddInstallLog("Install completed rc=%d; resetting IOP", ret);
-						rebootIopAndReloadCoreStackSilent();
-						loadHddModules();
-					}
-					hddJobFree(j);
-				}
-			}
-		}
+		if (ret >= 0) ret = runInstallerJob(&install, &plan, HOP_DOWNLOAD_INSTALLER, "Downloading system software");
+		if (ret >= 0) ret = runInstallerJob(&install, &plan, HOP_INSTALL_SOFTWARE, "Installing system software");
 		if (ret == -ECANCELED) {
 			dashModalMessage(DI_INFO, "Installation cancelled",
 			                 "Completed downloads and the last checkpoint are kept. Resume from HDD Manager.", NULL);
@@ -1323,18 +1362,22 @@ static void actResume(void)
 #define RESUME_ROW(label_, ...) do { snprintf(values[count], sizeof(values[count]), __VA_ARGS__); rows[count].label = label_; rows[count].value = values[count]; count++; } while (0)
 	RESUME_ROW("Layout", "%s", install.jail ? "APA-Jail (APA + exFAT)" : "APA");
 	RESUME_ROW("Drive capacity", "%u MiB", (unsigned)(plan.sectors / 2048));
-	RESUME_ROW("Cache", "%.95s", (install.flags & HDD_INSTALL_PSBBN) && !install.stage_on_ata ? HDD_INSTALL_PFS_TEMP : install.stage);
+	RESUME_ROW("Cache", "%.95s", (install.flags & HDD_INSTALL_JAIL_SOFTWARE) && !install.stage_on_ata ? HDD_INSTALL_PFS_TEMP : install.stage);
 	RESUME_ROW("Repository", "%.7s", install.commit);
-	RESUME_ROW("Software", "%s", install.flags & HDD_INSTALL_PSBBN ? "PSBBN DP (Experimental), MBR, HOSDMenu, apps" : install.flags == 3 ? "MBR, HOSDMenu and apps" : install.flags & HDD_INSTALL_HOSD ? "MBR and HOSDMenu" : "WLE-R3Z and R3CONFIGURATOR");
-	if (install.flags & HDD_INSTALL_PSBBN) {
-		RESUME_ROW("Language", "%s", install.language.name);
+	RESUME_ROW("Software", "%s", install.flags & HDD_INSTALL_PSBBN ? "PSBBN DP (Experimental), MBR, HOSDMenu, apps" : (install.flags & HDD_INSTALL_APPS) && (install.flags & HDD_INSTALL_HOSD) ? "MBR, HOSDMenu and apps" : install.flags & HDD_INSTALL_HOSD ? "MBR and HOSDMenu" : "WLE-R3Z and R3CONFIGURATOR");
+	if (install.flags & HDD_INSTALL_PSBBN) RESUME_ROW("Language", "%s", install.language.name);
+	if (install.flags & HDD_INSTALL_JAIL_SOFTWARE) {
 		RESUME_ROW("Default game launcher", "%s", hddInstallGameName(install.game_launcher));
-		RESUME_ROW("Music / Contents", "%u / %u MiB", install.music_mb, install.contents_mb);
+		if ((install.flags & HDD_INSTALL_PSBBN) || !(install.flags & HDD_INSTALL_EXISTING))
+			RESUME_ROW("Music / Contents", "%u / %u MiB", install.music_mb, install.contents_mb);
+		if (!(install.flags & HDD_INSTALL_EXISTING))
+			RESUME_ROW("APA future reserve", "%u MiB", install.reserved_mb);
+	}
+	if (install.flags & (HDD_INSTALL_JAIL_SOFTWARE | HDD_INSTALL_PS2LINUX)) {
 		RESUME_ROW("Standalone PS2 Linux", "%s", install.flags & HDD_INSTALL_PS2LINUX ? "On" : "Off");
 		if (install.flags & HDD_INSTALL_PS2LINUX) RESUME_ROW("Linux home", "%u MiB", install.linux_home_mb);
-		RESUME_ROW("APA future reserve", "%u MiB", install.reserved_mb);
 	}
-	RESUME_ROW("Continue from", "%s", install.committed ? "Finishing cleanup" : install.populated ? "MBR and HDD boot setup" : install.applied ? "Filesystem population" : "Downloads and software setup");
+	RESUME_ROW("Continue from", "%s", install.committed ? "Finishing cleanup" : install.populated ? "MBR and HDD boot setup" : install.applied ? (install.flags & HDD_INSTALL_PAYLOAD ? "Filesystem population" : "MBR and HDD boot setup") : "Downloads and software setup");
 	RESUME_ROW("Formatting", "Keep existing drive layout");
 #undef RESUME_ROW
 	if (!dashModalConfirmTable("Resume HDD installation", rows, count, "Resume", 0)) {
@@ -1345,21 +1388,9 @@ static void actResume(void)
 	hddInstallResumeBegin(&install, &plan, sequence);
 	if (!install.committed) {
 		ret = dashHddInstallPrepareStorage(&install);
-		if (ret >= 0) {
-			j = jobNew(HOP_DOWNLOAD_INSTALLER);
-			if (!j) ret = -ENOMEM;
-			else { j->installer = &install; if (!runJob(j, "Checking cached installer downloads", 0)) ret = -EBUSY; else { ret = j->ret; hddJobFree(j); } }
-		}
+		if (ret >= 0) ret = runInstallerJob(&install, &plan, HOP_DOWNLOAD_INSTALLER, "Checking cached installer downloads");
 	}
-	if (ret >= 0) {
-		j = jobNew(HOP_INSTALL_SOFTWARE);
-		if (!j) ret = -ENOMEM;
-		else {
-			j->installer = &install; j->format_plan = plan;
-			if (!runJob(j, "Resuming system software installation", 0)) ret = -EBUSY;
-			else { ret = j->ret; if (j->format_started) { rebootIopAndReloadCoreStackSilent(); loadHddModules(); } hddJobFree(j); }
-		}
-	}
+	if (ret >= 0) ret = runInstallerJob(&install, &plan, HOP_INSTALL_SOFTWARE, "Resuming system software installation");
 	hddInstallResumeEnd();
 	if (ret == -ECANCELED)
 		dashModalMessage(DI_INFO, "Installation cancelled",
@@ -2465,7 +2496,121 @@ static void hddScene(void)
 //--------------------------------------------------------------
 // Entry
 //--------------------------------------------------------------
-void dashHddManager(void)
+static void actInstallExisting(void)
+{
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && !defined(NO_IOP_RESET)
+	if (isFtpServerRunning()) {
+		dashModalMessage(DI_WARNING, "HDD busy", "Stop the FTP server before installing HDD software.", NULL);
+		return;
+	}
+	if (!hm.present) {
+		dashModalMessage(DI_WARNING, "No HDD", "Connect the internal HDD and reopen HDD exploit installer.", NULL);
+		return;
+	}
+	if (hm.filesystem_error < 0 || (hm.formatted && hm.scan_error < 0)) {
+		dashModalMessage(DI_WARNING, "Could not read the HDD", "Check the drive and try again.", NULL);
+		return;
+	}
+	if (!hm.formatted) {
+		actFormat();
+		return;
+	}
+	if (resumeAvailable()) {
+		actResume();
+		return;
+	}
+
+	static const char *const system_partitions[] = {"__system", "__sysconf", "__common"};
+	for (unsigned i = 0; i < sizeof(system_partitions) / sizeof(system_partitions[0]); i++) {
+		int part = findPart(system_partitions[i]);
+		if (part >= 0 && hm.parts[part].type == HP_PFS) continue;
+		dashModalMessage(DI_WARNING, "Missing APA system partition",
+		                 "This drive needs the standard PFS system partitions before software can be installed.", system_partitions[i]);
+		return;
+	}
+
+	HddInstall install = {.flags = HDD_INSTALL_EXISTING | HDD_INSTALL_HOSD | HDD_INSTALL_APPS};
+	HddJob *j = jobNew(HOP_INSPECT_INSTALL);
+	if (!j) return;
+	j->installer = &install;
+	if (!runJob(j, "Checking HDD layout", 0)) return;
+	int profiles = j->ret;
+	unsigned preserve = j->size;
+	HddFormatPlan plan = j->format_plan;
+	hddJobFree(j);
+	if (profiles < 0 || install.jail != !!(hm.filesystem & HDD_FS_EXFAT) || (hm.filesystem & HDD_FS_FAT32)) {
+		dashModalMessage(DI_WARNING, "HDD layout unsupported", "The installer could not verify a pure APA or APA-Jail A2 layout.", NULL);
+		return;
+	}
+#ifndef EXFAT
+	if (install.jail) {
+		dashModalMessage(DI_WARNING, "APA-Jail unavailable", "This build needs exFAT support to install software on APA-Jail.", NULL);
+		return;
+	}
+#endif
+	if (install.jail) {
+		install.flags |= HDD_INSTALL_JAIL_HOSD;
+		int installed = installedSystemApps();
+		DashMenuItem choices[2] = {
+			{-1, "HOSDMenu", NULL, 0},
+			{-1, "PSBBN DP, HOSDMenu", "EXPERIMENTAL", 0}
+		};
+		int has_psbbn = !!(installed & (HDD_MENU_PSBBN_DP | HDD_MENU_PSBBN_REBUILD));
+		if (has_psbbn) choices[1] = (DashMenuItem){DI_UPDATE, "Update PSBBN DP...", NULL, 0};
+		int selected = dashModalMenu("HDD system software",
+			has_psbbn || (profiles & HDD_INSTALL_PSBBN) ? NULL : "PSBBN DP requires compatible Navigator and Contents partitions.",
+			choices, has_psbbn || (profiles & HDD_INSTALL_PSBBN) ? 2 : 1, 0);
+		if (selected < 0) return;
+		if (selected) {
+#ifdef EXFAT
+			if (has_psbbn) { actUpdatePsbbn(); return; }
+#endif
+			dashModalMessage(DI_INFO, "PSBBN DP installation", "PSBBN DP requires a compatible Sony Network Adapter.", NULL);
+			install.flags = (install.flags & ~HDD_INSTALL_JAIL_HOSD) | HDD_INSTALL_PSBBN |
+			                (preserve & HDD_INSTALL_KEEP_MUSIC);
+		}
+		if (!dashHddInstallGameCore(&install, "Default PS2 game core")) return;
+	}
+	if (profiles & HDD_INSTALL_PS2LINUX) {
+		static const char *const linux[] = {"Skip PS2 Linux setup", "Install PS2 Linux"};
+		int selected = dashModalSelect("Standalone PS2 Linux", linux, 2, 0);
+		if (selected < 0) return;
+		if (selected) install.flags |= HDD_INSTALL_PS2LINUX | (preserve & HDD_INSTALL_KEEP_HOME);
+	}
+
+	char review[448];
+	snprintf(review, sizeof(review),
+	         "Install OSDMenu MBR, HOSDMenu and supporting apps on this %s drive? This replaces the HDD system update and OSDMenu settings.%s%s",
+	         install.jail ? "APA-Jail" : "APA",
+	         install.flags & HDD_INSTALL_PSBBN ? " Navigator system partitions will be initialized." : "",
+	         install.flags & HDD_INSTALL_PS2LINUX ? " The Linux root and swap will be reinitialized. An existing ext2 home will be kept." : "");
+	if (!dashModalConfirm("Install HDD system update", review, "Install", 1)) return;
+
+	dashSoundShutdown();
+	releaseMounts();
+	dashHddInstallDebugBegin(&install, &plan);
+	int ret = dashHddInstallPrepare(&install);
+	if (ret > 0) {
+		hddInstallResumeBegin(&install, &plan, 0);
+		ret = dashHddInstallPrepareStorage(&install);
+		if (ret >= 0) ret = runInstallerJob(&install, &plan, HOP_DOWNLOAD_INSTALLER, "Downloading system software");
+		if (ret >= 0) ret = runInstallerJob(&install, &plan, HOP_INSTALL_SOFTWARE, "Installing HDD system update");
+		hddInstallResumeEnd();
+		if (ret == 0) dashToast(DASH_TOAST_OK, "HDD system update installed");
+		else if (ret == -ECANCELED)
+			dashModalMessage(DI_INFO, "Installation cancelled", "Resume from HDD Manager to use the cached files.", NULL);
+		else
+			dashModalMessage(DI_WARNING, "Installation incomplete",
+				install.error[0] ? install.error : "The installer could not finish. Check the installer log.", install.stage);
+		if (install.applied) hm.changed = 1;
+	} else if (ret == 0) ret = -EIO;
+	dashHddInstallDebugEnd(&install, ret);
+	hddInstallRelease(&install);
+	dashSoundMaintain(); dashBgmStart();
+#endif
+}
+
+static void hddManagerOpen(int install)
 {
 	DashInput in;
 	u64 last_move = Timer();
@@ -2487,7 +2632,8 @@ void dashHddManager(void)
 	}
 	dashInputFlush();
 	dashUiFocusPoke();
-	while (1) {
+	if (install) actInstallExisting();
+	while (!install) {
 		int prev = sel;
 		int wrapped = 0;
 
@@ -2555,6 +2701,9 @@ void dashHddManager(void)
 	dashSoundPlay(DASH_SND_CANCEL);
 	dashInputFlush();
 }
+void dashHddManager(void) { hddManagerOpen(0); }
+void dashHddExploitInstaller(void) { hddManagerOpen(1); }
+
 //--------------------------------------------------------------
 //End of file: dash_hdd.c
 //--------------------------------------------------------------

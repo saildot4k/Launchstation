@@ -64,6 +64,15 @@ static int fileXioDevctl(const char *dev,int cmd,void *arg,unsigned n,void *out,
  unsigned char *p=out;memset(p,0,512);memcpy(p+3,"EXFAT   ",8);
  put32(p+64,actual.exfat_start);put32(p+72,actual.exfat_sectors);put32(p+100,actual.serial+wrong_serial);return 0;
 }
+int hddInstallExistingDisk(HddFormatPlan *plan) {
+ *plan=actual;
+ plan->serial+=wrong_serial;
+ return wrong_disk?-EINVAL:0;
+}
+int hddInstallValidateExistingPartitions(const HddInstall *in) {
+ assert(in->flags&HDD_INSTALL_EXISTING);
+ return 0;
+}
 static const HddInstall *disk_layout;
 static unsigned launcher_mb;
 static int fileXioGetStat(const char *path, iox_stat_t *st) {
@@ -145,11 +154,17 @@ int main(int argc,char **argv){
  }
  /* The ATA cache uses the existing journal format, without mounting or
   * syncing PFS for writes, and accepts FatFs missing-file results. */
- {
+ for(int hosd=0;hosd<2;hosd++){
   HddInstall in={0},loaded={0};HddFormatPlan plan={0};unsigned sequence=0;
   original(&in,1);
-  in.flags=7;in.stage_on_ata=1;in.music_mb=in.contents_mb=1024;
-  strcpy(in.language.code,"eng");strcpy(in.language.name,"English");strcpy(in.archive_item,"fixture");
+  in.flags=HDD_INSTALL_HOSD|HDD_INSTALL_APPS|(hosd?HDD_INSTALL_JAIL_HOSD:HDD_INSTALL_PSBBN);
+  in.stage_on_ata=1;in.music_mb=in.contents_mb=1024;
+  if(hosd){
+   in.game_launcher=HDD_GAME_RIPTOPL_NEUTRINO;
+   in.sizes[HI_EMBER_DEPS]=12345;in.downloaded_assets=1u<<HI_EMBER_DEPS;
+  }else{
+   strcpy(in.language.code,"eng");strcpy(in.language.name,"English");strcpy(in.archive_item,"fixture");
+  }
   expected_stage="ata0:/tmp";strcpy(in.stage,expected_stage);
   unsigned sync_count=synced;int flush_count=flushes;
   hddInstallResumeBegin(&in,&actual,0);
@@ -159,6 +174,8 @@ int main(int argc,char **argv){
   assert(hddInstallResumeAvailable(1)==1&&!mounted);
   assert(!hddInstallResumeLoad(&loaded,&plan,&sequence)&&!mounted&&sequence==1);
   assert(loaded.resumed&&loaded.stage_on_ata&&loaded.ca_data&&!strcmp(loaded.stage,"ata0:/tmp"));
+  assert(loaded.flags==in.flags&&loaded.sizes[HI_EMBER_DEPS]==in.sizes[HI_EMBER_DEPS]&&
+         loaded.downloaded_assets==in.downloaded_assets&&loaded.game_launcher==in.game_launcher);
   hddInstallRelease(&loaded);
   assert(!hddInstallResumeRemove(&in)&&synced==sync_count&&flushes==flush_count+3);
   assert(!available(1)&&hddInstallResumeLoad(&loaded,&plan,&sequence)==-ENOENT);
@@ -203,6 +220,28 @@ int main(int argc,char **argv){
   mounted = 1;
   assert(!hddInstallResumeRemove(&in));
   mounted = 0;
+ }
+ for(int jail=0;jail<2;jail++){
+  HddInstall in={0},loaded={0};HddFormatPlan plan={0};unsigned sequence=0;
+  original(&in,jail);
+  in.flags=HDD_INSTALL_EXISTING|HDD_INSTALL_HOSD|HDD_INSTALL_APPS;
+  if(jail)in.flags|=HDD_INSTALL_JAIL_HOSD;
+  expected_stage=jail?HDD_INSTALL_EXISTING_ATA:"pfs2:/" HDD_INSTALL_EXISTING_DIR;
+  in.stage_on_ata=jail;strcpy(in.stage,expected_stage);
+  actual.serial=1;
+  if(jail)actual.exfat_sectors-=2048; /* Existing geometry comes from disk, not a reconstructed format plan. */
+  mounted=!jail;hddInstallResumeBegin(&in,&actual,0);
+  assert(!hddInstallResumeSave(&in));
+  hddInstallResumeEnd();mounted=0;
+  logText("[ 0.010] Downloading system software\n");
+  assert(available(jail)==1);
+  assert(!hddInstallResumeLoad(&loaded,&plan,&sequence)&&sequence==1);
+  assert(loaded.flags==in.flags&&loaded.stage_on_ata==jail&&!memcmp(&plan,&actual,sizeof(plan)));
+  hddInstallRelease(&loaded);memset(&loaded,0,sizeof(loaded));
+  wrong_serial=1;
+  assert(hddInstallResumeLoad(&loaded,&plan,&sequence)==-EINVAL);
+  wrong_serial=0;
+  mounted=!jail;assert(!hddInstallResumeRemove(&in));mounted=0;
  }
  HddInstall in={0},out={0};HddFormatPlan p;unsigned seq;
  unsigned char buffer[HDD_INSTALL_RESUME_MAX],copy[HDD_INSTALL_RESUME_MAX];
@@ -316,6 +355,8 @@ void dashHddInstallDebugEnd(HddInstall *in,int ret){assert(in&&starts);(void)ret
 static void afterChange(void){}
 const char *hddInstallGameName(unsigned n){(void)n;return "Neutrino";}
 '''
+job_start = source.index("static int runInstallerJob(")
+ui += source[job_start:source.index("\n#endif", job_start)] + "\n"
 ui += action + r'''
 static void reset(void){confirmation=lookups=downloads=installs=network=rawloads=resets=starts=ends=finished=cancelled=0;cancel=lookup_error=committed=download_error=network_error=0;}
 int main(void){

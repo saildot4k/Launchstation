@@ -77,10 +77,12 @@ static int runtimePath(const char *path)
 static int valid(const HddInstall *in, const HddFormatPlan *p)
 {
     HddFormatPlan expected;
-    if (p->kind == HDD_FORMAT_EXFAT || hddFormatPlan(&expected, p->kind, p->sectors, p->reserve_mb, p->serial) < 0 ||
-        memcmp(p, &expected, sizeof(expected)) || in->jail != (p->kind == HDD_FORMAT_APA_JAIL) ||
-        !in->flags || (in->flags & ~15u) || ((in->flags & HDD_INSTALL_PS2LINUX) && !(in->flags & HDD_INSTALL_PSBBN)) ||
-        ((in->flags & HDD_INSTALL_PSBBN) && (!in->jail || (in->flags & 7) != 7)) ||
+    if (p->kind != HDD_FORMAT_APA && p->kind != HDD_FORMAT_APA_JAIL) return 0;
+    if (!(in->flags & HDD_INSTALL_EXISTING) &&
+        (hddFormatPlan(&expected, p->kind, p->sectors, p->reserve_mb, p->serial) < 0 ||
+         memcmp(p, &expected, sizeof(expected)))) return 0;
+    if (in->jail != (p->kind == HDD_FORMAT_APA_JAIL) ||
+        !hddInstallSoftwareValid(in) ||
         in->game_launcher > HDD_GAME_RIPTOPL_NEUTRINO || in->stage_ready != 1 || in->manifest_ready > 1 ||
         in->ready > 1 || in->applied > 1 || in->populated > 1 || in->committed > 1 ||
         (in->downloaded_assets >> HDD_INSTALL_ASSETS) || in->launcher_count > HDD_INSTALL_LAUNCHER_FILES ||
@@ -92,8 +94,10 @@ static int valid(const HddInstall *in, const HddFormatPlan *p)
         !text(in->channels, sizeof(in->channels), SAFE, 1) || !text(in->language.name, sizeof(in->language.name), NULL, 1) ||
         !text(in->language.code, sizeof(in->language.code), "abcdefghijklmnopqrstuvwxyz", !(in->flags & HDD_INSTALL_PSBBN))) return 0;
     if ((in->flags & HDD_INSTALL_PSBBN) &&
-        (strlen(in->language.code) != 3 || !in->language.name[0] || !in->archive_item[0] ||
-         in->music_mb < 1024 || in->music_mb > 131072 || (in->music_mb & (in->music_mb - 1)) ||
+        (strlen(in->language.code) != 3 || !in->language.name[0] || !in->archive_item[0])) return 0;
+    if (in->manifest_ready && (in->flags & HDD_INSTALL_PS2LINUX) && !in->archive_item[0]) return 0;
+    if (!(in->flags & HDD_INSTALL_EXISTING) && (in->flags & HDD_INSTALL_JAIL_SOFTWARE) &&
+        (in->music_mb < 1024 || in->music_mb > 131072 || (in->music_mb & (in->music_mb - 1)) ||
          in->contents_mb < 1024 || in->contents_mb > 131072 || (in->contents_mb & (in->contents_mb - 1)) ||
          ((in->flags & HDD_INSTALL_PS2LINUX) ? in->linux_home_mb < 1024 || in->linux_home_mb > HDD_INSTALL_HOME_MAX_MB ||
             (in->linux_home_mb & (in->linux_home_mb - 1)) : in->linux_home_mb != 0) ||
@@ -110,7 +114,7 @@ static int valid(const HddInstall *in, const HddFormatPlan *p)
     }
     return 1;
 }
-/* The explicit order is the on-disk v1 format; additions require a new version. */
+/* Preserve the v1 layout for existing profiles. HOSDMenu adds one size at the end. */
 static void body(Wire *w, HddInstall *in, HddFormatPlan *p, int reading)
 {
 #define N(value) do { uint32_t v = (value); number(w, &v, reading); if (reading) (value) = v; } while (0)
@@ -120,7 +124,7 @@ static void body(Wire *w, HddInstall *in, HddFormatPlan *p, int reading)
     N(in->stage_ready); N(in->manifest_ready); N(in->downloaded_assets); N(in->downloaded_launchers);
     N(in->ready); N(in->applied); N(in->populated); N(in->committed); N(in->launcher_count);
     B(in->owner); B(in->commit); B(in->archives); B(in->hashes); B(in->language.code); B(in->language.name); B(in->archive_item); B(in->channels);
-    for (unsigned i = 0; i < HDD_INSTALL_ASSETS; i++) N(in->sizes[i]);
+    for (unsigned i = 0; i < HI_EMBER_DEPS; i++) N(in->sizes[i]);
     for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) { N(in->linux[i].start); N(in->linux[i].sectors); }
     if (in->launcher_count > HDD_INSTALL_LAUNCHER_FILES) { w->error = 1; return; }
     if (reading && in->launcher_count) {
@@ -128,6 +132,7 @@ static void body(Wire *w, HddInstall *in, HddFormatPlan *p, int reading)
         if (!in->launcher_files) { w->error = 1; return; }
     }
     for (unsigned i = 0; i < in->launcher_count; i++) { B(in->launcher_files[i].path); B(in->launcher_files[i].hash); N(in->launcher_files[i].size); }
+    if (in->flags & HDD_INSTALL_JAIL_HOSD) N(in->sizes[HI_EMBER_DEPS]);
 #undef N
 #undef B
 }

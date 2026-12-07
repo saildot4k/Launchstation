@@ -9,7 +9,6 @@
 #define HDD_INSTALL_REPOSITORY "CosmicScale/PSBBN-Definitive-Project"
 #define HDD_INSTALL_API "/repos/" HDD_INSTALL_REPOSITORY
 #define HDD_INSTALL_BROWSER_ATTR 0xc4a7u
-#define HDD_INSTALL_ASSETS 15
 #define HDD_INSTALL_LANGUAGES 32
 #define HDD_INSTALL_LINUX_PARTITIONS 10
 #define HDD_INSTALL_HOME_MAX_MB 16384u
@@ -19,10 +18,13 @@
 #define HDD_INSTALL_HOSD_PARTITION "PP.HOSDMENU.HIDDEN"
 #define HDD_INSTALL_HOSD_ICON "icons/ico/APP_DEFAULT_LST.ico"
 #define HDD_INSTALL_HOSD_ART "icons/art/SYS_OSDMENU.png"
+#define HDD_INSTALL_LINUX_LOADER "/p2lboot/linuxboot.elf"
 #define HDD_INSTALL_APA_TEMP_DIR "PSBBN_DP_TEMP"
 #define HDD_INSTALL_PFS_TEMP_DIR "tmp"
 #define HDD_INSTALL_PFS_TEMP "hdd0:__common:pfs:/" HDD_INSTALL_PFS_TEMP_DIR
 #define HDD_INSTALL_ATA_TEMP "ata0:/tmp"
+#define HDD_INSTALL_EXISTING_DIR "LS_HDD_INSTALL"
+#define HDD_INSTALL_EXISTING_ATA "ata0:/" HDD_INSTALL_EXISTING_DIR
 #define HDD_INSTALL_UPDATE_STAGE "ata0:/PSBBN_DP_UPDATE"
 #define HDD_INSTALL_UPDATE_REBUILD HDD_INSTALL_UPDATE_STAGE "/REBUILD.BIN"
 #define HDD_INSTALL_UPDATE_OSD ((1u << HI_HOSD) | (1u << HI_MBR))
@@ -36,10 +38,16 @@ typedef struct {
 } HddInstallFile;
 typedef struct { char code[4], name[48]; } HddInstallLanguage;
 
-enum { HDD_INSTALL_HOSD = 1, HDD_INSTALL_APPS = 2, HDD_INSTALL_PSBBN = 4, HDD_INSTALL_PS2LINUX = 8 };
+enum { HDD_INSTALL_HOSD = 1, HDD_INSTALL_APPS = 2, HDD_INSTALL_PSBBN = 4, HDD_INSTALL_PS2LINUX = 8,
+       HDD_INSTALL_JAIL_HOSD = 16, HDD_INSTALL_EXISTING = 32,
+       HDD_INSTALL_KEEP_MUSIC = 64, HDD_INSTALL_KEEP_HOME = 128 };
+#define HDD_INSTALL_JAIL_SOFTWARE (HDD_INSTALL_PSBBN | HDD_INSTALL_JAIL_HOSD)
+#define HDD_INSTALL_PAYLOAD (HDD_INSTALL_PSBBN | HDD_INSTALL_PS2LINUX)
+enum { HDD_INSTALL_SWAP_INDEX = 1, HDD_INSTALL_MUSIC_INDEX = 7, HDD_INSTALL_ROOT_INDEX = 8, HDD_INSTALL_HOME_INDEX = 9 };
 /* Keep the asset slots stable for existing journals. */
 enum { HI_MBR, HI_HOSD, HI_WLE, HI_R3CONFIG, HI_EXTRAS, HI_HOSD_VERSION, HI_SYSTEM, HI_LANGUAGE, HI_WLE_ART, HI_R3_ART,
-       HI_PS2LINUX, HI_KERNEL_NTSC, HI_KERNEL_VGA, HI_CHANNELS, HI_KERNEL_JPN };
+       HI_PS2LINUX, HI_KERNEL_NTSC, HI_KERNEL_VGA, HI_CHANNELS, HI_KERNEL_JPN, HI_EMBER_DEPS,
+       HDD_INSTALL_ASSETS };
 
 typedef struct {
     unsigned flags;
@@ -49,7 +57,7 @@ typedef struct {
     char ca_path[1024];
     char error[256];
     uint32_t sizes[HDD_INSTALL_ASSETS];
-    char hashes[HDD_INSTALL_ASSETS][41]; /* Reserved by the v1 journal. */
+    char hashes[HI_EMBER_DEPS][41]; /* Reserved by the v1 journal. */
     char archives[2][128];
     struct { uint32_t start, sectors; } linux[HDD_INSTALL_LINUX_PARTITIONS];
     unsigned char owner[20];
@@ -80,6 +88,31 @@ static inline int hddInstallPfsSizeMatches(unsigned mb, uint32_t sectors)
 {
     /* Older installs used 128 MiB for launcher partitions. */
     return sectors == mb * 2048u || (mb == HDD_INSTALL_APP_MB && sectors == 128u * 2048);
+}
+
+static inline int hddInstallSoftwareValid(const HddInstall *in)
+{
+    const unsigned apps = HDD_INSTALL_HOSD | HDD_INSTALL_APPS;
+    unsigned options = HDD_INSTALL_PS2LINUX;
+    if (in->flags & HDD_INSTALL_EXISTING) {
+        options |= HDD_INSTALL_EXISTING;
+        if (in->flags & HDD_INSTALL_PSBBN) options |= HDD_INSTALL_KEEP_MUSIC;
+        if (in->flags & HDD_INSTALL_PS2LINUX) options |= HDD_INSTALL_KEEP_HOME;
+    }
+    unsigned profile = in->flags & ~options;
+    if (in->flags & HDD_INSTALL_JAIL_SOFTWARE)
+        return in->jail && (profile == (apps | HDD_INSTALL_PSBBN) ||
+                            profile == (apps | HDD_INSTALL_JAIL_HOSD));
+    if (in->flags & HDD_INSTALL_EXISTING)
+        return !in->jail && profile == apps;
+    return profile && !(in->flags & ~apps);
+}
+
+static inline int hddInstallUsesLinuxPartition(unsigned flags, unsigned index)
+{
+    if (index >= HDD_INSTALL_ROOT_INDEX) return !!(flags & HDD_INSTALL_PS2LINUX);
+    if (index == HDD_INSTALL_SWAP_INDEX) return !!(flags & HDD_INSTALL_PAYLOAD);
+    return !!(flags & HDD_INSTALL_PSBBN);
 }
 
 unsigned hddInstallPartitionMb(const HddInstall *install, unsigned index);
@@ -126,6 +159,7 @@ extern const char *const hddInstallOsdFiles[7];
 
 /* Native frontend/backend. No downloaded payload is embedded in the ELF. */
 int dashHddInstallChoose(HddInstall *install, int jail);
+int dashHddInstallGameCore(HddInstall *install, const char *title);
 int dashHddInstallPrepare(HddInstall *install);
 int dashHddInstallPrepareStorage(HddInstall *install);
 /* UI thread, after download/checkpoint files are closed and staging is released. */
@@ -151,6 +185,8 @@ int hddReadBootFlag(void);
 enum { HDD_BOOT_ENABLED, HDD_BOOT_ALREADY_ENABLED };
 int hddEnableBootFlag(void);
 int hddInstallPsbbnPartitions(HddInstall *install);
+int hddInstallInspectPartitions(HddInstall *install);
+int hddInstallValidateExistingPartitions(const HddInstall *install);
 int hddInstallPsbbnPayload(void *install, const HddFormatIo *io);
 int hddInstallPsbbnUpdatePayload(void *install, const HddFormatIo *io);
 int hddInstallUpdateSaveRebuild(HddInstall *);

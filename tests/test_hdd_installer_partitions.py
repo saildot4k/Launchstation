@@ -69,7 +69,25 @@ static int fileXioOpen(const char *path,int flags,int mode){
     return 100+i;
 }
 static int fileXioClose(int fd){assert(fd==99+(int)opened);closed++;return fail_index==(int)opened-1&&fail_phase==3?-EIO:0;}
+static int inspect, missing_index=-1;
 static int fileXioGetStat(const char *path,iox_stat_t *out){
+    if(inspect){
+        memset(out,0,sizeof(*out));
+        if(!strcmp(path,"hdd0:__contents")){
+            out->mode=0x100;out->size=2048u*2048;out->private_5=64u*1024*2048;
+            return 0;
+        }
+        for(unsigned i=0;i<expected_count;i++){
+            if(strcmp(path+5,expected_names[i]))continue;
+            if((int)i==missing_index)return -ENOENT;
+            out->mode=i==HDD_INSTALL_SWAP_INDEX?0x82:0x83;
+            out->size=expected_mb[i]*2048u;
+            out->private_5=(i+1)*8192u*2048;
+            if(bad_geometry&&i==HDD_INSTALL_SWAP_INDEX)out->mode=0x83;
+            return 0;
+        }
+        return -ENOENT;
+    }
     if(!strcmp(path,"pfs2:/Your Saves")){
         if(!saves_mode)return -ENOENT;
         out->mode=saves_mode;
@@ -109,9 +127,12 @@ static int fileXioDevctl(const char *dev,int command,void*a,int n,void*b,int m){
 '''
 code+=source[source.index('static const char *const linux_names'):source.index('static const char *const pfs_names')]
 native = (root/'src/hdd_install_ps2.c').read_text()
+code+=function(native,'static int installMayReplace(')
 code+=function(native,'int hddInstallPfsPartition(')
 code+=function(native,'int hddInstallEnsureDirectory(')
-code+=function(source,'int hddInstallPsbbnPartitions(')
+for signature in ('static int existingExtent(', 'int hddInstallInspectPartitions(',
+                  'int hddInstallValidateExistingPartitions(', 'int hddInstallPsbbnPartitions('):
+    code += function(source,signature)
 code+=r'''
 static void reset(void){allocated=opened=closed=stats=contents=mounted=flushed=mkdirs=0;current_lba=4194304;}
 int main(void){
@@ -145,8 +166,26 @@ int main(void){
     for(bad_geometry=1;bad_geometry<=4;bad_geometry++){
         reset();assert(hddInstallPsbbnPartitions(&in)==-EINVAL&&!opened&&!allocated&&!contents);
     }
-    bad_geometry=0;replay=0;
+    bad_geometry=0;replay=0;formatted=0;
     reset();in.jail=0;assert(hddInstallPsbbnPartitions(&in)==-EINVAL&&!allocated&&!opened);
+    HddInstall existing={.flags=HDD_INSTALL_EXISTING|HDD_INSTALL_HOSD|HDD_INSTALL_APPS,
+                         .jail=1,.apa_sectors=131072u*2048};
+    inspect=1;
+    assert(hddInstallInspectPartitions(&existing)==HDD_INSTALL_PAYLOAD);
+    assert(existing.music_mb==4096&&existing.contents_mb==2048&&existing.linux_home_mb==8192);
+    existing.flags|=HDD_INSTALL_PAYLOAD;
+    assert(hddInstallValidateExistingPartitions(&existing)==0);
+    existing.linux[HDD_INSTALL_HOME_INDEX].start+=2048;
+    assert(hddInstallValidateExistingPartitions(&existing)==-EINVAL);
+    missing_index=HDD_INSTALL_ROOT_INDEX;
+    assert(hddInstallInspectPartitions(&existing)==HDD_INSTALL_PSBBN);
+    missing_index=HDD_INSTALL_SWAP_INDEX;
+    assert(hddInstallInspectPartitions(&existing)==0);
+    missing_index=-1;bad_geometry=1;
+    assert(hddInstallInspectPartitions(&existing)==0);
+    bad_geometry=0;existing.jail=0;
+    assert(hddInstallInspectPartitions(&existing)==HDD_INSTALL_PS2LINUX);
+    assert(!allocated&&!opened&&!formatted);
     puts("PASS: all eight PSBBN partition requests use stock APA size syntax, validate extents, abort on errors and create/flush contents and saves folders");
 }
 '''

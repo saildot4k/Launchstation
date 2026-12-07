@@ -128,10 +128,14 @@ job_code = r'''
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 #include "hdd_install.h"
 #define HOP_INSTALL_SOFTWARE 1
 typedef struct { HddInstall *installer; HddFormatPlan format_plan; int ret, format_started; } HddJob;
 static int apply_error, mount_error, finish_error, boot_error, applied, mounted, finished, enabled, cleaned, unmounted;
+static int wrong_drive, existing_finishes;
+int hddInstallExistingDisk(HddFormatPlan *plan){*plan=(HddFormatPlan){.serial=wrong_drive};return 0;}
+int hddInstallValidateExistingPartitions(const HddInstall *in){assert(in->flags&HDD_INSTALL_EXISTING);return 0;}
 int hddInstallResumeSave(HddInstall *in){assert(in);return 0;}
 void hddInstallLog(const char *fmt, ...) { (void)fmt; }
 void hddInstallLogFlush(HddInstall *in) { (void)in; }
@@ -148,8 +152,15 @@ int hddInstallFinish(const HddFormatPlan *p, const char *mbr, int *started,
     HddInstall *in = context;
     assert(p && started && mounted && !enabled && !cleaned);
     assert(!!mbr == !!(in->flags & HDD_INSTALL_HOSD));
-    assert(!!populate == !!(in->flags & HDD_INSTALL_PSBBN));
+    assert(!!populate == !!(in->flags & HDD_INSTALL_PAYLOAD));
     finished++; return finish_error;
+}
+int hddInstallFinishExisting(const HddFormatPlan *p, const char *mbr, int *started,
+                             HddInstallPopulate populate, void *context) {
+    HddInstall *in = context;
+    assert(in->flags & HDD_INSTALL_EXISTING);
+    existing_finishes++;
+    return hddInstallFinish(p, mbr, started, populate, context);
 }
 int hddInstallEnableBoot(HddInstall *in) {
     assert(in && finished && !finish_error && !cleaned);
@@ -166,12 +177,14 @@ job_code += job + r'''
 int main(void) {
     HddInstall in = {0}; HddJob job = {.installer = &in};
     const unsigned profiles[] = {HDD_INSTALL_APPS, HDD_INSTALL_HOSD, HDD_INSTALL_HOSD | HDD_INSTALL_APPS,
-        HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_PSBBN};
+        HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_PSBBN,
+        HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_EXISTING,
+        HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_EXISTING | HDD_INSTALL_PS2LINUX};
     for (unsigned i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
         in.flags = profiles[i];
         for (int failure = 0; failure <= 4; failure++) {
             in.applied = in.populated = in.committed = 0;
-            applied = mounted = finished = enabled = cleaned = unmounted = 0;
+            applied = mounted = finished = enabled = cleaned = unmounted = existing_finishes = 0;
             apply_error = failure == 1 ? -EIO : 0; mount_error = failure == 2 ? -EIO : 0;
             finish_error = failure == 3 ? -EIO : 0; boot_error = failure == 4 ? -EIO : 0;
             run(&job);
@@ -179,9 +192,13 @@ int main(void) {
             assert(enabled == (!failure || failure == 4));
             assert(cleaned == !failure);
             assert(unmounted == (!failure || failure >= 3));
+            assert(existing_finishes == (!!(in.flags & HDD_INSTALL_EXISTING) && (!failure || failure >= 3)));
         }
     }
-    puts("PASS: console boot only after successful software/MBR commit; errors retained and failed installs keep staged diagnostics");
+    in.applied = in.committed = 0; applied = 0; wrong_drive = 1;
+    run(&job);
+    assert(job.ret == -EINVAL && !applied);
+    puts("PASS: console boot follows the verified MBR commit, and existing-drive changes require a matching layout");
 }
 '''
 

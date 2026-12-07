@@ -161,6 +161,13 @@ int main(void) {
     assert(hddInstallFinishExisting(&plan,"mbr",&started,NULL,NULL)==0);
     memcpy(&active, header + 304, 4);
     assert(active==10240 && disk[0]==0xa5 && !memcmp(alternate,payload,sizeof(payload)) && !recovered);
+    clear();
+    assert(hddFormatPlan(&plan,HDD_FORMAT_APA,100u*1024*2048,0,1)==0);
+    plan.apa_sectors=plan.sectors;zero_calls=0;
+    existingBootPayload();memcpy(header+68,&span,4);disk[0]=0xa5;
+    assert(hddInstallFinishExisting(&plan,"mbr",&started,NULL,NULL)==0);
+    memcpy(&active,header+304,4);
+    assert(started&&active==10240&&disk[0]==0xa5&&!recovered&&!zero_calls);
     puts("PASS: verify and skip active MBR, repair changed payload or pointer, readback checks, software before activation and recovery refresh");
 }
 '''

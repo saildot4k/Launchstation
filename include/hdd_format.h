@@ -54,6 +54,7 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
 
 /* Validate the on-disk A2 and exFAT geometry before an in-place update. */
 int hddInstallUpdateDisk(HddFormatPlan *plan);
+int hddInstallExistingDisk(HddFormatPlan *plan);
 int hddInstallUpdateMbrPresent(void);
 int hddInstallFinishExisting(const HddFormatPlan *plan, const char *mbr, int *started,
                              HddInstallPopulate populate, void *context);

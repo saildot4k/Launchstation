@@ -150,7 +150,7 @@ static int InjectHddAppLauncherWithArg(const char*p,const char*elf,const char*ti
     if(strstr(elf,"nhddl"))assert(arg&&!strcmp(arg,"-mode=ata"));else assert(!arg&&(strstr(elf,"OPNPS2LD.ELF")||strstr(elf,"RIPTOPL-RA-UNPAKT.ELF")));
     injected++;return 0;
 }
-int hddInstallPsbbnPartitions(HddInstall*in){assert(in->jail&&(in->flags&7)==7&&mounts==1&&!strcmp(mounted[2],"__common"));psbbn_parts++;return 0;}
+int hddInstallPsbbnPartitions(HddInstall*in){assert(in->jail&&(in->flags&HDD_INSTALL_JAIL_SOFTWARE)&&mounts==1&&!strcmp(mounted[2],"__common"));psbbn_parts++;return 0;}
 '''
 code += r'''
 
@@ -161,6 +161,10 @@ int hddInstallLogEnabled(void) { return 0; }
 void hddInstallLogFlush(HddInstall *in) { (void)in; }
 void hddInstallStatus(const char *s,int done,int total) { dashWorkerStatus(s,done,total); }
 void hddInstallProgress(const char *s,int done,int total) { assert(done>=0&&total>=0&&done<=total);dashWorkerStatus(s,done,total); }
+int hddInstallValidateExistingPartitions(const HddInstall *in) {
+    assert(in->flags & HDD_INSTALL_EXISTING);
+    return 0;
+}
 void hddInstallOverall(uint64_t done,uint64_t total) { assert(total&&done<=total); }
 void hddInstallPhase(unsigned phase) { assert(phase==HDD_INSTALL_PHASE_INSTALL); }
 '''
@@ -168,12 +172,14 @@ code += native
 code += r'''
 int main(int argc,char**argv){
     HddInstall in={0};FILE*f;char path[4096],hash[41];unsigned i,size;int ret;
-    assert(argc==6);snprintf(work,sizeof(work),"%s",argv[1]);in.flags=atoi(argv[2]);in.jail=!!(in.flags&4);in.game_launcher=atoi(argv[4]);jail_install=in.jail;
+    assert(argc==6);snprintf(work,sizeof(work),"%s",argv[1]);in.flags=atoi(argv[2]);in.jail=!!(in.flags&HDD_INSTALL_JAIL_SOFTWARE);in.game_launcher=atoi(argv[4]);jail_install=in.jail;
     in.stage_on_ata=atoi(argv[5]);in.ready=in.owned=1;
+    const int existing=!!(in.flags&HDD_INSTALL_EXISTING);
+    if(existing){replay=1;in.apa_sectors=131072u*2048;}
     if(in.jail)strcpy(in.language.code,"fre");
     strcpy(in.stage,in.stage_on_ata?"ata0:/tmp":in.jail?"pfs2:/tmp":"pfs2:/PSBBN_DP_TEMP");memset(in.commit,'a',40);
     snprintf(path,sizeof(path),"%s/manifest",work);f=fopen(path,"r");assert(f);
-    while(fscanf(f,"%u %u %40s",&i,&size,hash)==3){assert(i<HDD_INSTALL_ASSETS);in.sizes[i]=size;strcpy(in.hashes[i],hash);}fclose(f);
+    while(fscanf(f,"%u %u %40s",&i,&size,hash)==3){assert(i<HDD_INSTALL_ASSETS);in.sizes[i]=size;if(i<HI_EMBER_DEPS)strcpy(in.hashes[i],hash);}fclose(f);
     if(in.jail){
         in.launcher_files=calloc(HDD_INSTALL_LAUNCHER_FILES,sizeof(*in.launcher_files));assert(in.launcher_files);
         snprintf(path,sizeof(path),"%s/launcher-manifest",work);f=fopen(path,"r");assert(f);
@@ -236,7 +242,8 @@ int main(int argc,char**argv){
     }
     assert(attrcalls==(!in.jail&&(in.flags&2)?3:0));
     unsigned expected_partitions=(in.flags&2?(in.jail?3:2):0)+hddInstallHosdShortcut(&in);
-    assert(partitions==expected_partitions&&injected==partitions&&psbbn_parts==(unsigned)in.jail);
+    unsigned expected_created=existing?0:expected_partitions;
+    assert(partitions==expected_created&&injected==expected_partitions&&psbbn_parts==(unsigned)(in.jail&&!existing));
     if(in.flags&2){snprintf(path,sizeof(path),"%s/%s/APPS/APP_WLE-R3Z/WLE-R3Z.ELF",work,in.jail?"ata":"__common");assert(!access(path,F_OK));}
     if(in.flags&1){snprintf(path,sizeof(path),"%s/__system/osdmenu/hosdmenu.elf",work);assert(!access(path,F_OK));}
     if(!in.jail&&(in.flags&1)){snprintf(path,sizeof(path),"%s/__sysconf/osdmenu/OSDMBR.CNF",work);assert(!access(path,F_OK));}
@@ -244,11 +251,11 @@ int main(int argc,char**argv){
      * reuses only installer-owned partitions, without creating duplicates. */
     in.recovery_attempts=1;in.apa_sectors=131072u*2048;replay=1;
     assert(hddInstallApply(&in)==0&&!mounts);
-    assert(partitions==expected_partitions&&injected==partitions*2);
+    assert(partitions==expected_created&&injected==expected_partitions*2);
     if(in.jail&&in.game_launcher==HDD_GAME_RIPTOPL_NEUTRINO){
         /* Resuming an old install preserves its existing larger volumes. */
         legacy_launcher_mb=128;
-        assert(!hddInstallApply(&in)&&!mounts&&partitions==expected_partitions&&injected==3*expected_partitions);
+        assert(!hddInstallApply(&in)&&!mounts&&partitions==expected_created&&injected==3*expected_partitions);
         const unsigned bad[]={16,32,64,256};
         for(unsigned k=0;k<sizeof(bad)/sizeof(*bad);k++){
             legacy_launcher_mb=bad[k];
@@ -298,15 +305,26 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
     profiles = ((1,'ok',0),(2,'ok',0),(3,'ok',0),(7,'ok',0),(7,'ok',1),(7,'ok',2),(15,'ok',2),(7,'ok',3),
                 (15,'ok',0),(15,'ok',1),(3,'hash-ignored',0),(3,'size',0),(3,'attr',0),(3,'mini-create',0),(7,'launcher-size',0))
     cases = [(*profile, 0) for profile in profiles] + [(7,'ok',3,1),(7,'launcher-size',0,1)]
-    cases.append((1, 'partial-output', 0, 0))
+    cases += [(19, 'ok', 3, 1), (27, 'ok', 2, 1), (1, 'partial-output', 0, 0),
+              (35, 'ok', 0, 0), (51, 'ok', 3, 1)]
     cases += [(7, scenario, 3, 1) for scenario in ('bios-invalid', 'bios-repair', 'bios-replace',
                                                   'bios-publish-error', 'bios-directory', 'bios-ata-alignment')]
     unaligned_bios = hashlib.shake_256(b'Ember ZIP I/O fixture').digest(524288)
     for flags, failure, launcher, ata in cases:
         work = d / (str(flags) + failure + str(launcher) + str(ata)); work.mkdir()
         for part in ('stage','ata','__system','__sysconf','__common'): (work / part).mkdir()
-        stage = work / ('ata' if ata else '__common') / ('tmp' if flags & 4 else 'PSBBN_DP_TEMP'); stage.mkdir()
+        stage = work / ('ata' if ata else '__common') / ('tmp' if flags & (4 | 16) else 'PSBBN_DP_TEMP'); stage.mkdir()
         if flags & 8: (work / '__system/p2lboot').mkdir()
+        if flags & 32:
+            parts = ['PP.APP_WLE-R3Z', 'PP.SYS_R3CONFIGURATOR']
+            if flags & 16: parts += ['PP.LAUNCHER', 'PP.HOSDMENU.HIDDEN']
+            for part in parts:
+                (work / part).mkdir()
+                (work / part / 'keep').write_bytes(b'existing launcher data')
+            (work / '__sysconf/osdmenu').mkdir()
+            (work / '__sysconf/osdmenu/OSDMBR.CNF').write_bytes(b'previous update configuration')
+            (work / 'ata/DVD').mkdir()
+            (work / 'ata/DVD/game.iso').write_bytes(b'existing game')
         (stage / 'owner.bin').write_bytes(bytes(20))
         manifest = []
         for i, asset in enumerate(assets):
@@ -317,7 +335,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
             prefix = b'' if i in (4,6,7,10) else b'blob ' + str(len(data)).encode() + b'\0'
             manifest.append(f'{i} {len(data)} {hashlib.sha1(prefix+data).hexdigest()}\n')
         (work / 'manifest').write_text(''.join(manifest))
-        if flags & 4:
+        if flags & (4 | 16):
             selected_launchers = launchers
             if launcher>=2:
                 selected_launchers = [(remote,payload) for remote,payload in launchers if not any(x in remote for x in ('NHDDL','OPNPS2LD','scripts/licenses/'))]
@@ -341,8 +359,12 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
                     corrupt = dependency.replace(b'B'*524288, b'X' + b'B'*524287, 1)
                     assert corrupt != dependency
                     dependency = corrupt
-                (stage/'extras.zip').write_bytes(dependency)
-                manifest[4]=f'4 {len(dependency)} '+ 'a'*40+'\n'
+                if flags & 16:
+                    (stage/'dep.zip').write_bytes(dependency)
+                    manifest.append(f'15 {len(dependency)} ' + 'a'*40 + '\n')
+                else:
+                    (stage/'extras.zip').write_bytes(dependency)
+                    manifest[4]=f'4 {len(dependency)} '+ 'a'*40+'\n'
                 (work/'manifest').write_text(''.join(manifest))
             package = selected_launchers + [('icons/ico/APP_RIPTOPL_LST.ico' if launcher>=2 else 'icons/ico/APP_NHDDL_LST.ico' if launcher else 'icons/ico/APP_OPL_LST.ico', b'launcher icon'),
                                    ('icons/art/APP_RIPTOPL.png' if launcher>=2 else 'icons/art/APP_NHDDL.png' if launcher else 'icons/art/APP_OPL.png', b'launcher art')]
@@ -413,8 +435,9 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
         if flags & 8:
             assert (work / '__system/p2lboot/ps2-linux-ntsc').read_bytes() == b'new NTSC kernel'
             assert (work / '__system/p2lboot/ps2-linux-vga').read_bytes() == b'new VGA kernel'
-            assert b'boot_circle = $PSBBN' in (work / '__sysconf/osdmenu/OSDMBR.CNF').read_bytes()
-        if flags & 4 and failure == 'ok':
+            circle = b'hdd0:__system:pfs:/p2lboot/linuxboot.elf' if flags & 16 else b'$PSBBN'
+            assert b'boot_circle = ' + circle + b'\n' in (work / '__sysconf/osdmenu/OSDMBR.CNF').read_bytes()
+        if flags & (4 | 16) and failure == 'ok':
             assert (work / 'PP.APP_WLE-R3Z/res/info.sys').exists()
             assert (work / 'PP.SYS_R3CONFIGURATOR/res/jkt_001.png').read_bytes() == b'jacket fixture'
             assert (work / 'PP.LAUNCHER/res/jkt_001.png').read_bytes() == b'launcher art'
@@ -446,7 +469,20 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-apply-') as directory:
             assert not (work/'__system/launcher/licenses').exists()
             config = (work / '__sysconf/osdmenu/OSDMENU.CNF').read_bytes()
             assert b'name_OSDSYS_ITEM_1 = ' + (b'Open PS2 Loader: RiptOPL' if launcher>=2 else b'Neutrino (NHDDL)' if launcher else b'Open PS2 Loader') in config
-        if flags & 2 and not flags & 4 and failure in ('ok','hash-ignored'):
+        if flags & 16:
+            mbr_config = (work / '__sysconf/osdmenu/OSDMBR.CNF').read_bytes().splitlines()
+            assert [line for line in mbr_config if line.startswith(b'boot_auto')] == [b'boot_auto = $HOSDSYS']
+            assert b'prefer_bbn = 0' in mbr_config
+            if not flags & 8:
+                assert b'boot_circle = ' in mbr_config
+            assert b'BB Navigator' not in config
+            assert not (work / '__system/p2lboot/osdboot.elf').exists()
+            assert (work / '__system/osd100/OSDSYS_A.XLF').read_bytes() == b'OSD fixture ' * 1000
+        if flags & 32:
+            assert (work / 'PP.APP_WLE-R3Z/keep').read_bytes() == b'existing launcher data'
+            assert (work / 'ata/DVD/game.iso').read_bytes() == b'existing game'
+            assert b'boot_auto = $HOSDSYS\n' in (work / '__sysconf/osdmenu/OSDMBR.CNF').read_bytes()
+        if flags & 2 and not flags & (4 | 16) and failure in ('ok','hash-ignored'):
             assert (work/'PP.APP_WLE-R3Z').is_dir() and (work/'PP.SYS_R3CONFIGURATOR').is_dir()
             assert not (work/'PP.LAUNCHER').exists()
             if flags & 1:

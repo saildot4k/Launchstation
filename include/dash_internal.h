@@ -996,6 +996,7 @@ void dashLaunchApp(DashApp *app, int with_args_prompt);
 void dashRunMisc(const char *misc_path);
 /* Native HDD Manager (dash_hdd.c) */
 void dashHddManager(void);
+void dashHddExploitInstaller(void);
 /* Native information screens (dash_info.c) */
 void dashShowAbout(void);
 void dashShowBuildInfo(void);

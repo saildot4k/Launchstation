@@ -24,7 +24,8 @@ enum ToolAction {
 	TA_EDITOR,
 	TA_USB_DIAG,
 	TA_CDVD_RIPPER,
-	TA_CHECK_UPDATES
+	TA_CHECK_UPDATES,
+	TA_HDD_EXPLOIT
 };
 
 typedef struct
@@ -40,7 +41,7 @@ typedef struct
 
 #define MISC(field) offsetof(SETTING, field)
 
-static const Tool tools[] = {
+static const Tool all_tools[] = {
     {TA_HEADER, -1, "ESSENTIALS", NULL, NULL, 0, 0},
     {TA_BROWSER, DI_FOLDER, "File Browser", "Browse every device, copy, move, rename, delete, create folders, build and extract PSU saves, mount VMC images and launch anything.", "Press Triangle inside the browser for file operations; Square selects.", 0, 0},
     {TA_EDITOR, DI_TEXT, "Text Editor", "Edit text files or launch an ELF with custom arguments.", NULL, 0, 0},
@@ -50,6 +51,9 @@ static const Tool tools[] = {
     {TA_USB_DIAG, DI_USB, "USB unit diagnostics", "Load USB drivers if needed, then inspect cached units or manually probe logical USB unit 0 or 1 one at a time.", "Each manual probe is a synchronous IOP request and could freeze a failing console. Logical units may not match physical USB ports.", 0, 0},
     {TA_MISC, DI_HDD_MANAGER, "HDD Manager", "Create, remove, rename and expand APA partitions, view HDL game information and format the internal HDD.", "Partition changes and formatting are permanent.", 0, MISC(Misc_HddManager)},
     {TA_MISC, DI_MC, "Memory card exploit installer", "Install a memory card system-update exploit for this console, another model or region, or PSX/DESR.", "Writes system folders to the memory card. Follow the on-screen checks carefully.", 0, MISC(Misc_Exploit_Installer)},
+    {TA_HDD_EXPLOIT, DI_HDD, "HDD exploit installer",
+     "Install HDD system update to APA or APA-JAIL formatted drive. Requires internet access.",
+     "Installs or replaces the drive's system update with OSDMenu MBR and HOSDMenu by pcm720. Early PHAT models with an external HDD require a separate bootloader for autoboot. SCPH-700xx requires an HDD-capable replacement boot ROM.", 0, 0},
     {TA_HEADER, -1, "SYSTEM", NULL, NULL, 0, 0},
     {TA_MISC, DI_APP, "PS2 system browser", "Leave Launchstation and open the console's own Browser.", NULL, 2, MISC(Misc_PS2Browser)},
     {TA_MISC, DI_APP, "OSDSYS", "Start the console's OSD (or the OSDSYS path configured in Launchstation).", NULL, 2, MISC(Misc_OSDSYS)},
@@ -68,7 +72,31 @@ static const Tool tools[] = {
     {TA_MISC, DI_POWER, "Power off", "Turn the console off.", NULL, 2, MISC(Misc_PS2PowerOff)},
 };
 
-#define NTOOLS ((int)(sizeof(tools) / sizeof(tools[0])))
+static Tool tools[sizeof(all_tools) / sizeof(all_tools[0])];
+static int tool_count;
+#define NTOOLS tool_count
+
+static int hddExploitAvailable(void)
+{
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && !defined(NO_IOP_RESET)
+    if (console_is_PSX || !strncmp(ROMVER_data, "0180J", 5)) return 0;
+    for (unsigned i = 0; i < 4; i++)
+        if (ROMVER_data[i] < '0' || ROMVER_data[i] > '9') return 0;
+    return memcmp(ROMVER_data, "0200", 4) < 0;
+#else
+    return 0;
+#endif
+}
+
+static void filterTools(void)
+{
+    int hdd_exploit = hddExploitAvailable();
+    tool_count = 0;
+    for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
+        if (all_tools[i].action == TA_HDD_EXPLOIT && !hdd_exploit) continue;
+        tools[tool_count++] = all_tools[i];
+    }
+}
 
 static int tsel = 1, ttop;
 static float tsel_anim = 1.0f;
@@ -105,6 +133,8 @@ static int tMove(int d)
 
 static void toolsEnter(void)
 {
+	filterTools();
+	if (tsel >= NTOOLS) tsel = NTOOLS - 1;
 	ttop_anim = -1.0f;
 	if (tools[tsel].action == TA_HEADER)
 		tMove(1);
@@ -650,6 +680,9 @@ static void runTool(const Tool *t)
 			break;
 		case TA_CHECK_UPDATES:
 			dashToolsCheckUpdates();
+			break;
+		case TA_HDD_EXPLOIT:
+			if (hddExploitAvailable()) dashHddExploitInstaller();
 			break;
 	}
 }
