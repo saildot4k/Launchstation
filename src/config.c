@@ -33,6 +33,124 @@ char PathPad[MAX_PATH_PAD][MAX_PATH];
 SETTING *setting = NULL;
 static SETTING *tmpsetting;
 
+typedef struct
+{
+	const char *key;
+	size_t offset;
+	size_t size;
+	int language_id;
+	const char *old_name;
+} ConfiguredCommand;
+
+#define COMMAND(field, label, old_name) \
+	{#field, offsetof(SETTING, field), sizeof(((SETTING *)0)->field), LANG_##label, old_name}
+
+/* Keep lookup order for localized names that overlap. */
+static const ConfiguredCommand configured_commands[] = {
+	COMMAND(Misc_PS2Disc, PS2Disc, NULL),
+	COMMAND(Misc_FileBrowser, FileBrowser, NULL),
+	COMMAND(Misc_PS2Browser, PS2Browser, NULL),
+	COMMAND(Misc_PS2Net, PS2Net, NULL),
+	COMMAND(Misc_PS2PowerOff, PS2PowerOff, NULL),
+	COMMAND(Misc_HddManager, HddManager, NULL),
+	COMMAND(Misc_TextEditor, TextEditor, NULL),
+	COMMAND(Misc_Configure, Configure, NULL),
+	COMMAND(Misc_ShowFont, ShowFont, NULL),
+	COMMAND(Misc_Debug_Info, Debug_Info, NULL),
+	COMMAND(Misc_About_uLE, About_uLE, NULL),
+	COMMAND(Misc_Show_Build_Info, Build_Info, NULL),
+	COMMAND(Misc_OSDSYS, OSDSYS, NULL),
+	COMMAND(Misc_Exploit_Installer, Exploit_Installer, "Exploit Installer"),
+	COMMAND(Misc_Reboot_IOP, Reboot_IOP, NULL),
+	{0}
+};
+#undef COMMAND
+
+static char *configuredCommandPath(const ConfiguredCommand *command)
+{
+	return (char *)setting + command->offset;
+}
+
+static void resetConfiguredCommandPaths(int localized)
+{
+	for (const ConfiguredCommand *command = configured_commands; command->key; command++) {
+		/* Build information has always used the active language at startup. */
+		const Language *language = localized || command->language_id == LANG_Build_Info ? Lang_String : Lang_Default;
+		snprintf(configuredCommandPath(command), command->size,
+		         DASH_TOOLS_DIR "%s", language[command->language_id].String);
+	}
+}
+
+static int scanConfiguredCommand(const char *key, const char *value)
+{
+	for (const ConfiguredCommand *command = configured_commands; command->key; command++) {
+		if (strcmp(key, command->key))
+			continue;
+		if (command->old_name && !strcmp(value, command->old_name))
+			value = Lang_Default[command->language_id].String;
+		snprintf(configuredCommandPath(command), command->size, DASH_TOOLS_DIR "%s", value);
+		return 1;
+	}
+	return 0;
+}
+
+static int storeConfiguredCommands(char *out)
+{
+	int length = 0;
+	for (const ConfiguredCommand *command = configured_commands; command->key; command++) {
+		length += sprintf(out + length, "%s = %s\r\n", command->key,
+		                  configuredCommandPath(command) + sizeof(DASH_TOOLS_DIR) - 1);
+	}
+	return length;
+}
+
+void configUpdateLocalizedCommandPaths(void)
+{
+	if (setting == NULL)
+		return;
+
+	const size_t prefix = sizeof(DASH_TOOLS_DIR) - 1;
+	for (int i = 0; i < SETTING_LK_OSDSYS; i++) {
+		char *path = setting->LK_Path[i];
+		if ((i >= SETTING_LK_SELECT && !setting->LK_Flag[i]) ||
+		    strncmp(path, DASH_TOOLS_DIR, prefix) || DashIsToolPath(path))
+			continue;
+
+		const char *name = strrchr(path, '/') + 1;
+		for (const ConfiguredCommand *command = configured_commands; command->key; command++) {
+			int id = command->language_id;
+			if (!strcmp(name, configuredCommandPath(command) + prefix) ||
+			    !strcmp(name, Lang_Default[id].String) ||
+			    (command->old_name && !strcmp(name, command->old_name))) {
+				snprintf(path, command->size, DASH_TOOLS_DIR "%s", Lang_String[id].String);
+				break;
+			}
+		}
+	}
+
+	resetConfiguredCommandPaths(1);
+}
+
+int normalizeHideHddMode(int mode)
+{
+	int wrapped = mode % HIDE_HDD_COUNT;
+	return wrapped < 0 ? wrapped + HIDE_HDD_COUNT : wrapped;
+}
+
+const char *getHideHddModeDisplayName(int mode)
+{
+	static const char *const names[HIDE_HDD_COUNT] = {
+		"Show All",
+		"hdd1",
+		"hdd0/1",
+		"ata1",
+		"ata0/1",
+		"hdd1 & ata1",
+		"hdd0/1 & ata0/1",
+	};
+	return names[normalizeHideHddMode(mode)];
+}
+
 void configFormatLabelValue(char *dst, size_t dst_size, const char *label, const char *value)
 {
 	int prefix_len;
@@ -489,43 +607,7 @@ char *configBuildSaveText(int *out_size)
 		}
 	}  //ends for
 
-	i = sizeof(DASH_TOOLS_DIR) - 1;
-	sprintf(tmp + CNF_size,
-	        "Misc_PS2Disc = %s\r\n"
-	        "Misc_FileBrowser = %s\r\n"
-	        "Misc_PS2Browser = %s\r\n"
-	        "Misc_PS2Net = %s\r\n"
-	        "Misc_PS2PowerOff = %s\r\n"
-	        "Misc_HddManager = %s\r\n"
-	        "Misc_Exploit_Installer = %s\r\n"
-	        "Misc_TextEditor = %s\r\n"
-	        "Misc_Configure = %s\r\n"
-	        "Misc_ShowFont = %s\r\n"
-	        "Misc_Debug_Info = %s\r\n"
-	        "Misc_About_uLE = %s\r\n"
-	        "Misc_Show_Build_Info = %s\r\n"
-	        "Misc_OSDSYS = %s\r\n"
-	        "Misc_Reboot_IOP = %s\r\n"
-	        "%n",  // %n causes NO output, but only a measurement
-	        setting->Misc_PS2Disc + i,
-	        setting->Misc_FileBrowser + i,
-	        setting->Misc_PS2Browser + i,
-	        setting->Misc_PS2Net + i,
-	        setting->Misc_PS2PowerOff + i,
-	        setting->Misc_HddManager + i,
-	        setting->Misc_Exploit_Installer + i,
-	        setting->Misc_TextEditor + i,
-	        setting->Misc_Configure + i,
-	        setting->Misc_ShowFont + i,
-	        setting->Misc_Debug_Info + i,
-	        setting->Misc_About_uLE + i,
-	        setting->Misc_Show_Build_Info + i,
-	        setting->Misc_OSDSYS + i,
-	        setting->Misc_Reboot_IOP + i,
-	        &CNF_step  // This variable measures the size of sprintf data
-	        );
-	CNF_size += CNF_step;
-
+	CNF_size += storeConfiguredCommands(tmp + CNF_size);
 	CNF_size += storeGuiColorsCNF(tmp + CNF_size);
 
 	sprintf(tmp + CNF_size,
@@ -712,21 +794,7 @@ void initConfig(void)
 		free(setting);
 	setting = (SETTING *)malloc(sizeof(SETTING));
 
-	sprintf(setting->Misc_PS2Disc, DASH_TOOLS_DIR "%s", LNG_DEF(PS2Disc));
-	sprintf(setting->Misc_FileBrowser, DASH_TOOLS_DIR "%s", LNG_DEF(FileBrowser));
-	sprintf(setting->Misc_PS2Browser, DASH_TOOLS_DIR "%s", LNG_DEF(PS2Browser));
-	sprintf(setting->Misc_PS2Net, DASH_TOOLS_DIR "%s", LNG_DEF(PS2Net));
-	sprintf(setting->Misc_PS2PowerOff, DASH_TOOLS_DIR "%s", LNG_DEF(PS2PowerOff));
-	sprintf(setting->Misc_HddManager, DASH_TOOLS_DIR "%s", LNG_DEF(HddManager));
-	sprintf(setting->Misc_Exploit_Installer, DASH_TOOLS_DIR "%s", LNG_DEF(Exploit_Installer));
-	sprintf(setting->Misc_TextEditor, DASH_TOOLS_DIR "%s", LNG_DEF(TextEditor));
-	sprintf(setting->Misc_Configure, DASH_TOOLS_DIR "%s", LNG_DEF(Configure));
-	sprintf(setting->Misc_ShowFont, DASH_TOOLS_DIR "%s", LNG_DEF(ShowFont));
-	sprintf(setting->Misc_Debug_Info, DASH_TOOLS_DIR "%s", LNG_DEF(Debug_Info));
-	sprintf(setting->Misc_About_uLE, DASH_TOOLS_DIR "%s", LNG_DEF(About_uLE));
-	sprintf(setting->Misc_Show_Build_Info, DASH_TOOLS_DIR "%s", LNG(Build_Info));
-	sprintf(setting->Misc_OSDSYS, DASH_TOOLS_DIR "%s", LNG_DEF(OSDSYS));
-	sprintf(setting->Misc_Reboot_IOP, DASH_TOOLS_DIR "%s", LNG_DEF(Reboot_IOP));
+	resetConfiguredCommandPaths(0);
 
 	for (i = 0; i < SETTING_LK_COUNT; i++) {
 		setting->LK_Path[i][0] = 0;
@@ -871,50 +939,17 @@ int loadConfig(char *mainMsg, char *CNF)
 				break;
 			}
 		}
-		if (i < SETTING_LK_COUNT)
+		if (i < SETTING_LK_COUNT || scanConfiguredCommand(name, value))
 			continue;
-		//----------
-		else if (!strcmp(name, "Misc_PS2Disc"))
-			sprintf(setting->Misc_PS2Disc, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_FileBrowser"))
-				sprintf(setting->Misc_FileBrowser, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_PS2Browser"))
-				sprintf(setting->Misc_PS2Browser, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_PS2Net"))
-				sprintf(setting->Misc_PS2Net, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_PS2PowerOff"))
-				sprintf(setting->Misc_PS2PowerOff, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_HddManager"))
-				sprintf(setting->Misc_HddManager, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_TextEditor"))
-				sprintf(setting->Misc_TextEditor, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_Configure"))
-				sprintf(setting->Misc_Configure, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_ShowFont"))
-				sprintf(setting->Misc_ShowFont, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_Debug_Info"))
-				sprintf(setting->Misc_Debug_Info, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_About_uLE"))
-				sprintf(setting->Misc_About_uLE, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_Show_Build_Info"))
-				sprintf(setting->Misc_Show_Build_Info, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_OSDSYS"))
-				sprintf(setting->Misc_OSDSYS, DASH_TOOLS_DIR "%s", value);
-			else if (!strcmp(name, "Misc_Exploit_Installer"))
-				sprintf(setting->Misc_Exploit_Installer, DASH_TOOLS_DIR "%s",
-				        !strcmp(value, "Exploit Installer") ? LNG_DEF(Exploit_Installer) : value);
-			else if (!strcmp(name, "Misc_Reboot_IOP"))
-				sprintf(setting->Misc_Reboot_IOP, DASH_TOOLS_DIR "%s", value);
-			//----------
-			else if (!strcmp(name, "LK_auto_Timer"))
-				setting->timeout = atoi(value);
-			else if (!strcmp(name, "Menu_Hide_Paths"))
-				setting->Hide_Paths = atoi(value);
-			//---------- NB: color settings moved to scanGuiColorsCNF
-			else if (!strcmp(name, "Menu_Pages")) {
-				// Legacy multi-CNF key, ignored.
-			} else if (!strcmp(name, "GUI_Swap_Keys"))
-				setting->swapKeys = atoi(value);
+
+		if (!strcmp(name, "LK_auto_Timer"))
+			setting->timeout = atoi(value);
+		else if (!strcmp(name, "Menu_Hide_Paths"))
+			setting->Hide_Paths = atoi(value);
+		else if (!strcmp(name, "Menu_Pages")) {
+			// Legacy multi-CNF key, ignored.
+		} else if (!strcmp(name, "GUI_Swap_Keys"))
+			setting->swapKeys = atoi(value);
 		else if (!strcmp(name, "NET_HOSTwrite"))
 			setting->HOSTwrite = atoi(value);
 		else if (!strcmp(name, "APP_GameID") || !strcmp(name, "app_gameid") || !strcmp(name, "Enable_GameID"))
@@ -1267,7 +1302,7 @@ int configSaveTargetPrompt(const char *save_override_path, const char *save_cwd_
 	int option_count;
 	int sel;
 	int default_sel;
-	int event, post_event;
+	int event, post_event = 0;
 	int i;
 	int ret;
 	int tw;

@@ -2,6 +2,7 @@
 //File name:    hdd.c
 //--------------------------------------------------------------
 #include "launchelf.h"
+#include "list_scroll.h"
 #include "hdd_format.h"
 #include "hdd_partition_size.h"
 #include "hdd_header_injector.h"
@@ -81,30 +82,6 @@ static void refreshApaFree(void)
 	capacity /= SECTORS_PER_MB;
 	hddFreeSpace = capacity > hddUsed ? (capacity - hddUsed) & 0x7FFFFFF8 : 0;
 	hddFree = hddSize ? hddFreeSpace * 100 / hddSize : 0;
-}
-
-static int getCenteredListTop(int selected, int count, int rows)
-{
-	int top, max_top, center_row;
-
-	if (rows <= 0 || count <= rows)
-		return 0;
-
-	if (selected < 0)
-		selected = 0;
-	else if (selected >= count)
-		selected = count - 1;
-
-	center_row = (rows - 1) / 2;
-	max_top = count - rows;
-	top = selected - center_row;
-
-	if (top < 0)
-		top = 0;
-	else if (top > max_top)
-		top = max_top;
-
-	return top;
 }
 
 static int HddConfirmTwoButtonDialog(const char *message, const char *decline_label)
@@ -1701,7 +1678,7 @@ void hddManager(void)
 				browser_sel = browser_nfiles - 1;
 			if (browser_sel < 0)
 				browser_sel = 0;
-			top = getCenteredListTop(browser_sel, browser_nfiles, rows);
+			top = listCenteredTop(browser_sel, browser_nfiles, rows);
 
 			y = Menu_start_y;
 

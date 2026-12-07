@@ -2,6 +2,7 @@
 //File name:   filer_browser.c
 //--------------------------------------------------------------
 #include "launchelf.h"
+#include "list_scroll.h"
 #include "filer_size_cache.h"
 #include "dash.h"
 #include "gui_texteditor.h"
@@ -699,7 +700,7 @@ static int BrowserModePopup(void)
 		menu_len = i;
 	if (menu_len < (i = strlen(LNG(Game_Title)) + strlen(LNG(_plus_Details))))
 		menu_len = i;
-		if (menu_len < (i = strlen(LNG(Filename)) + strlen(" A -> Z")))
+	if (menu_len < (i = strlen(LNG(Filename)) + strlen(" A -> Z")))
 		menu_len = i;
 	if (menu_len < (i = strlen(LNG(Game_Title)) + strlen(" A -> Z")))
 		menu_len = i;
@@ -933,30 +934,6 @@ static int getBrowserListRows(const char *path, int font_height)
 static int getBrowserListEndY(const char *path, int font_height)
 {
 	return Menu_end_y - getBrowserDeviceInfoRows(path) * font_height;
-}
-
-static int getCenteredListTop(int selected, int count, int rows)
-{
-	int top, max_top, center_row;
-
-	if (rows <= 0 || count <= rows)
-		return 0;
-
-	if (selected < 0)
-		selected = 0;
-	else if (selected >= count)
-		selected = count - 1;
-
-	center_row = (rows - 1) / 2;
-	max_top = count - rows;
-	top = selected - center_row;
-
-	if (top < 0)
-		top = 0;
-	else if (top > max_top)
-		top = max_top;
-
-	return top;
 }
 
 static void formatBrowserMissingTimestamp(char *dst, size_t dst_size, int use_12h, int date_format)
@@ -1726,7 +1703,7 @@ int getFilePath(char *out, int cnfmode)
 			browser_sel = 0;
 		if (browser_nfiles > 0)
 			skipRootSpacerSelection(path, files, browser_nfiles, &browser_sel, 1);
-		top = getCenteredListTop(browser_sel, browser_nfiles, rows);
+		top = listCenteredTop(browser_sel, browser_nfiles, rows);
 
 		if (event || post_event) {  //NB: We need to update two frame buffers per event
 

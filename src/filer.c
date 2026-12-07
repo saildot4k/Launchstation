@@ -415,18 +415,6 @@ int readMC(const char *path, FILEINFO *info, int max)
 //endfunc readMC
 //--------------------------------------------------------------
 #ifdef XFROM
-static const char *getXfromRelativePath(const char *path)
-{
-	const char *relative_path = strchr(path, ':');
-
-	if (relative_path == NULL)
-		return path;
-	relative_path++;
-	if (*relative_path == '/')
-		relative_path++;
-	return relative_path;
-}
-
 int readXFROM(const char *path, FILEINFO *info, int max)
 {
 	static sceMcTblGetDir mcDir[MAX_ENTRY] __attribute__((aligned(64)));
@@ -444,7 +432,7 @@ int readXFROM(const char *path, FILEINFO *info, int max)
 		time_valid = 1;
 	size_valid = 1;
 
-	strncpy(dir, getXfromRelativePath(path), sizeof(dir) - 2);
+	strncpy(dir, filerXfromRelativePath(path), sizeof(dir) - 2);
 	dir[sizeof(dir) - 2] = '\0';
 	strcat(dir, "*");
 

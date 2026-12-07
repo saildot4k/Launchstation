@@ -11,20 +11,6 @@
 #define IOCTL_RENAME 0xFEEDC0DE
 #define HOST_RENAME_PATH_BYTES 256
 
-#ifdef XFROM
-static const char *getXfromRelativePath(const char *path)
-{
-	const char *relative_path = strchr(path, ':');
-
-	if (relative_path == NULL)
-		return path;
-	relative_path++;
-	if (*relative_path == '/')
-		relative_path++;
-	return relative_path;
-}
-#endif
-
 enum {
 	FILER_CONFLICT_NONE = 0,
 	FILER_CONFLICT_FILE,
@@ -1875,7 +1861,7 @@ static int deleteTreeEntry(const char *path, const FILEINFO *file, void *context
 #ifdef XFROM
 		} else if (!strncmp(dir, "xfrom", 5)) {
 			xfromSync(0, NULL, NULL);
-			xfromDelete(0, 0, getXfromRelativePath(dir));
+			xfromDelete(0, 0, filerXfromRelativePath(dir));
 			xfromSync(0, NULL, &ret);
 #endif
 		} else if (!strncmp(path, "hdd", 3) || !strncmp(path, "dvr_hdd", 7)) {
@@ -1896,7 +1882,7 @@ static int deleteTreeEntry(const char *path, const FILEINFO *file, void *context
 #ifdef XFROM
 		} else if (!strncmp(path, "xfrom", 5)) {
 			xfromSync(0, NULL, NULL);
-			xfromDelete(0, 0, getXfromRelativePath(dir));
+			xfromDelete(0, 0, filerXfromRelativePath(dir));
 			xfromSync(0, NULL, &ret);
 #endif
 		} else if (!strncmp(path, "hdd", 3) || !strncmp(path, "dvr_hdd", 7)) {
@@ -2103,7 +2089,7 @@ int newdir(const char *path, const char *name)
 			ret = -EEXIST;  //return fileXio error code for pre-existing folder
 #ifdef XFROM
 	} else if (!strncmp(path, "xfrom", 5)) {
-		snprintf(dir, sizeof(dir), "%s%s", getXfromRelativePath(path), name);
+		snprintf(dir, sizeof(dir), "%s%s", filerXfromRelativePath(path), name);
 		genLimObjName(dir, 0);
 		xfromSync(0, NULL, NULL);
 		xfromMkDir(0, 0, dir);

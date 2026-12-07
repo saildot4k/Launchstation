@@ -11,6 +11,7 @@
 #include "https_client.h"
 #endif
 #include "init.h"
+#include "main_console_info.h"
 #include "filer_shared.h"
 #include <stddef.h>
 #include <stdlib.h>
@@ -51,7 +52,7 @@ static const Tool all_tools[] = {
     {TA_MISC, DI_MC, "Memory card exploit installer", "Install a memory card system-update exploit for this console, another model or region, or PSX/DESR.", "Writes system folders to the memory card. Follow the on-screen checks carefully.", 0, MISC(Misc_Exploit_Installer)},
     {TA_HDD_EXPLOIT, DI_HDD, "HDD exploit installer",
      "Install HDD system update to APA or APA-JAIL formatted drive. Requires internet access.",
-     "Installs or replaces the drive's system update with OSDMenu MBR and HOSDMenu by pcm720. Early PHAT models with an external HDD require a separate bootloader for autoboot. SCPH-700xx requires an HDD-capable replacement boot ROM.", 0, 0},
+     "Installs or replaces the drive's system update with OSDMenu MBR and HOSDMenu by pcm720.", 0, 0},
     {TA_HEADER, -1, "SYSTEM", NULL, NULL, 0, 0},
     {TA_MISC, DI_APP, "PS2 system browser", "Leave Launchstation and open the console's own Browser.", NULL, 2, MISC(Misc_PS2Browser)},
     {TA_MISC, DI_APP, "OSDSYS", "Start the console's OSD (or the OSDSYS path configured in Launchstation).", NULL, 2, MISC(Misc_OSDSYS)},
@@ -97,12 +98,50 @@ static int toolAvailable(const Tool *tool)
 	return 1;
 }
 
+static void formatHddExploitNote(char *out, size_t size, const char *base, const char *model)
+{
+	if (!strncmp(model, "SCPH-700", 8) || !strncmp(model, "DTL-H700", 8)) {
+		snprintf(out, size, "%s HDD autoboot requires an IDE mod and an HDD-capable replacement boot ROM based on a late 1.90 boot ROM.", base);
+		return;
+	}
+
+	/* Early model lookup can report a retail label for a TEST ROM.
+	 * The 0101JD ROMVER is shared by more than one TEST model. */
+	int unknown_model = !model[0] || !strcmp(model, "Unknown");
+	int early_test_rom = (!strncmp(ROMVER_data, "0100", 4) || !strncmp(ROMVER_data, "0101", 4)) &&
+	                     IsDtlConsoleIdentity(ROMVER_data, model);
+	int unresolved_test = early_test_rom && (unknown_model || !strncmp(model, "SCPH-", 5));
+	if (unresolved_test)
+		model = !strncmp(ROMVER_data, "0101JD", 6) ? "" : "DTL-H10000";
+
+	if (!strncmp(model, "SCPH-10000", 10) || !strncmp(model, "SCPH-15000", 10) ||
+	    !strncmp(model, "SCPH-18000", 10) || !strncmp(model, "DTL-H10000", 10) ||
+	    unresolved_test || (unknown_model && isPcCardCfEligible())) {
+		const char *name = unknown_model && !unresolved_test ? "" : model;
+		snprintf(out, size, "%s For HDD boot, this model%s%s%s needs hddload.irx, dev9.irx and atad.irx in mc?:/BIEXEC-SYSTEM.",
+		         base, name[0] ? " (" : "", name, name[0] ? ")" : "");
+		return;
+	}
+
+	snprintf(out, size, "%s", base);
+}
+
 static void filterTools(void)
 {
+	static char hdd_exploit_note[384];
+
 	tool_count = 0;
 	for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
-		if (toolAvailable(&all_tools[i]))
-			tools[tool_count++] = all_tools[i];
+		if (!toolAvailable(&all_tools[i]))
+			continue;
+
+		Tool *tool = &tools[tool_count++];
+		*tool = all_tools[i];
+		if (tool->action == TA_HDD_EXPLOIT) {
+			formatHddExploitNote(hdd_exploit_note, sizeof(hdd_exploit_note),
+			                     tool->note, dashConsoleModelName());
+			tool->note = hdd_exploit_note;
+		}
 	}
 }
 

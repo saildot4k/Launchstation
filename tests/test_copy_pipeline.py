@@ -335,9 +335,9 @@ a=copy.index('/* One paste context');b=copy.index('static int isMemoryCardLikePa
 for sig in ('static int isMemoryCardLikePath(', 'static int isHddRootPath(', 'static int isHddCommonParty(',
             'static int copyReadChunk(', 'static int copyWriteChunk(',
             'static int calcTransferSpeed(', 'static int calcRemainingTime(',
-            'static int smoothTransferSpeed(', 'static int applyMcInfoToMcPath(',
-            'static const char *getXfromRelativePath(const char *path)\n{'):
+            'static int smoothTransferSpeed(', 'static int applyMcInfoToMcPath('):
     code+=function(copy,sig)
+code+=function(fileops,'const char *filerXfromRelativePath(')
 code+=function(copy,'static void joinIconSysTitleLines(')
 code+=function(copy,'int filerGetGameTitle(')
 code+=copy[copy.index('int copy('):]
@@ -382,6 +382,10 @@ static int matchesPsu(const char *path,int size) {
 }
 static void reset(void){assert(!handles&&!mmce_locked);overwrite_prompt[0]=last_output_path[0]=0;destination_reads=0;small_read_cap=0;last_file_index=last_file_count=0;fatfs_stat_error=0;hdd_attr_calls=mc_attr_calls=mc_normal_files=mc_normal_folders=0;mx4sio_driver_running=0;USB_mass_loaded=1;mmce_fault_phase=mmce_bad_marker=mmce_stat_calls=0;mmce_status=-1;mc_stat_is_dir=mc_stat_checks=psu_metadata=folder_deletes=overwrite_confirms=0;read_cap=4096;write_cap=37;source_ready=load_ok=dash_active=1;reset_preflight=0;fail_open=fail_rewind=fail_read=fail_write=fail_close=fail_listing=cancel_copy=fail_stat=fail_out_open=early_eof=fail_measure=stat_calls=rename_calls=fail_tail_read=fail_tail_write=0;read_calls=write_calls=0;browser_cut=0;browser_cd=0;generation=1;clipIopResetGeneration=1;PasteMode=PM_NORMAL;strcpy(clipPath,"udpfs:/");nclipFiles=1;memset(clipFiles,0,sizeof(clipFiles));strcpy(clipFiles[0].name,"BOOT.ELF");clipFiles[0].stats.FileSizeByte=sizeof(input);}
 int main(void){
+ assert(!strcmp(filerXfromRelativePath("xfrom:/APPS/APP"),"APPS/APP"));
+ assert(!strcmp(filerXfromRelativePath("xfrom0:APPS/APP"),"APPS/APP"));
+ assert(!strcmp(filerXfromRelativePath("xfrom0:/"),""));
+ assert(!strcmp(filerXfromRelativePath("APPS/APP"),"APPS/APP"));
  assert(sizeof(copy_diag)<=128); /* fixed runtime budget, no log allocation */
  assert(MC_ATTR_norm_folder==0x8427&&MC_ATTR_norm_file==0x8497);
  assert(HDD_ATTR_save_folder==0xC4A7&&HDD_ATTR_save_prot_folder==0xC4AF);

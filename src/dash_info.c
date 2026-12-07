@@ -329,6 +329,11 @@ void dashConsoleIdentityInit(void)
 	cached_console_info.rom_version = getROMVersion();
 }
 
+const char *dashConsoleModelName(void)
+{
+	return cached_console_info.model;
+}
+
 void dashConsoleSummaryText(char *out, size_t out_size)
 {
 	const char *identity;

@@ -383,18 +383,6 @@ static int applyMcInfoToVmcPath(const char *path, const sceMcTblGetDir *info)
 }
 
 #ifdef XFROM
-static const char *getXfromRelativePath(const char *path)
-{
-	const char *relative_path = strchr(path, ':');
-
-	if (relative_path == NULL)
-		return path;
-	relative_path++;
-	if (*relative_path == '/')
-		relative_path++;
-	return relative_path;
-}
-
 static int applyMcInfoToXfromPath(const char *path, const sceMcTblGetDir *info)
 {
 	int dummy, ret = 0;
@@ -404,7 +392,7 @@ static int applyMcInfoToXfromPath(const char *path, const sceMcTblGetDir *info)
 
 	xfromGetInfo(0, 0, &dummy, &dummy, &dummy);
 	xfromSync(0, NULL, &dummy);
-	xfromSetFileInfo(0, 0, getXfromRelativePath(path), info, MC_SFI);
+	xfromSetFileInfo(0, 0, filerXfromRelativePath(path), info, MC_SFI);
 	xfromSync(0, NULL, &ret);
 #if FILEOP_TRACE
 	printf("[XFROM_STAT] setinfo path='%s' attr=0x%x reserve1=0x%x reserve2=0x%x size=%u "

@@ -44,7 +44,7 @@ typedef struct { int icon; const char *label, *detail; int disabled; } DashMenuI
 static int normalizeBuiltinLanguage(int n) { return n>=0 && n<3 ? n : 0; }
 static const Language *getBuiltinLanguageTable(int n) { return tables[normalizeBuiltinLanguage(n)]; }
 static void releaseExternalLanguageBuffer(void) { releases++; }
-static void updateLocalizedMiscPaths(void) { localized=setting->language; }
+static void configUpdateLocalizedCommandPaths(void) { localized=setting->language; }
 '''
 code += function(language, "void Set_Language(")
 code += r'''
@@ -131,5 +131,102 @@ with tempfile.TemporaryDirectory(prefix="language-preview-") as tmp:
     (path / "test.c").write_text(code)
     compiler = shutil.which("cc") or shutil.which("gcc")
     subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    str(path / "test.c"), "-o", str(path / "test")], check=True)
+    subprocess.run([str(path / "test")], check=True)
+
+
+# Exercise the same command definitions used by CNF loading, saving and language changes.
+config_source = (root / "src/config.c").read_text()
+classic_header = (root / "include/launchelf.h").read_text()
+tools_header = (root / "include/dash.h").read_text()
+paths = re.findall(r"char Misc_\w+\[\d+\];", classic_header)
+launch_keys = classic_header.split("enum SETTING_LK {", 1)[1].split("};", 1)[0]
+command_types = config_source[config_source.index("typedef struct"):config_source.index("#undef COMMAND") + len("#undef COMMAND")]
+code = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+enum {
+#define lang(id, name, value) LANG_##name,
+#include "ENG.LNG"
+#undef lang
+    LANG_COUNT
+};
+typedef struct { const char *String; } Language;
+static const Language Lang_Default[] = {
+#define lang(id, name, value) {value},
+#include "ENG.LNG"
+#undef lang
+};
+static Language Lang_String[LANG_COUNT];
+static Language localized_commands[LANG_COUNT] = {
+#define lang(id, name, value) {value},
+#include "SPA.LNG"
+#undef lang
+};
+'''
+code += "enum {" + launch_keys + "};\n"
+code += "typedef struct { char LK_Path[SETTING_LK_COUNT][1025]; int LK_Flag[SETTING_LK_COUNT];\n"
+code += "\n".join(paths) + "\n} SETTING;\n"
+code += "\n".join(line for line in tools_header.splitlines() if line.startswith("#define DASH_TOOLS_")) + "\n"
+code += r'''
+static SETTING values, *setting = &values;
+static int DashIsToolPath(const char *path) { return !strcmp(path, DASH_TOOLS_DIR "OSDSYS"); }
+'''
+code += command_types + "\n"
+for signature in ("static char *configuredCommandPath(", "static void resetConfiguredCommandPaths(",
+                  "static int scanConfiguredCommand(", "static int storeConfiguredCommands(",
+                  "void configUpdateLocalizedCommandPaths("):
+    code += function(config_source, signature)
+code += r'''
+int main(void) {
+    const size_t prefix = sizeof(DASH_TOOLS_DIR) - 1;
+    memcpy(Lang_String, localized_commands, sizeof(Lang_String));
+    Lang_String[LANG_OSDSYS].String = "Localized OSDSYS";
+    resetConfiguredCommandPaths(0);
+    assert(!strcmp(setting->Misc_FileBrowser + prefix, Lang_Default[LANG_FileBrowser].String));
+    assert(!strcmp(setting->Misc_Show_Build_Info + prefix, Lang_String[LANG_Build_Info].String));
+
+    assert(!scanConfiguredCommand("Unknown", "ignored"));
+    assert(scanConfiguredCommand("Misc_Exploit_Installer", "Exploit Installer"));
+    assert(!strcmp(setting->Misc_Exploit_Installer + prefix, Lang_Default[LANG_Exploit_Installer].String));
+    assert(scanConfiguredCommand("Misc_FileBrowser", "Custom browser"));
+    char saved[2048];
+    assert(storeConfiguredCommands(saved) == (int)strlen(saved));
+    assert(strstr(saved, "Misc_FileBrowser = Custom browser\r\n"));
+    assert(strstr(saved, "Misc_Reboot_IOP = "));
+    assert(!strstr(saved, DASH_TOOLS_DIR));
+
+    strcpy(setting->LK_Path[SETTING_LK_CIRCLE], setting->Misc_FileBrowser);
+    strcpy(setting->LK_Path[SETTING_LK_CROSS], DASH_TOOLS_DIR "Exploit Installer");
+    strcpy(setting->LK_Path[SETTING_LK_START], DASH_TOOLS_DIR "OSDSYS");
+    strcpy(setting->LK_Path[SETTING_LK_LEFT], setting->Misc_FileBrowser);
+    strcpy(setting->LK_Path[SETTING_LK_RIGHT], setting->Misc_FileBrowser);
+    setting->LK_Flag[SETTING_LK_RIGHT] = 1;
+    strcpy(setting->LK_Path[SETTING_LK_OSDSYS], setting->Misc_FileBrowser);
+
+    configUpdateLocalizedCommandPaths();
+    assert(!strcmp(setting->Misc_FileBrowser + prefix, Lang_String[LANG_FileBrowser].String));
+    assert(!strcmp(setting->LK_Path[SETTING_LK_CIRCLE], setting->Misc_FileBrowser));
+    assert(!strcmp(setting->LK_Path[SETTING_LK_CROSS], setting->Misc_Exploit_Installer));
+    assert(!strcmp(setting->LK_Path[SETTING_LK_START], DASH_TOOLS_DIR "OSDSYS"));
+    assert(!strcmp(setting->LK_Path[SETTING_LK_LEFT], DASH_TOOLS_DIR "Custom browser"));
+    assert(!strcmp(setting->LK_Path[SETTING_LK_RIGHT], setting->Misc_FileBrowser));
+    assert(!strcmp(setting->LK_Path[SETTING_LK_OSDSYS], DASH_TOOLS_DIR "Custom browser"));
+
+    char long_name[128];
+    memset(long_name, 'x', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = 0;
+    assert(scanConfiguredCommand("Misc_FileBrowser", long_name));
+    assert(strlen(setting->Misc_FileBrowser) == sizeof(setting->Misc_FileBrowser) - 1);
+    assert(!strcmp(setting->Misc_OSDSYS, DASH_TOOLS_DIR "Localized OSDSYS"));
+    puts("PASS: command paths round-trip through CNF, preserve saved Tools targets, and localize configured shortcuts");
+}
+'''
+with tempfile.TemporaryDirectory(prefix="localized-command-paths-") as tmp:
+    path = Path(tmp)
+    (path / "test.c").write_text(code)
+    subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(root / "Lang"),
                     str(path / "test.c"), "-o", str(path / "test")], check=True)
     subprocess.run([str(path / "test")], check=True)

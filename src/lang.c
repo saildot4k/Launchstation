@@ -2,7 +2,7 @@
 //File name:    lang.c
 //---------------------------------------------------------------------------
 #include "launchelf.h"
-#include "dash.h"
+#include "config_private.h"
 
 Language Lang_Default[] = {
 #define lang(id, name, value) {value},
@@ -354,75 +354,6 @@ static int copy_LANG_value(char *dst, const char *src, int len)
 	return di;
 }
 
-static int isMiscLaunchNameAlias(const char *name, const char *configured_path, const char *default_name)
-{
-	return !strcmp(name, configured_path + sizeof(DASH_TOOLS_DIR) - 1) || !strcmp(name, default_name);
-}
-
-static void updateLocalizedMiscPaths(void)
-{
-	int i;
-	char *tmp;
-
-	if (setting == NULL)
-		return;
-
-	for (i = 0; i < 16; i++) {
-		if ((i >= 12 && !setting->LK_Flag[i]) ||
-		    strncmp(setting->LK_Path[i], DASH_TOOLS_DIR, sizeof(DASH_TOOLS_DIR) - 1) ||
-		    DashIsToolPath(setting->LK_Path[i]))
-			continue;
-
-		tmp = strrchr(setting->LK_Path[i], '/');
-		if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_PS2Disc, LNG_DEF(PS2Disc)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(PS2Disc));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_FileBrowser, LNG_DEF(FileBrowser)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(FileBrowser));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_PS2Browser, LNG_DEF(PS2Browser)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(PS2Browser));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_PS2Net, LNG_DEF(PS2Net)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(PS2Net));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_PS2PowerOff, LNG_DEF(PS2PowerOff)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(PS2PowerOff));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_HddManager, LNG_DEF(HddManager)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(HddManager));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_TextEditor, LNG_DEF(TextEditor)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(TextEditor));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Configure, LNG_DEF(Configure)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(Configure));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_ShowFont, LNG_DEF(ShowFont)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(ShowFont));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Debug_Info, LNG_DEF(Debug_Info)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(Debug_Info));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_About_uLE, LNG_DEF(About_uLE)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(About_uLE));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Show_Build_Info, LNG_DEF(Build_Info)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(Build_Info));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_OSDSYS, LNG_DEF(OSDSYS)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(OSDSYS));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Exploit_Installer, LNG_DEF(Exploit_Installer)) ||
-		         !strcmp(tmp + 1, "Exploit Installer"))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(Exploit_Installer));
-		else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Reboot_IOP, LNG_DEF(Reboot_IOP)))
-			sprintf(setting->LK_Path[i], DASH_TOOLS_DIR "%s", LNG(Reboot_IOP));
-	}
-
-	sprintf(setting->Misc_PS2Disc, DASH_TOOLS_DIR "%s", LNG(PS2Disc));
-	sprintf(setting->Misc_FileBrowser, DASH_TOOLS_DIR "%s", LNG(FileBrowser));
-	sprintf(setting->Misc_PS2Browser, DASH_TOOLS_DIR "%s", LNG(PS2Browser));
-	sprintf(setting->Misc_PS2Net, DASH_TOOLS_DIR "%s", LNG(PS2Net));
-	sprintf(setting->Misc_PS2PowerOff, DASH_TOOLS_DIR "%s", LNG(PS2PowerOff));
-	sprintf(setting->Misc_HddManager, DASH_TOOLS_DIR "%s", LNG(HddManager));
-	sprintf(setting->Misc_TextEditor, DASH_TOOLS_DIR "%s", LNG(TextEditor));
-	sprintf(setting->Misc_Configure, DASH_TOOLS_DIR "%s", LNG(Configure));
-	sprintf(setting->Misc_ShowFont, DASH_TOOLS_DIR "%s", LNG(ShowFont));
-	sprintf(setting->Misc_Debug_Info, DASH_TOOLS_DIR "%s", LNG(Debug_Info));
-	sprintf(setting->Misc_About_uLE, DASH_TOOLS_DIR "%s", LNG(About_uLE));
-	sprintf(setting->Misc_Show_Build_Info, DASH_TOOLS_DIR "%s", LNG(Build_Info));
-	sprintf(setting->Misc_OSDSYS, DASH_TOOLS_DIR "%s", LNG(OSDSYS));
-	sprintf(setting->Misc_Exploit_Installer, DASH_TOOLS_DIR "%s", LNG(Exploit_Installer));
-	sprintf(setting->Misc_Reboot_IOP, DASH_TOOLS_DIR "%s", LNG(Reboot_IOP));
-}
 //---------------------------------------------------------------------------
 void Init_Default_Language(void)
 {
@@ -436,7 +367,7 @@ void Set_Language(int language)
 	if (setting != NULL)
 		setting->language = normalizeBuiltinLanguage(language);
 	memcpy(Lang_String, getBuiltinLanguageTable(language), sizeof(Lang_String));
-	updateLocalizedMiscPaths();
+	configUpdateLocalizedCommandPaths();
 }
 //Ends Set_Language
 //---------------------------------------------------------------------------
@@ -556,7 +487,7 @@ void Load_External_Language(void)
 	}
 
 	memcpy(Lang_String, Lang, sizeof(Lang_String));
-	updateLocalizedMiscPaths();
+	configUpdateLocalizedCommandPaths();
 }
 //Ends Load_External_Language
 //---------------------------------------------------------------------------

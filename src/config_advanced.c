@@ -24,30 +24,6 @@ enum CONFIG_ADVANCED {
 	CONFIG_ADVANCED_COUNT
 };
 
-static int normalizeHideHddMode(int mode)
-{
-	while (mode < 0)
-		mode += HIDE_HDD_COUNT;
-	while (mode >= HIDE_HDD_COUNT)
-		mode -= HIDE_HDD_COUNT;
-	return mode;
-}
-
-static const char *hide_hdd_mode_names[HIDE_HDD_COUNT] = {
-	"Show All",
-	"hdd1",
-	"hdd0/1",
-	"ata1",
-	"ata0/1",
-	"hdd1 & ata1",
-	"hdd0/1 & ata0/1",
-};
-
-static const char *getHideHddModeDisplayName(int mode)
-{
-	return hide_hdd_mode_names[normalizeHideHddMode(mode)];
-}
-
 static int getConfigAdvancedItemY(int s)
 {
 	int y = Menu_start_y + FONT_HEIGHT + FONT_HEIGHT / 2;

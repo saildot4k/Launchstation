@@ -3,6 +3,10 @@
 
 #include "launchelf.h"
 
+#ifdef XFROM
+const char *filerXfromRelativePath(const char *path);
+#endif
+
 typedef struct
 {
 	unsigned char unknown;

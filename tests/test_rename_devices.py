@@ -229,8 +229,6 @@ if 'static int filerRenameHost(' in actions:
     code += function(actions, 'static int filerRenameHost(')
 if 'static int filerRenameSiblingOnce(' in actions:
     code += actions[actions.index('static int filerRenameSiblingOnce('):actions.index('int Rename(')]
-if 'static const char *getXfromRelativePath(' in actions:
-    code += function(actions, 'static const char *getXfromRelativePath(')
 code += function(actions, 'int Rename(')
 code += r'''
 int main(void){

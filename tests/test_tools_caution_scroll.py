@@ -30,6 +30,10 @@ table = tools[tools.index("static const Tool all_tools[]"):tools.index("#define 
 notes = re.findall(r"\{TA_\w+,\s*\w+,\s*(" + literal + r"),\s*" + literal +
                    r",\s*(" + literal + r"),", table)
 assert notes and any(name == '"FTP Server"' for name, note in notes)
+hdd_warning = next(note for name, note in notes if name == '"HDD exploit installer"')
+console_fixture = "static char ROMVER_data[16];\nstatic int console_is_PSX;\n"
+console_fixture += function((root / "src/init.c").read_text(), "int isPcCardCfEligible(")
+console_fixture += function((root / "src/main_console_info.c").read_text(), "int IsDtlConsoleIdentity(")
 
 code = r'''
 #include <assert.h>
@@ -85,6 +89,8 @@ static void dashText(float x,float y,const char *s,float scale,DashColor color) 
 code += function((root / "src/main_fileops.c").read_text(), "const char *const *textEditorFileExtensions(")
 code += function(tools, "static void drawEditorExtensions(")
 code += "static const char *const notes[]={\n" + ",\n".join(note for _, note in notes) + "\n};\n"
+code += "static const char hdd_warning[] = " + hdd_warning + ";\n"
+code += console_fixture + function(tools, "static void formatHddExploitNote(")
 code += r'''
 static float ui_time,focus_since,focus_pop;
 static struct { int anim; } dashCfg={100};
@@ -147,8 +153,13 @@ static void checkCycle(const char *text,float w,float h) {
     drawAt(text,-5,w,h);assert(rendered[0].y==332);
 }
 int main(void) {
+    char pcmcia_note[384], slim_note[384];
+    formatHddExploitNote(pcmcia_note,sizeof(pcmcia_note),hdd_warning,"DTL-H10000S");
+    formatHddExploitNote(slim_note,sizeof(slim_note),hdd_warning,"SCPH-70012");
     for(font_face=0;font_face<2;font_face++)for(font_scale=90;font_scale<=115;font_scale+=5) {
         for(unsigned i=0;i<sizeof(notes)/sizeof(notes[0]);i++)checkCycle(notes[i],166,36);
+        checkCycle(pcmcia_note,166,36);
+        checkCycle(slim_note,166,36);
         clear();
         drawEditorExtensions(380,302,210);
         assert(!strcmp(rendered[0].text,"Supported extensions")&&!fits);
@@ -203,12 +214,13 @@ visibility = r'''
 #include <assert.h>
 #include <string.h>
 #include <stddef.h>
-static char ROMVER_data[16];
-static int console_is_PSX;
+#include <stdio.h>
+static const char *console_model = "Unknown";
+static const char *dashConsoleModelName(void) { return console_model; }
 '''
 fields = sorted(set(re.findall(r"MISC\((Misc_\w+)\)", profiles)))
 visibility += "typedef struct { " + "".join(f"char {field}[64]; " for field in fields) + "} SETTING;\n"
-visibility += "enum {" + ", ".join(icons) + "};\n" + profiles
+visibility += console_fixture + "enum {" + ", ".join(icons) + "};\n" + profiles
 visibility += r'''
 static int installerRow(const char *rom, int psx)
 {
@@ -234,8 +246,51 @@ int main(void)
 #if defined(ETH) && defined(WLE_NATIVE_HTTPS) && !defined(NO_IOP_RESET)
     assert(installerRow("0100JC",0)>0);
     assert(!strcmp(DashToolName(7),"HDD exploit installer"));
-    assert(installerRow("0180EC",0)>0);
-    assert(installerRow("0190AC",0)>0);
+    const struct {
+        const char *model;
+        const char *rom;
+        const char *early_name;
+        int slim;
+    } models[] = {
+        {"SCPH-10000", "0100JC", " (SCPH-10000)", 0},
+        {"SCPH-15000", "0101JC", " (SCPH-15000)", 0},
+        {"SCPH-18000", "0120JC", " (SCPH-18000)", 0},
+        {"Unknown", "0120JC", "", 0},
+        {"DTL-H10000", "0100JD", " (DTL-H10000)", 0},
+        {"DTL-H10000S", "0101JD", " (DTL-H10000S)", 0},
+        {"SCPH-10000", "0100JD", " (DTL-H10000)", 0},
+        {"Unknown", "0101JD", "", 0},
+        {"Unknown", "0101XD", " (DTL-H10000)", 0},
+        {"SCPH-70012", "0190AC", NULL, 1},
+        {"DTL-H70002", "0190ED", NULL, 1},
+        {"SCPH-39004", "0160EC", NULL, 0},
+        {"SCPH-50001", "0190AC", NULL, 0},
+        {"DTL-H50002", "0170ED", NULL, 0},
+        {"SCPH-75001", "0190AC", NULL, 0},
+        {"Unknown", "0180EC", NULL, 0},
+    };
+    for(unsigned i=0;i<sizeof(models)/sizeof(models[0]);i++) {
+        console_model=models[i].model;
+        int row=installerRow(models[i].rom,0);
+        assert(row>0);
+        const char *note=tools[row].note;
+        const char *base="Installs or replaces the drive's system update with OSDMenu MBR and HOSDMenu by pcm720.";
+        char expected[384];
+        if(models[i].early_name) {
+            snprintf(expected,sizeof(expected),
+                     "%s For HDD boot, this model%s needs hddload.irx, dev9.irx and atad.irx in mc?:/BIEXEC-SYSTEM.",
+                     base,models[i].early_name);
+        } else if(models[i].slim) {
+            snprintf(expected,sizeof(expected),
+                     "%s HDD autoboot requires an IDE mod and an HDD-capable replacement boot ROM based on a late 1.90 boot ROM.",
+                     base);
+        } else {
+            snprintf(expected,sizeof(expected),"%s",base);
+        }
+        assert(!strcmp(note,expected));
+    }
+    console_model="SCPH-70012";
+    assert(installerRow("0200AC",0)==-1);
     assert(installerRow("0180JC",0)==-1);
     assert(installerRow("0170JC",1)==-1);
     assert(installerRow("0200JC",0)==-1);
@@ -275,4 +330,4 @@ with tempfile.TemporaryDirectory(prefix="hdd-tools-eligibility-") as temp:
         subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
                         *options, str(source), "-o", str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
-print("PASS: Tools menu and TOOLS folder share HDD installer and update visibility across ROM versions and builds")
+print("PASS: HDD installer warnings match console models and availability follows ROM and build eligibility")
