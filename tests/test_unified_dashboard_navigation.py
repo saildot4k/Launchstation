@@ -106,8 +106,12 @@ static int dashModalConfirm(const char *t,const char *b,const char *a,int d) {
 static void dashCdvdRipper(void) { ripper_opens++; }
 static void dashToolsUsbUnitDiagnostics(void) {}
 static void dashToolsCheckUpdates(void) {}
+static int hdd_exploit_available, hdd_exploit_opens;
+static int hddExploitAvailable(void) { return hdd_exploit_available; }
+static void dashHddExploitInstaller(void) { hdd_exploit_opens++; }
 '''
-code += tools[tools.index("enum ToolAction {"):tools.index("static const Tool tools[]")]
+misc_macro = tools.index("#define MISC(field)")
+code += tools[tools.index("enum ToolAction {"):tools.index("\n", misc_macro)] + "\n"
 code += function(main,"int DashOpenSettings(")
 code += function(main,"void dashNavigateFilesTab(")
 code += function(main,"void dashRunMisc(")
@@ -179,6 +183,12 @@ int main(void) {
     Tool ripper = {.action = TA_CDVD_RIPPER};
     runTool(&ripper);
     assert(ripper_opens == 1 && section == DASH_SEC_TOOLS && enter_count == before);
+    Tool hdd_installer = {.action = TA_HDD_EXPLOIT};
+    runTool(&hdd_installer);
+    assert(hdd_exploit_opens == 0);
+    hdd_exploit_available = 1;
+    runTool(&hdd_installer);
+    assert(hdd_exploit_opens == 1 && section == DASH_SEC_TOOLS && enter_count == before);
     initMisc("MISC/");
     /* Removing the Tools popup leaves built-in command dispatch intact. */
     for(int choice=0;choice<15;choice++) {
