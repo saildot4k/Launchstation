@@ -1,9 +1,7 @@
 //--------------------------------------------------------------
 //File name:   dash_tools.c
 //TOOLS: every wLaunchELF function with a friendly name and a short
-//description. Each entry dispatches the MISC command path through
-//dashRunMisc(), which opens the native dashboard version of each tool or
-//runs the command (disc, OSDSYS, network...) behind the loading overlay.
+//description. The TOOLS folder uses this same list.
 //--------------------------------------------------------------
 #include "dash_internal.h"
 #include "dash_sound.h"
@@ -57,16 +55,12 @@ static const Tool all_tools[] = {
     {TA_HEADER, -1, "SYSTEM", NULL, NULL, 0, 0},
     {TA_MISC, DI_APP, "PS2 system browser", "Leave Launchstation and open the console's own Browser.", NULL, 2, MISC(Misc_PS2Browser)},
     {TA_MISC, DI_APP, "OSDSYS", "Start the console's OSD (or the OSDSYS path configured in Launchstation).", NULL, 2, MISC(Misc_OSDSYS)},
-#ifdef ETH
     {TA_MISC, DI_NETWORK_FOLDER, "FTP Server", "Transfer files using memory cards 0/1, USB units 0/1, HDD0 PFS partitions and ATA0. Required drivers load when FTP starts.", "Launchstation remains on the FTP screen until you stop the server.", 0, MISC(Misc_PS2Net)},
-#endif
     {TA_MISC, DI_INFO, "System information", "Console model, ROM version, boot path, loaded configuration and debug details.", NULL, 0, MISC(Misc_Debug_Info)},
     {TA_MISC, DI_CHIP, "Build information", "Features and drivers included in this build of Launchstation.", NULL, 0, MISC(Misc_Show_Build_Info)},
     {TA_MISC, DI_TEXT, "Font viewer", "Show every glyph of the active font.", NULL, 0, MISC(Misc_ShowFont)},
     {TA_MISC, DI_INFO, "About Launchstation", "Credits and version.", NULL, 0, MISC(Misc_About_uLE)},
-#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
     {TA_CHECK_UPDATES, DI_UPDATE, "Check for updates", "Compare with the rolling latest release; a newer build can be downloaded, SHA-256 verified and installed in place.", NULL, 0, 0},
-#endif
     {TA_HEADER, -1, "POWER", NULL, NULL, 0, 0},
     {TA_MISC, DI_REFRESH, "Reboot IOP", "Restart the I/O processor and all device drivers. Devices are detected again when used.", NULL, 2, MISC(Misc_Reboot_IOP)},
     {TA_MISC, DI_POWER, "Power off", "Turn the console off.", NULL, 2, MISC(Misc_PS2PowerOff)},
@@ -88,14 +82,38 @@ static int hddExploitAvailable(void)
 #endif
 }
 
+static int toolAvailable(const Tool *tool)
+{
+	if (tool->action == TA_HDD_EXPLOIT)
+		return hddExploitAvailable();
+#ifndef ETH
+	if (tool->action == TA_MISC && tool->misc_offset == MISC(Misc_PS2Net))
+		return 0;
+#endif
+#if !defined(ETH) || !defined(WLE_NATIVE_HTTPS)
+	if (tool->action == TA_CHECK_UPDATES)
+		return 0;
+#endif
+	return 1;
+}
+
 static void filterTools(void)
 {
-    int hdd_exploit = hddExploitAvailable();
-    tool_count = 0;
-    for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
-        if (all_tools[i].action == TA_HDD_EXPLOIT && !hdd_exploit) continue;
-        tools[tool_count++] = all_tools[i];
-    }
+	tool_count = 0;
+	for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
+		if (toolAvailable(&all_tools[i]))
+			tools[tool_count++] = all_tools[i];
+	}
+}
+
+const char *DashToolName(unsigned index)
+{
+	for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
+		const Tool *tool = &all_tools[i];
+		if (tool->action != TA_HEADER && toolAvailable(tool) && index-- == 0)
+			return tool->name;
+	}
+	return NULL;
 }
 
 static int tsel = 1, ttop;
@@ -652,6 +670,10 @@ static void dashToolsUsbUnitDiagnostics(void)
 
 static void runTool(const Tool *t)
 {
+	if (!toolAvailable(t)) {
+		dashToast(DASH_TOAST_WARN, "This tool is unavailable on this console or build");
+		return;
+	}
 	if (t->confirm) {
 		char body[200];
 		const char *action_label = t->confirm == 2 ? t->name : "Continue";
@@ -664,7 +686,7 @@ static void runTool(const Tool *t)
 	}
 	switch (t->action) {
 		case TA_MISC:
-			dashRunMisc((const char *)setting + t->misc_offset);
+			dashRunConfiguredCommand((const char *)setting + t->misc_offset);
 			break;
 		case TA_BROWSER:
 			dashNavigateFilesTab(NULL);
@@ -682,9 +704,37 @@ static void runTool(const Tool *t)
 			dashToolsCheckUpdates();
 			break;
 		case TA_HDD_EXPLOIT:
-			if (hddExploitAvailable()) dashHddExploitInstaller();
+			dashHddExploitInstaller();
 			break;
 	}
+}
+
+static const Tool *findToolPath(const char *path)
+{
+	const size_t prefix = sizeof(DASH_TOOLS_DIR) - 1;
+	if (strncasecmp(path, DASH_TOOLS_DIR, prefix))
+		return NULL;
+
+	for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
+		const Tool *tool = &all_tools[i];
+		if (tool->action != TA_HEADER && !stricmp(path + prefix, tool->name))
+			return tool;
+	}
+	return NULL;
+}
+
+int DashIsToolPath(const char *path)
+{
+	return findToolPath(path) != NULL;
+}
+
+int DashRunToolPath(const char *path)
+{
+	const Tool *tool = findToolPath(path);
+	if (tool == NULL)
+		return 0;
+	runTool(tool);
+	return 1;
 }
 
 static void tPage(int direction)

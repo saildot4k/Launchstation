@@ -94,11 +94,11 @@ static int isMiscAboutWlePath(const char *path)
 	if (!stricmp(path, setting->Misc_About_uLE))
 		return TRUE;
 
-	snprintf(current_path, sizeof(current_path), "%s%s", setting->Misc, LNG(About_uLE));
+	snprintf(current_path, sizeof(current_path), DASH_TOOLS_DIR "%s", LNG(About_uLE));
 	if (!stricmp(path, current_path))
 		return TRUE;
 
-	snprintf(legacy_path, sizeof(legacy_path), "%sAbout uLE", setting->Misc);
+	snprintf(legacy_path, sizeof(legacy_path), DASH_TOOLS_DIR "About uLE");
 	return !stricmp(path, legacy_path);
 }
 
@@ -117,16 +117,6 @@ static const char *getLaunchArgsSidecarBasePath(const char *path, const char *fu
 	if (path != NULL && !strncmp(path, "mc:/", 4) && fullpath != NULL && fullpath[0] != '\0')
 		return fullpath;
 	return path;
-}
-
-static int isMiscDashboardPath(const char *path)
-{
-	char dash_path[MAX_PATH];
-
-	if (path == NULL || setting == NULL)
-		return FALSE;
-	snprintf(dash_path, sizeof(dash_path), "%s%s", setting->Misc, DashMiscCommandName());
-	return !stricmp(path, dash_path);
 }
 
 static void getTextEditorReturnPath(char *out)
@@ -565,11 +555,6 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 		sprintf(ctx->main_msg, "%s => %s CDVD 0x%02X", LNG(PS2Disc), LNG(Failed), cdmode);
 	Done_PS2Disc:
 		x = x;
-	} else if (isMiscDashboardPath(path)) {
-		ctx->main_msg[0] = 0;
-		if (!DashIsActive())
-			DashRun(ctx, 0);
-		return;
 	} else if (!stricmp(path, setting->Misc_FileBrowser)) {
 		ctx->main_msg[0] = 0;
 		tmp[0] = 0;
@@ -706,7 +691,7 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 
 //---------------------------------------------------------------------------
 // ExecuteBrowserFrom opens the FileBrowser in start_dir ("" = device list)
-// and then processes the selection exactly like MISC/FileBrowser does.
+// and then processes the selection exactly like the File Browser command does.
 //---------------------------------------------------------------------------
 void ExecuteBrowserFrom(const char *start_dir, const MainExecuteContext *ctx)
 {

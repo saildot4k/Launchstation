@@ -1,4 +1,5 @@
 #include "gui_texteditor.h"
+#include "dash.h"
 
 static int isDirectoryEntry(const FILEINFO *file)
 {
@@ -16,7 +17,7 @@ int canOpenInTextEditor(const char *path, const FILEINFO *file)
 		return FALSE;
 
 	/* Use the same file types as opening a document in the Text Editor. */
-	if (!strcmp(path, setting->Misc))
+	if (!strcmp(path, DASH_TOOLS_DIR))
 		return FALSE;
 
 	return IsTextEditorFileType(file->name);

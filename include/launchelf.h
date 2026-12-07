@@ -279,7 +279,6 @@ typedef struct
 	char LK_Path[SETTING_LK_COUNT][MAX_PATH];
 	char LK_Title[SETTING_LK_COUNT][MAX_ELF_TITLE];
 	int LK_Flag[SETTING_LK_COUNT];
-	char Misc[64];
 	char Misc_PS2Disc[64];
 	char Misc_FileBrowser[64];
 	char Misc_PS2Browser[64];
@@ -702,7 +701,6 @@ int isVirtualKeyboardEditorKey(int layout, int editor_index);
 int getVirtualKeyboardEditorNextKey(int layout, int editor_index, int dx, int dy);
 
 void Init_Default_Language(void);
-const char *getMiscEntryDisplayName(const char *path, const char *name);
 void Load_External_Language(void);
 void Set_Language(int language);
 int normalizeBuiltinLanguage(int language);

@@ -2023,12 +2023,10 @@ int setFileList(const char *path, const char *ext, FILEINFO *files, int cnfmode)
 			strcpy(files[nfiles].name, "udpfs:");
 			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
 #endif
-			if (cnfmode < 2) {
-				//This condition blocks use of MISC pseudo-device for driver path picks.
-				//And allows this device only for launch keys and for normal browsing.
+			if (cnfmode == LK_ELF_CNF) {
 				memset(&files[nfiles], 0, sizeof(files[nfiles]));
 				nfiles++;
-				strcpy(files[nfiles].name, LNG(MISC));
+				strcpy(files[nfiles].name, DASH_TOOLS_NAME);
 			files[nfiles].stats.AttrFile = sceMcFileAttrSubdir;
 			nfiles++;
 		}
@@ -2036,54 +2034,16 @@ int setFileList(const char *path, const char *ext, FILEINFO *files, int cnfmode)
 			files[i].title[0] = 0;
 		vfreeSpace = FALSE;
 		//-- End case for browser root pseudo folder with device links --
-	} else if (!strcmp(path, setting->Misc)) {
-		//-- Start case for MISC command pseudo folder with function links --
-		nfiles = 0;
+	} else if (cnfmode == LK_ELF_CNF && !strcmp(path, DASH_TOOLS_DIR)) {
+		const char *tool_name;
 		strcpy(files[nfiles].name, "..");
 		files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		if (cnfmode) {  //Stop recursive FileBrowser entry, only allow it for launch keys
-			strcpy(files[nfiles].name, LNG(FileBrowser));
+		for (unsigned tool = 0; (tool_name = DashToolName(tool)) != NULL; tool++) {
+			strcpy(files[nfiles].name, tool_name);
 			files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
 		}
-		strcpy(files[nfiles].name, DashMiscCommandName());
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(PS2Browser));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(PS2Disc));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-#ifdef ETH
-		/* Keep the classic MISC pseudo-folder in parity with the dashboard
-		 * and MrRexD's FTP fork, so PS2Net/FTP can still be assigned to
-		 * launch keys through the legacy path picker. */
-		strcpy(files[nfiles].name, LNG(PS2Net));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-#endif
-		strcpy(files[nfiles].name, LNG(PS2PowerOff));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(OSDSYS));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(HddManager));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(Exploit_Installer));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(TextEditor));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(Configure));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		//Next 2 lines add an optional font test routine
-		strcpy(files[nfiles].name, LNG(ShowFont));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(Debug_Info));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(About_uLE));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(Build_Info));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		strcpy(files[nfiles].name, LNG(Reboot_IOP));
-		files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
 		for (i = 0; i < nfiles; i++)
 			files[i].title[0] = 0;
-		//-- End case for MISC command pseudo folder with function links --
 	} else {
 		//-- Start case for normal folder with file/folder links --
 		strcpy(files[0].name, "..");

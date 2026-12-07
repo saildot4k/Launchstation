@@ -77,7 +77,7 @@ const char *filerRootDeviceDescription(const char *name)
 	    (!strncmp(mount, "usb", 3) && mount[3] >= '0' && mount[3] <= '9' && mount[4] == ':' && mount[5] == '\0') ||
 	    (!strncmp(mount, "mass", 4) && mount[4] >= '0' && mount[4] <= '9' && mount[5] == ':' && mount[6] == '\0'))
 		return "USB Storage";
-	if (!strcmp(mount, LNG(MISC)))
+	if (!strcmp(mount, DASH_TOOLS_NAME))
 		return "Built-in commands";
 	return NULL;
 }
@@ -1129,7 +1129,8 @@ int getFilePath(char *out, int cnfmode)
 
 	strcpy(ext, cnfmode_extL[cnfmode]);
 
-	if ((cnfmode == USBD_IRX_CNF) || (cnfmode == USBKBD_IRX_CNF) || (cnfmode == USBMASS_IRX_CNF) || ((!strncmp(LastDir, setting->Misc, strlen(setting->Misc))) && (cnfmode > LK_ELF_CNF)))
+	if ((cnfmode == USBD_IRX_CNF) || (cnfmode == USBKBD_IRX_CNF) || (cnfmode == USBMASS_IRX_CNF) ||
+	    (cnfmode != LK_ELF_CNF && !strcmp(LastDir, DASH_TOOLS_DIR)))
 		path[0] = '\0';  //start in main root if recent folder unreasonable
 	else
 		strcpy(path, LastDir);  //If reasonable, start in recent folder
@@ -1785,7 +1786,7 @@ int getFilePath(char *out, int cnfmode)
 				else if (fileShowTitles() && files[top + i].title[0] != 0) {
 					mcTitle = files[top + i].title;
 				} else {  //Show normal file/folder names
-					strcpy(tmp, getMiscEntryDisplayName(path, files[top + i].name));
+					strcpy(tmp, files[top + i].name);
 					if (fileShowDetails()) {  //Does display mode include file details ?
 						name_limit = (details_column - 1) * FONT_WIDTH;
 					} else {  //Filenames are shown without file details

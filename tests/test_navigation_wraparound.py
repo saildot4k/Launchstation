@@ -104,8 +104,6 @@ static struct {
 enum { FB_SORT_STORED,FB_SORT_NAME,FB_SORT_TITLE,FB_SORT_SIZE,FB_SORT_DATE };
 static int file_show,file_sort,fb_show=1,fb_sort=FB_SORT_NAME;
 static int browser_usb_jobs,browser_usb_input_rearm;
-static struct { char Misc[MAX_NAME]; } config={"MISC/"}, *setting=&config;
-static int isMisc(const char *dir) { return !strcmp(dir,"MISC/"); }
 static void dashStrCopy(char *out,const char *in,int n) { snprintf(out,n,"%s",in); }
 static int compareName(const void *a,const void *b) { return strcmp(((const FILEINFO *)a)->name,((const FILEINFO *)b)->name); }
 static void fbSortFiles(FILEINFO *files,int n) { qsort(files,n,sizeof(*files),compareName); }

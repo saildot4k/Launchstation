@@ -134,9 +134,6 @@ static int buildLaunchGameID(const char *path,char *out,int size) {(void)path;(v
 #define drawMsg(...) ((void)0)
 #define SifLoadModule(...) -1
 #define SifLoadModuleEncrypted(...) -1
-#define isMiscDashboardPath(path) 0
-#define DashIsActive() 1
-#define DashRun(...) assert(0)
 #define getFilePath(...) assert(0)
 #define executeBrowserSelection(...) assert(0)
 static void ExecOSD(int argc,char **argv) {(void)argc;(void)argv;assert(0);}

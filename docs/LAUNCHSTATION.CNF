@@ -24,16 +24,9 @@ CNF_version = 3
 # with a CNF file having lower CNF_version value than 3, then the old
 # screen offsets will be converted to ones suitable for gsKit.
 # ----------------------------------------------------------------------
-# In v3.95 Multi-language support was added, which caused the built-in
-# MISC/ device and its subprograms to be named according to the language
-# file activated. But CNF files won't work unless the strings used in a
-# launch key match existing device and program names. This now made it
-# necessary to add the device and subprogram strings to the CNF format.
-# They will still be altered when a new language is loaded, but if you
-# then revert from that change, the names should also revert properly.
-# (Which is what failed to work without having this stuff in the CNF.)
-# ----------------------------------------------------------------------
-Misc = MISC/
+# Select built-in launch targets from TOOLS/ using the Tools menu names.
+# The Misc_* entries below store localized command names for the
+# configuration. The TOOLS/ folder uses a fixed name.
 Misc_PS2Disc = PS2Disc
 Misc_FileBrowser = FileBrowser
 Misc_PS2Browser = PS2Browser
@@ -64,7 +57,7 @@ Misc_Reboot_IOP = Reboot IOP
 # copy stuff without having to make a new CNF.
 # ----------------------------------------------------------------------
 LK_auto_E1     =
-LK_Circle_E1   = MISC/FileBrowser
+LK_Circle_E1   = TOOLS/File Browser
 LK_Cross_E1    =
 LK_Square_E1   =
 LK_Triangle_E1 =
@@ -84,7 +77,7 @@ LK_Start_E1    =
 # though that is not the way it's handled for real defaulting. Use empty
 # strings to disable the keys entirely (for 'child safe' installations)
 # ----------------------------------------------------------------------
-LK_Select_E1 = MISC/Configure
+LK_Select_E1 = TOOLS/Configure
 # LK_Left_E1
 # LK_Right_E1
 # ----------------------------------------------------------------------
@@ -176,7 +169,7 @@ NET_HOSTwrite = 0
 APP_GameID = 0
 # ----------------------------------------------------------------------
 # CDROM_Disable_GameID disables RetroGEM visual Game ID for PS1/PS2 disc
-# launches (MISC/PS2Disc path). Default is 0 (disc Game ID enabled).
+# launches (TOOLS/Start disc). Default is 0 (disc Game ID enabled).
 # ----------------------------------------------------------------------
 CDROM_Disable_GameID = 0
 # Menu_Frame flags whether or not the big frame that encloses the menu

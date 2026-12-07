@@ -32,7 +32,7 @@ assert "dashGfxBeginFrame" not in draw and "dashBgDraw()" not in draw
 assert "path_center_y - 16.0f * DASH_FS_SMALL" in draw
 assert "path_center_y - 16.0f * DASH_FS_CAPTION" in draw
 assert "dashDrawHeader(section, section_anim)" in main
-assert "if (setting->Misc[0] && !fb_tab_active)" in browser
+assert "DASH_TOOLS_DIR" not in browser
 assert "dashHomeRebuild();" not in browser[browser.index("void dashFileBrowserTabClose(void)"):browser.index("int dashBrowserPadInputReady(void)")]
 
 def function(signature):
@@ -76,7 +76,6 @@ static void LaunchArgsClear(void) {clear_args_count++;fb.args_loaded=0;}
 static int dashWorkerIoBusy(void) {return busy;}
 static void dashInputFlush(void) {assert(!busy);flush_count++;}
 static void dashToast(int type,const char *msg) {(void)type;(void)msg;}
-static int isMisc(const char *p) {(void)p;return 0;}
 static int cached_path_ready=1;
 static int dashDevicePathReady(const char *p) {(void)p;return cached_path_ready;}
 static void dashStrCopy(char *dst,const char *src,int n) {
@@ -133,6 +132,11 @@ int main(void) {
     assert(!strcmp(opened,"usb0:/APPS/"));
     assert(!strcmp(selected,"LOADER.ELF"));
     assert(fb.gen==41);
+    /* Files accepts real storage paths but leaves TOOLS/ to the target pickers. */
+    dashFileBrowserTabOpen("TOOLS/");
+    assert(!strcmp(opened,"usb0:/APPS/"));
+    dashFileBrowserTabOpen("usb0:/TOOLS/");
+    assert(!strcmp(opened,"usb0:/TOOLS/"));
     /* Choosing root then leaving must replace the saved path. */
     dashFileBrowserTabOpen("");
     fb.sel=0;fb.ndevs=1;

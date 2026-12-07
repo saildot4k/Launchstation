@@ -203,12 +203,11 @@ visibility = r'''
 #include <assert.h>
 #include <string.h>
 #include <stddef.h>
-#define ETH
-#define WLE_NATIVE_HTTPS
 static char ROMVER_data[16];
 static int console_is_PSX;
 '''
-profiles = re.sub(r'#define MISC\([^\n]+', '#define MISC(field) 0', profiles)
+fields = sorted(set(re.findall(r"MISC\((Misc_\w+)\)", profiles)))
+visibility += "typedef struct { " + "".join(f"char {field}[64]; " for field in fields) + "} SETTING;\n"
 visibility += "enum {" + ", ".join(icons) + "};\n" + profiles
 visibility += r'''
 static int installerRow(const char *rom, int psx)
@@ -229,7 +228,12 @@ static int installerRow(const char *rom, int psx)
 }
 int main(void)
 {
+    assert(!strcmp(DashToolName(0),"File Browser"));
+    assert(!strcmp(DashToolName(3),"CDVD Ripper"));
+    assert(!strcmp(DashToolName(4),"USB unit diagnostics"));
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && !defined(NO_IOP_RESET)
     assert(installerRow("0100JC",0)>0);
+    assert(!strcmp(DashToolName(7),"HDD exploit installer"));
     assert(installerRow("0180EC",0)>0);
     assert(installerRow("0190AC",0)>0);
     assert(installerRow("0180JC",0)==-1);
@@ -238,12 +242,37 @@ int main(void)
     assert(installerRow("0210JC",0)==-1);
     assert(installerRow("",0)==-1);
     assert(installerRow("018xJC",0)==-1);
+#else
+    assert(installerRow("0100JC",0)==-1);
+#endif
+    int ftp=0, update=0, visible=0;
+    for(int i=0;i<NTOOLS;i++) {
+        if(tools[i].action==TA_HEADER)continue;
+        assert(!strcmp(DashToolName(visible++),tools[i].name));
+        ftp+=!strcmp(tools[i].name,"FTP Server");
+        update+=tools[i].action==TA_CHECK_UPDATES;
+    }
+    assert(!DashToolName(visible));
+#ifdef ETH
+    assert(ftp==1);
+#else
+    assert(ftp==0);
+#endif
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+    assert(update==1);
+#else
+    assert(update==0);
+#endif
 }
 '''
+
 with tempfile.TemporaryDirectory(prefix="hdd-tools-eligibility-") as temp:
     source = Path(temp) / "visibility.c"
     binary = Path(temp) / "visibility"
     source.write_text(visibility)
-    subprocess.run(["gcc", "-std=c99", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True)
-    subprocess.run([str(binary)], check=True)
-print("PASS: HDD exploit installer uses the hdd0 icon and appears only on eligible ROM versions")
+    for options in ([], ["-DETH"], ["-DETH", "-DWLE_NATIVE_HTTPS"],
+                    ["-DETH", "-DWLE_NATIVE_HTTPS", "-DNO_IOP_RESET"]):
+        subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
+                        *options, str(source), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+print("PASS: Tools menu and TOOLS folder share HDD installer and update visibility across ROM versions and builds")

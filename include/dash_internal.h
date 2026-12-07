@@ -855,7 +855,7 @@ int dashModalIp(const char *title, const char *help, char *ip_str, int size);
 enum {
 	DASH_PICK_FILE = 0,
 	DASH_PICK_FOLDER,
-	DASH_PICK_LAUNCH /* ELF files plus the built-in MISC commands */
+	DASH_PICK_LAUNCH /* ELF files plus the built-in Tools commands */
 };
 /* An empty path selects the embedded HTTPS CA bundle. */
 void dashHttpsCaPath(char *path, int path_size);
@@ -994,6 +994,7 @@ float dashSectionAnim(void); /* 0..1 section-transition clock */
 #define DASH_LAUNCH_PENDING_ARGS 2
 void dashLaunchApp(DashApp *app, int with_args_prompt);
 void dashRunMisc(const char *misc_path);
+void dashRunConfiguredCommand(const char *path);
 /* Native HDD Manager (dash_hdd.c) */
 void dashHddManager(void);
 void dashHddExploitInstaller(void);

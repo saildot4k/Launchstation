@@ -2383,7 +2383,7 @@ static void poweroffHandler(int i)
 
 	/*
 	 * poweroff.irx runs this from its callback thread. Do not draw, set up
-	 * modules, or otherwise touch UI state here; MISC/PS2PowerOff does that
+	 * modules or otherwise touch UI state here. The Power off command does that
 	 * before entering this same shutdown routine.
 	 */
 	closeAllAndPoweroff();

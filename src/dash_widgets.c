@@ -922,8 +922,8 @@ static void pickListDone(void *arg)
 	free(j);
 }
 
-static void pickMiscList(void);
-static int pickIsMisc(const char *dir);
+static void pickToolsList(void);
+static int pickIsToolsDir(const char *dir);
 
 static void pickStartDone(const char *mount, int ok, void *user)
 {
@@ -957,14 +957,13 @@ static void pickOpen(const char *dir)
 			d->icon = DI_TOOLS;
 			d->state = DASH_DEV_READY;
 			dashStrCopy(d->name, "Built-in commands", sizeof(d->name));
-			dashStrCopy(d->browse, setting->Misc, sizeof(d->browse));
-			dashStrCopy(d->status, "MISC", sizeof(d->status));
+			dashStrCopy(d->browse, DASH_TOOLS_DIR, sizeof(d->browse));
 		}
 		pk.loading = 0;
 		return;
 	}
-	if (pickIsMisc(dir)) {
-		pickMiscList();
+	if (pickIsToolsDir(dir)) {
+		pickToolsList();
 		pk.loading = 0;
 		return;
 	}
@@ -1011,35 +1010,19 @@ static void pickOpen(const char *dir)
 	}
 }
 
-/* MISC commands (launch-key targets), in the classic MISC folder order */
-static void pickMiscList(void)
+static void pickToolsList(void)
 {
-	const char *cmds[] = {setting->Misc_PS2Disc, setting->Misc_FileBrowser, setting->Misc_PS2Browser,
-	                      setting->Misc_PS2Net, setting->Misc_PS2PowerOff, setting->Misc_HddManager,
-	                      setting->Misc_TextEditor, setting->Misc_Configure, setting->Misc_ShowFont,
-	                      setting->Misc_Debug_Info, setting->Misc_About_uLE, setting->Misc_Show_Build_Info,
-	                      setting->Misc_OSDSYS, setting->Misc_Exploit_Installer, setting->Misc_Reboot_IOP};
-	int misc_len = strlen(setting->Misc);
-	unsigned int i;
-
+	const char *name;
 	pk.n = 0;
-	for (i = 0; i < sizeof(cmds) / sizeof(cmds[0]) && pk.n < PICK_MAX; i++) {
-		if (strncmp(cmds[i], setting->Misc, misc_len) || cmds[i][misc_len] == '\0')
-			continue;
-		dashStrCopy(pk.entries[pk.n].name, cmds[i] + misc_len, MAX_NAME);
-		pk.entries[pk.n].dir = 0;
-		pk.n++;
-	}
-	if (pk.n < PICK_MAX) {
-		dashStrCopy(pk.entries[pk.n].name, DashMiscCommandName(), MAX_NAME);
-		pk.entries[pk.n].dir = 0;
-		pk.n++;
+	for (unsigned i = 0; pk.n < PICK_MAX && (name = DashToolName(i)) != NULL; i++) {
+		dashStrCopy(pk.entries[pk.n].name, name, MAX_NAME);
+		pk.entries[pk.n++].dir = 0;
 	}
 }
 
-static int pickIsMisc(const char *dir)
+static int pickIsToolsDir(const char *dir)
 {
-	return pk.mode == DASH_PICK_LAUNCH && setting->Misc[0] && !strcmp(dir, setting->Misc);
+	return pk.mode == DASH_PICK_LAUNCH && !strcmp(dir, DASH_TOOLS_DIR);
 }
 
 /* parent of "mc0:/APPS/FOO/" is "mc0:/APPS/"; of "mc0:/" the device list */
@@ -1048,7 +1031,7 @@ static void pickParent(char *dir, int size)
 	int len = strlen(dir);
 	char *colon = strchr(dir, ':');
 
-	if (pickIsMisc(dir)) {
+	if (pickIsToolsDir(dir)) {
 		dir[0] = '\0';
 		return;
 	}
@@ -1112,8 +1095,9 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 	pk.mode = mode;
 	pk.ext = ext;
 	pk.folder_filter = folder_filter;
-	pickOpen((start_dir != NULL && strchr(start_dir, ':') != NULL &&
-	          (!strncmp(start_dir, "mc0:", 4) || !strncmp(start_dir, "mc1:", 4) || dashDevicePathReady(start_dir))) ? start_dir : "");
+	pickOpen((start_dir != NULL &&
+	          (pickIsToolsDir(start_dir) || (strchr(start_dir, ':') != NULL &&
+	           (!strncmp(start_dir, "mc0:", 4) || !strncmp(start_dir, "mc1:", 4) || dashDevicePathReady(start_dir))))) ? start_dir : "");
 	dashInputFlush();
 
 	while (1) {
@@ -1211,7 +1195,7 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 		 * moves); elsewhere it jumps to that folder */
 		if ((in.pressed & DASH_IN_R3) && !pk.starting) {
 			int ent = (pk.dir[0] && !pk.loading) ? sel - first_entry : -1;
-			if (!multiple && mode != DASH_PICK_FOLDER && ent >= 0 && ent < pk.n && !pk.entries[ent].dir && !pickIsMisc(pk.dir)) {
+			if (!multiple && mode != DASH_PICK_FOLDER && ent >= 0 && ent < pk.n && !pk.entries[ent].dir && !pickIsToolsDir(pk.dir)) {
 				dashSoundPlay(DASH_SND_CONFIRM);
 				snprintf(out, out_size, "uLE:/%s", pk.entries[ent].name);
 				result = 1;
@@ -1326,8 +1310,8 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 					label = "Up one level";
 				} else {
 					PickEntry *e = &pk.entries[i - first_entry];
-					icon = e->dir ? DI_FOLDER : pickIsMisc(pk.dir) ? DI_TOOLS : (genCmpFileExt(e->name, "PNG") || genCmpFileExt(e->name, "JPG") || genCmpFileExt(e->name, "JPEG")) ? DI_IMAGE : genCmpFileExt(e->name, "ELF") ? DI_APP : DI_FILE;
-					label = getMiscEntryDisplayName(pk.dir, e->name);
+					icon = e->dir ? DI_FOLDER : pickIsToolsDir(pk.dir) ? DI_TOOLS : (genCmpFileExt(e->name, "PNG") || genCmpFileExt(e->name, "JPG") || genCmpFileExt(e->name, "JPEG")) ? DI_IMAGE : genCmpFileExt(e->name, "ELF") ? DI_APP : DI_FILE;
+					label = e->name;
 					if (multiple && !e->dir) {
 						char path[MAX_PATH];
 						if (snprintf(path, sizeof(path), "%s%s", pk.dir, e->name) < (int)sizeof(path) && pickSelectionIndex(path) >= 0) {

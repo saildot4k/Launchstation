@@ -1,6 +1,7 @@
 """Exercise production section routing with Files as a first-class tab."""
 from source_groups import component_source
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,9 @@ tools = (root / "src/dash_tools.c").read_text()
 apps = (root / "src/dash_apps.c").read_text()
 settings = component_source('src/dash_settings.c')
 widgets = (root / "src/dash_widgets.c").read_text()
+filer = (root / "src/filer.c").read_text()
+tool_paths = "\n".join(line for line in (root / "include/dash.h").read_text().splitlines()
+                       if line.startswith("#define DASH_TOOLS_"))
 
 assert "DASH_SEC_APPS" not in main[main.index("static const int visible_sections[]"):main.index("#define DASH_VISIBLE_SEC_COUNT")]
 assert 'showMiscCommands' not in tools
@@ -39,7 +43,7 @@ def function(source,signature):
 # definition so these assertions inspect the picker, not the callback's body.
 pick_open = function(widgets, 'static void pickOpen(const char *dir)\n{')
 assert 'if (pk.mode == DASH_PICK_LAUNCH)' in pick_open
-assert 'dashStrCopy(d->browse, setting->Misc,' in pick_open
+assert 'dashStrCopy(d->browse, DASH_TOOLS_DIR,' in pick_open
 assert 'DASH_PICK_LAUNCH, "ELF"' in function(settings, 'static void editLaunchKey(')
 assert 'S_LK_0 + SETTING_LK_AUTO, "Automatic start target"' in settings
 
@@ -51,6 +55,8 @@ code=String = r'''
 #include <string.h>
 #include <strings.h>
 #define stricmp strcasecmp
+#define ETH
+#define WLE_NATIVE_HTTPS
 typedef struct { void (*enter)(void); } DashScreen;
 enum { DASH_SEC_HOME=0, DASH_SEC_APPS, DASH_SEC_FILES, DASH_SEC_DEVICES,
        DASH_SEC_TOOLS, DASH_SEC_SETTINGS, DASH_SEC_COUNT };
@@ -74,14 +80,14 @@ for fn in ("int dashVisibleSectionCount(void)","int dashVisibleSectionAt(int ind
            "void dashSwitchSection(int s)"):
     code+=function(main,fn)
 code += r'''
-typedef struct { char Misc[64],Misc_PS2Disc[64],Misc_FileBrowser[64],Misc_PS2Browser[64],Misc_PS2Net[64],Misc_PS2PowerOff[64],Misc_HddManager[64],Misc_TextEditor[64],Misc_Configure[64],Misc_ShowFont[64],Misc_Debug_Info[64],Misc_About_uLE[64],Misc_Show_Build_Info[64],Misc_OSDSYS[64],Misc_Exploit_Installer[64],Misc_Reboot_IOP[64]; } SETTING;
+typedef struct { char Misc_PS2Disc[64],Misc_FileBrowser[64],Misc_PS2Browser[64],Misc_PS2Net[64],Misc_PS2PowerOff[64],Misc_HddManager[64],Misc_TextEditor[64],Misc_Configure[64],Misc_ShowFont[64],Misc_Debug_Info[64],Misc_About_uLE[64],Misc_Show_Build_Info[64],Misc_OSDSYS[64],Misc_Exploit_Installer[64],Misc_Reboot_IOP[64]; } SETTING;
 static SETTING config,*setting=&config;
 static int dash_active=1,modal_opens,tab_opens,ripper_opens;
 static int native_called=-1,misc_runs;
 static char last_misc[64];
 static const char *command_paths[15];
 static void nativeTool(int id) { native_called=id; }
-static void dashFileBrowserTabOpen(const char *path) {assert(path && *path);tab_opens++;}
+static void dashFileBrowserTabOpen(const char *path) {if(path && *path)tab_opens++;}
 void dashOpenBrowser(const char *path) {(void)path;modal_opens++;}
 static int dashOpenTextEditor(const char *path) {(void)path;nativeTool(6);return 0;}
 static void dashHddManager(void) { nativeTool(5); }
@@ -95,7 +101,6 @@ static void runMiscCommand(const char *path) {
 }
 static void initMisc(const char *prefix) {
     char *paths[]={setting->Misc_PS2Disc,setting->Misc_FileBrowser,setting->Misc_PS2Browser,setting->Misc_PS2Net,setting->Misc_PS2PowerOff,setting->Misc_HddManager,setting->Misc_TextEditor,setting->Misc_Configure,setting->Misc_ShowFont,setting->Misc_Debug_Info,setting->Misc_About_uLE,setting->Misc_Show_Build_Info,setting->Misc_OSDSYS,setting->Misc_Exploit_Installer,setting->Misc_Reboot_IOP};
-    snprintf(setting->Misc,sizeof(setting->Misc),"%s",prefix);
     for(int i=0;i<15;i++) {
         snprintf(paths[i],64,"%sCommand%d",prefix,i);command_paths[i]=paths[i];
     }
@@ -104,29 +109,46 @@ static int dashModalConfirm(const char *t,const char *b,const char *a,int d) {
  (void)t;(void)b;(void)a;(void)d;return 1;
 }
 static void dashCdvdRipper(void) { ripper_opens++; }
-static void dashToolsUsbUnitDiagnostics(void) {}
-static void dashToolsCheckUpdates(void) {}
-static int hdd_exploit_available, hdd_exploit_opens;
-static int hddExploitAvailable(void) { return hdd_exploit_available; }
+static int usb_diagnostics_opens, update_opens, hdd_exploit_opens, warnings;
+static int console_is_PSX;
+static char ROMVER_data[16] = "0200AC";
+static void dashToolsUsbUnitDiagnostics(void) { usb_diagnostics_opens++; }
+static void dashToolsCheckUpdates(void) { update_opens++; }
 static void dashHddExploitInstaller(void) { hdd_exploit_opens++; }
+enum { DASH_TOAST_WARN };
+static void dashToast(int type,const char *message) {
+    assert(type==DASH_TOAST_WARN && *message);
+    warnings++;
+}
+static void dashRunConfiguredCommand(const char *path);
 '''
-misc_macro = tools.index("#define MISC(field)")
-code += tools[tools.index("enum ToolAction {"):tools.index("\n", misc_macro)] + "\n"
+tool_table = tools[tools.index("enum ToolAction {"):tools.index("static Tool tools[")]
+icons = sorted(set(re.findall(r"\bDI_[A-Z_]+\b", tool_table)))
+code += tool_paths + "\nenum {" + ", ".join(icons) + "};\n" + tool_table
 code += function(main,"int DashOpenSettings(")
 code += function(main,"void dashNavigateFilesTab(")
+for name in ("static int hddExploitAvailable", "static int toolAvailable", "const char *DashToolName",
+             "static void runTool", "static const Tool *findToolPath", "int DashIsToolPath",
+             "int DashRunToolPath"):
+    code += function(tools, name + "(")
+code += function(main,"void dashRunConfiguredCommand(")
 code += function(main,"void dashRunMisc(")
-code += function((root / "src/lang.c").read_text(),"const char *getMiscEntryDisplayName(")
-code += function(tools,"static void runTool(")
 code += r'''
 #define PICK_MAX 32
 #define MAX_NAME 64
 enum { DASH_PICK_FILE, DASH_PICK_FOLDER, DASH_PICK_LAUNCH };
 static struct { int mode,n;struct {char name[MAX_NAME];int dir;} entries[PICK_MAX]; } pk;
 static void dashStrCopy(char *out,const char *in,int n) { snprintf(out,n,"%s",in); }
+typedef struct { char name[MAX_NAME],title[MAX_NAME]; struct { int AttrFile; } stats; } FILEINFO;
+enum { sceMcFileAttrSubdir=1,sceMcFileAttrFile=2 };
+enum { NON_CNF, LK_ELF_CNF, USBD_IRX_CNF };
 '''
-code += function(main,"const char *DashMiscCommandName(")
-code += function(widgets,"static void pickMiscList(void)\n{")
-code += function(widgets,"static int pickIsMisc(const char *dir)\n{")
+
+code += function(widgets,"static void pickToolsList(void)\n{")
+code += function(widgets,"static int pickIsToolsDir(const char *dir)\n{")
+classic_listing = function(filer, "if (cnfmode == LK_ELF_CNF && !strcmp(path, DASH_TOOLS_DIR)) {")
+code += "static int classicToolsList(const char *path, FILEINFO *files, int cnfmode) { int i, nfiles=0;\n"
+code += classic_listing + "return nfiles; }\n"
 code+=r'''
 int main(void) {
     assert(dashVisibleSectionCount()==4);
@@ -185,11 +207,11 @@ int main(void) {
     assert(ripper_opens == 1 && section == DASH_SEC_TOOLS && enter_count == before);
     Tool hdd_installer = {.action = TA_HDD_EXPLOIT};
     runTool(&hdd_installer);
-    assert(hdd_exploit_opens == 0);
-    hdd_exploit_available = 1;
+    assert(hdd_exploit_opens == 0 && warnings == 1);
+    strcpy(ROMVER_data, "0190AC");
     runTool(&hdd_installer);
     assert(hdd_exploit_opens == 1 && section == DASH_SEC_TOOLS && enter_count == before);
-    initMisc("MISC/");
+    initMisc(DASH_TOOLS_DIR);
     /* Removing the Tools popup leaves built-in command dispatch intact. */
     for(int choice=0;choice<15;choice++) {
         dashSwitchSection(DASH_SEC_TOOLS);before=enter_count;
@@ -212,26 +234,56 @@ int main(void) {
     leave_ok=0;dashRunMisc(command_paths[7]);
     assert(section==DASH_SEC_TOOLS && enter_count==before);
     leave_ok=1;
-    /* The independent popup target picker retains MISC/ and all commands,
-     * including Dashboard, with configured/localized prefixes. */
-    const char *prefixes[]={"MISC/","Divers/"};
-    for(int prefix=0;prefix<2;prefix++) {
-        initMisc(prefixes[prefix]);pk.mode=DASH_PICK_LAUNCH;pickMiscList();
-        assert(pk.n==16 && pickIsMisc(setting->Misc));
-        for(int i=0;i<15;i++) {
-            assert(!pk.entries[i].dir);
-            assert(!strcmp(pk.entries[i].name,command_paths[i]+strlen(setting->Misc)));
-        }
-        assert(!strcmp(pk.entries[15].name,"Dashboard") && !pk.entries[15].dir);
-        assert(!strcmp(getMiscEntryDisplayName(setting->Misc,pk.entries[3].name),"FTP Server"));
-        pk.mode=DASH_PICK_FILE;assert(!pickIsMisc(setting->Misc));
-        pk.mode=DASH_PICK_FOLDER;assert(!pickIsMisc(setting->Misc));
+    const char *expected[] = {
+        "File Browser", "Text Editor", "Start disc", "CDVD Ripper", "USB unit diagnostics",
+        "HDD Manager", "Memory card exploit installer", "HDD exploit installer",
+        "PS2 system browser", "OSDSYS", "FTP Server", "System information",
+        "Build information", "Font viewer", "About Launchstation", "Check for updates",
+        "Reboot IOP", "Power off"
+    };
+    FILEINFO classic[PICK_MAX];
+    unsigned length=sizeof(expected)/sizeof(expected[0]);
+    for(int eligible=0;eligible<2;eligible++) {
+        strcpy(ROMVER_data,eligible?"0190AC":"0180JC");
         pk.mode=DASH_PICK_LAUNCH;
-        strcpy(setting->Misc_PS2Net,"usb0:/custom.elf");pickMiscList();
-        assert(pk.n==15); /* external paths are not synthetic MISC entries */
+        pickToolsList();
+        assert(pickIsToolsDir(DASH_TOOLS_DIR) && !pickIsToolsDir("MISC/"));
+        assert((unsigned)pk.n==length-!eligible);
+        assert(classicToolsList(DASH_TOOLS_DIR,classic,NON_CNF)==0);
+        assert(classicToolsList(DASH_TOOLS_DIR,classic,USBD_IRX_CNF)==0);
+        assert(classicToolsList(DASH_TOOLS_DIR,classic,LK_ELF_CNF)==pk.n+1);
+        assert(!strcmp(classic[0].name,"..") && classic[0].stats.AttrFile==sceMcFileAttrSubdir);
+        int row=0;
+        for(unsigned i=0;i<length;i++) {
+            if (!eligible && !strcmp(expected[i],"HDD exploit installer")) continue;
+            assert(!pk.entries[row].dir && !strcmp(pk.entries[row].name,expected[i]));
+            assert(classic[row+1].stats.AttrFile==sceMcFileAttrFile);
+            assert(!strcmp(classic[row+1].name,expected[i]));
+            row++;
+        }
     }
-    initMisc("Divers/");dashRunMisc(command_paths[7]);assert(section==DASH_SEC_SETTINGS);
-    puts("PASS: unified tabs, direct built-in commands, CDVD Ripper and leave guards; MISC remains in launch/automatic-start target pickers");
+    pk.mode=DASH_PICK_FILE;assert(!pickIsToolsDir(DASH_TOOLS_DIR));
+    pk.mode=DASH_PICK_FOLDER;assert(!pickIsToolsDir(DASH_TOOLS_DIR));
+
+    assert(!DashIsToolPath("MISC/CDVD Ripper") && !DashRunToolPath("MISC/CDVD Ripper"));
+    assert(!DashIsToolPath("usb0:/CDVD Ripper") && !DashIsToolPath("TOOLS2/CDVD Ripper"));
+    assert(!DashIsToolPath(DASH_TOOLS_DIR "ESSENTIALS"));
+    strcpy(ROMVER_data,"0180JC");
+    assert(DashIsToolPath(DASH_TOOLS_DIR "HDD exploit installer"));
+    dashRunMisc(DASH_TOOLS_DIR "HDD exploit installer");
+    assert(hdd_exploit_opens==1 && warnings==2);
+    strcpy(ROMVER_data,"0190AC");
+    dashRunMisc(DASH_TOOLS_DIR "HDD exploit installer");
+    dashRunMisc(DASH_TOOLS_DIR "CDVD Ripper");
+    dashRunMisc(DASH_TOOLS_DIR "USB unit diagnostics");
+    dashRunMisc(DASH_TOOLS_DIR "Check for updates");
+    assert(hdd_exploit_opens==2 && ripper_opens==2 && usb_diagnostics_opens==1 && update_opens==1);
+    strcpy(setting->Misc_OSDSYS,DASH_TOOLS_DIR "OSDSYS");
+    misc_runs=0;
+    dashRunMisc(DASH_TOOLS_DIR "OSDSYS");
+    assert(misc_runs==1 && !strcmp(last_misc,setting->Misc_OSDSYS));
+    assert(DashRunToolPath(DASH_TOOLS_DIR "HDD Manager") && native_called==5);
+    puts("PASS: unified tabs and ordered TOOLS commands in launch-target pickers");
 }
 '''
 compiler=shutil.which("gcc") or shutil.which("clang")

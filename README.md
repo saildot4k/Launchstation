@@ -385,7 +385,7 @@ MG_CHALLENGE_IV=11569b681f98ebe5c9fab2cf670ee97e380a94ee9d85e69d99aa32d6ab2471b7
 - [Rolling releases and update/rollback policy](docs/wiki/Releases-and-Recovery.md)
 - [Full external project and third-party license inventory](docs/THIRD_PARTY_CREDITS.md)
 
-The four current dashboard tabs are **Home, Files, Tools, Settings**. The Applications library is nested under Home; Files is the persistent native browser; the MISC command folder is under Tools. This documentation is authored on `master` and generated to `gh-pages` by CI.
+The four current dashboard tabs are **Home, Files, Tools, Settings**. The Applications library is nested under Home; Files is the persistent native browser. The launch-target pickers list built-in commands in `TOOLS/`, in Tools menu order. This documentation is authored on `master` and generated to `gh-pages` by CI.
 
 ## Credits & Acknowledgments
 

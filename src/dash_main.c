@@ -41,7 +41,7 @@ static char boot_auto_title[DASH_TITLE_MAX];
 static int startup_audio_pending, startup_audio_ready;
 
 /* Drivers and samples are prepared before the GUI accepts input. The selected
- * screen (including a modal MISC tool) must be visible before music playback.
+ * screen (including a modal tool) must be visible before music playback.
  * Present calls this only between frames; cooperative audio waits can present
  * again, so consume the request first. */
 void dashStartupAudioAfterPresent(void)
@@ -177,11 +177,6 @@ int DashOpenSettings(void)
 		return 0;
 	dashSwitchSection(DASH_SEC_SETTINGS);
 	return 1;
-}
-
-const char *DashMiscCommandName(void)
-{
-	return "Dashboard";
 }
 
 int DashIsEnabled(void)
@@ -340,7 +335,7 @@ static void showActionMessage(void)
 	}
 }
 
-/* The MISC commands without a screen of their own (start disc, OSDSYS, PS2
+/* The built-in commands without a screen of their own (start disc, OSDSYS, PS2
  * browser, network, power off, reboot IOP...) run behind the loading
  * overlay; the ones that leave wLaunchELF hand the screen to the loader. */
 static void runMiscCommand(const char *misc_path)
@@ -362,7 +357,7 @@ static void runMiscCommand(const char *misc_path)
 	else if (!stricmp(misc_path, setting->Misc_Reboot_IOP))
 		title = "Rebooting the IOP";
 	else if (!stricmp(misc_path, setting->Misc_Configure) || !stricmp(misc_path, setting->Misc_Exploit_Installer))
-		return; /* handled natively by dashRunMisc() */
+		return; /* handled natively by dashRunConfiguredCommand() */
 
 	dashStrCopy(path, misc_path, sizeof(path));
 	/* saves, scans and driver work finish first: the command may reboot
@@ -399,7 +394,7 @@ static void runMiscCommand(const char *misc_path)
 	showActionMessage();
 }
 
-void dashRunMisc(const char *misc_path)
+void dashRunConfiguredCommand(const char *misc_path)
 {
 	if (misc_path == NULL || misc_path[0] == '\0')
 		return;
@@ -443,6 +438,12 @@ void dashRunMisc(const char *misc_path)
 		return;
 	}
 	runMiscCommand(misc_path);
+}
+
+void dashRunMisc(const char *path)
+{
+	if (path != NULL && !DashRunToolPath(path))
+		dashRunConfiguredCommand(path);
 }
 
 void dashOpenBrowser(const char *start_dir)
@@ -805,7 +806,7 @@ static void runLaunchKey(int lk)
 			dashStrCopy(a->title, setting->LK_Title[lk], sizeof(a->title));
 		dashLaunchApp(a, 0);
 	} else {
-		/* Native MISC tools can remain in a modal loop. Let their first
+		/* Native tools can remain in a modal loop. Let their first
 		 * presented screen start audio; runMiscCommand guards handoffs. */
 		startup_audio_ready = 1;
 		dashRunMisc(setting->LK_Path[lk]);

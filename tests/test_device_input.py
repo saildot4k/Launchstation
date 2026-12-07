@@ -418,13 +418,11 @@ devcode += library_icon
 # Compile the browser's real root-list assembly to catch duplicate VMCs and capacity loss.
 browser = read("src/dash_browser.c")
 a = browser.index('		fb.ndevs = dashDevicesList(')
-b = browser.index('\n\tif (isMisc(dir))', a)
+b = browser.index('\n\t/* drivers and the HDD partition list', a)
 root_body = browser[a:b].rstrip()
 assert root_body.endswith('}')
 devcode += r"""
 static struct { DashDevice devs[DASH_MAX_DEVICES];char dir[1];int n,ndevs,loading,sel,top;float sel_anim; } fb;
-static struct { char Misc[24]; } cfg,*setting=&cfg;
-static int fb_tab_active;
 """
 devcode += "static float dashGfxViewportHeight(void) { return 448.0f; }\n"
 for macro in ("DASH_FOOTER_INSET", "DASH_FOOTER_Y", "DASH_PANE_B", "DASH_PANE_STATUS_H", "DASH_LIST_ROW_H"):
@@ -622,18 +620,18 @@ int main(void) {
     assert(reset_generation==host_gen+1 && (resident&S_HOST) && !(resident&S_UDPFS));
     before_loads=loads;dashDevicesStartForPath("host:/APPS/");assert(loads==before_loads);
     resident=media=0;reset_generation++;probe("host:");assert(!result);
-    /* Every supported root fits, including ten USB units, both VMCs and MISC. */
+    /* Every supported storage root fits, including ten USB units and both VMCs. */
     usb_loaded=usb_snapshot_valid=1;usb_mask=0x3ff;cf_eligible=boot_show_all_devices=1;
-    vmcMounted[0]=vmcMounted[1]=1;strcpy(setting->Misc,"MISC/");
+    vmcMounted[0]=vmcMounted[1]=1;
     before=opens;before_loads=loads;
-    for(int tab=0;tab<2;tab++) {
-        fb_tab_active=tab;openRoot("vmc1:/");
-        assert(fb.ndevs==28-tab && fb.ndevs<DASH_MAX_DEVICES);
-        assert(!strcmp(fb.devs[fb.sel].browse,"vmc1:/"));
-        assert(fb.sel>=fb.top && fb.sel<fb.top+FB_ROWS && fb.sel_anim==(float)fb.sel);
-        for(int i=0;i<fb.ndevs;i++) for(int j=i+1;j<fb.ndevs;j++)
-            assert(strcmp(fb.devs[i].browse,fb.devs[j].browse));
-    }
+    openRoot("vmc1:/");
+    assert(fb.ndevs==27 && fb.ndevs<DASH_MAX_DEVICES);
+    assert(!strcmp(fb.devs[fb.sel].browse,"vmc1:/"));
+    assert(fb.sel>=fb.top && fb.sel<fb.top+FB_ROWS && fb.sel_anim==(float)fb.sel);
+    for(int i=0;i<fb.ndevs;i++) for(int j=i+1;j<fb.ndevs;j++)
+        assert(strcmp(fb.devs[i].browse,fb.devs[j].browse));
+    for(int i=0;i<fb.ndevs;i++)
+        assert(strcmp(fb.devs[i].browse,"TOOLS/"));
     assert(opens==before && loads==before_loads);
     puts("PASS: both HDD units probe independently; every root fits without duplicate VMCs or enumeration IO");
     /* Configured-folder menus and root pickers must use the same artwork

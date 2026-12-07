@@ -83,6 +83,6 @@ int IsSupportedFileType(char *path)
 		return 0;
 	}
 
-	//No ':', hence no device name in path, which means it is a special action (e.g. MISC/*).
+	//No ':', hence no device name in path, which means it is a special action (e.g. TOOLS/*).
 	return 1;
 }

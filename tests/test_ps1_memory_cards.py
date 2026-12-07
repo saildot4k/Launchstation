@@ -54,7 +54,8 @@ code = '#include "' + str(root / 'src/filer_menu.c') + '"\n' + r'''
 #define FALSE 0
 typedef struct {unsigned AttrFile,FileSizeByte;char EntryName[32];} sceMcTblGetDir;
 typedef struct {char name[256];sceMcTblGetDir stats;} FILEINFO;
-static struct {uint64_t color[4];char Misc[MAX_PATH];} settings={.Misc="MISC:/"},*setting=&settings;
+#define DASH_TOOLS_DIR "TOOLS/"
+static struct {uint64_t color[4];} settings,*setting=&settings;
 static int mctype_PSx,time_valid,size_valid,types[2]={1,1},handshake_result;
 static int selected_port,dir_start_result,dir_result=2,sync_return=1,dir_calls,limit;
 static sceMcTblGetDir entries[4];
@@ -156,7 +157,7 @@ static FILEINFO *singleSaveTarget(void){return NULL;}
 static int fullPath(const FILEINFO *f,char *out,int size){return snprintf(out,size,"%s%s",fb.dir,f->name)<size;}
 static int LaunchArgsPending(void){return 0;}
 '''
-code += function(dash,'static int isDir(')+function(dash,'static int isMisc(')
+code += function(dash,'static int isDir(')
 code += native_menu.replace('static void actionsMenu(void)','static int argsActionVisible(void)',1)
 code += r'''
  (void)ids;(void)r;(void)archive_kind;
@@ -275,7 +276,7 @@ int main(void){
   assert(cursor_y==date_y&&date_y==64+FONT_HEIGHT/2+(TIMEMANIP_CUSTOM-hidden)*FONT_HEIGHT);
  }
  /* Native Options hide the row for directories, unsupported files, no cursor
-  * target and device/MISC roots. All supported text suffixes work in any case. */
+  * target and the device root. All supported text suffixes work in any case. */
  const char *text_suffixes[]={"txt","cht","cfg","ini","cnf","pbt","js","lua","xml","toml","yaml","yml","arg"};
  strcpy(fb.dir,"usb0:/");fb.n=1;fb.sel=0;
  for(unsigned ext=0;ext<sizeof(text_suffixes)/sizeof(text_suffixes[0]);ext++)for(int upper=0;upper<2;upper++){
@@ -289,7 +290,7 @@ int main(void){
  }
  strcpy(fb.files[0].name,"folder.txt");fb.files[0].stats.AttrFile=sceMcFileAttrSubdir;assert(!argsActionVisible());
  fb.files[0].stats.AttrFile=0;fb.n=0;assert(!argsActionVisible());fb.n=1;
- fb.dir[0]=0;assert(!argsActionVisible());strcpy(fb.dir,"MISC:/");assert(!argsActionVisible());
+ fb.dir[0]=0;assert(!argsActionVisible());
  strcpy(fb.dir,"mc0:/");fb.card_type=1;assert(!argsActionVisible());
  strcpy(fb.dir,"cf0:/");fb.card_type=0;assert(argsActionVisible()==1);
  cf_online=0;assert(!argsActionVisible());cf_online=1;

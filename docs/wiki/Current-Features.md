@@ -11,9 +11,8 @@ This guide reflects the four visible tabs implemented in `src/dash_main.c` and t
 
 **Navigation:** L1/R1 switches tabs. SELECT changes Grid/List/Carousel in Home's Applications library. The separate Apps and Devices internal screen constants are compatibility details, not extra visible top-level tabs.
 
-**Built-in command targets:** the automatic-start and launch-key popup file
-browsers retain `MISC/`. Tools exposes individual commands without a duplicate
-MISC command menu.
+**Built-in command targets:** `TOOLS/` in the automatic-start and launch-key
+pickers follows the Tools menu order.
 
 ## Upstream wLaunchELF_R3Z integration (October 15, 2026)
 

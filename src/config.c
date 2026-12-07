@@ -3,6 +3,7 @@
 //---------------------------------------------------------------------------
 #include "launchelf.h"
 #include "config_private.h"
+#include "dash.h"
 #include "gui_colors.h"
 #include "init.h"
 #include <stdbool.h>
@@ -488,9 +489,8 @@ char *configBuildSaveText(int *out_size)
 		}
 	}  //ends for
 
-	i = strlen(setting->Misc);
+	i = sizeof(DASH_TOOLS_DIR) - 1;
 	sprintf(tmp + CNF_size,
-	        "Misc = %s\r\n"
 	        "Misc_PS2Disc = %s\r\n"
 	        "Misc_FileBrowser = %s\r\n"
 	        "Misc_PS2Browser = %s\r\n"
@@ -507,7 +507,6 @@ char *configBuildSaveText(int *out_size)
 	        "Misc_OSDSYS = %s\r\n"
 	        "Misc_Reboot_IOP = %s\r\n"
 	        "%n",  // %n causes NO output, but only a measurement
-	        setting->Misc,
 	        setting->Misc_PS2Disc + i,
 	        setting->Misc_FileBrowser + i,
 	        setting->Misc_PS2Browser + i,
@@ -713,22 +712,21 @@ void initConfig(void)
 		free(setting);
 	setting = (SETTING *)malloc(sizeof(SETTING));
 
-	sprintf(setting->Misc, "%s/", LNG_DEF(MISC));
-	sprintf(setting->Misc_PS2Disc, "%s/%s", LNG_DEF(MISC), LNG_DEF(PS2Disc));
-	sprintf(setting->Misc_FileBrowser, "%s/%s", LNG_DEF(MISC), LNG_DEF(FileBrowser));
-	sprintf(setting->Misc_PS2Browser, "%s/%s", LNG_DEF(MISC), LNG_DEF(PS2Browser));
-	sprintf(setting->Misc_PS2Net, "%s/%s", LNG_DEF(MISC), LNG_DEF(PS2Net));
-	sprintf(setting->Misc_PS2PowerOff, "%s/%s", LNG_DEF(MISC), LNG_DEF(PS2PowerOff));
-	sprintf(setting->Misc_HddManager, "%s/%s", LNG_DEF(MISC), LNG_DEF(HddManager));
-	sprintf(setting->Misc_Exploit_Installer, "%s/%s", LNG_DEF(MISC), LNG_DEF(Exploit_Installer));
-	sprintf(setting->Misc_TextEditor, "%s/%s", LNG_DEF(MISC), LNG_DEF(TextEditor));
-	sprintf(setting->Misc_Configure, "%s/%s", LNG_DEF(MISC), LNG_DEF(Configure));
-	sprintf(setting->Misc_ShowFont, "%s/%s", LNG_DEF(MISC), LNG_DEF(ShowFont));
-	sprintf(setting->Misc_Debug_Info, "%s/%s", LNG_DEF(MISC), LNG_DEF(Debug_Info));
-	sprintf(setting->Misc_About_uLE, "%s/%s", LNG_DEF(MISC), LNG_DEF(About_uLE));
-	sprintf(setting->Misc_Show_Build_Info, "%s/%s", LNG(MISC), LNG(Build_Info));
-	sprintf(setting->Misc_OSDSYS, "%s/%s", LNG_DEF(MISC), LNG_DEF(OSDSYS));
-	sprintf(setting->Misc_Reboot_IOP, "%s/%s", LNG_DEF(MISC), LNG_DEF(Reboot_IOP));
+	sprintf(setting->Misc_PS2Disc, DASH_TOOLS_DIR "%s", LNG_DEF(PS2Disc));
+	sprintf(setting->Misc_FileBrowser, DASH_TOOLS_DIR "%s", LNG_DEF(FileBrowser));
+	sprintf(setting->Misc_PS2Browser, DASH_TOOLS_DIR "%s", LNG_DEF(PS2Browser));
+	sprintf(setting->Misc_PS2Net, DASH_TOOLS_DIR "%s", LNG_DEF(PS2Net));
+	sprintf(setting->Misc_PS2PowerOff, DASH_TOOLS_DIR "%s", LNG_DEF(PS2PowerOff));
+	sprintf(setting->Misc_HddManager, DASH_TOOLS_DIR "%s", LNG_DEF(HddManager));
+	sprintf(setting->Misc_Exploit_Installer, DASH_TOOLS_DIR "%s", LNG_DEF(Exploit_Installer));
+	sprintf(setting->Misc_TextEditor, DASH_TOOLS_DIR "%s", LNG_DEF(TextEditor));
+	sprintf(setting->Misc_Configure, DASH_TOOLS_DIR "%s", LNG_DEF(Configure));
+	sprintf(setting->Misc_ShowFont, DASH_TOOLS_DIR "%s", LNG_DEF(ShowFont));
+	sprintf(setting->Misc_Debug_Info, DASH_TOOLS_DIR "%s", LNG_DEF(Debug_Info));
+	sprintf(setting->Misc_About_uLE, DASH_TOOLS_DIR "%s", LNG_DEF(About_uLE));
+	sprintf(setting->Misc_Show_Build_Info, DASH_TOOLS_DIR "%s", LNG(Build_Info));
+	sprintf(setting->Misc_OSDSYS, DASH_TOOLS_DIR "%s", LNG_DEF(OSDSYS));
+	sprintf(setting->Misc_Reboot_IOP, DASH_TOOLS_DIR "%s", LNG_DEF(Reboot_IOP));
 
 	for (i = 0; i < SETTING_LK_COUNT; i++) {
 		setting->LK_Path[i][0] = 0;
@@ -876,41 +874,37 @@ int loadConfig(char *mainMsg, char *CNF)
 		if (i < SETTING_LK_COUNT)
 			continue;
 		//----------
-		//In the next group, the Misc device must be defined before its subprograms
-		//----------
-		else if (!strcmp(name, "Misc"))
-			sprintf(setting->Misc, "%s/", value);
-			else if (!strcmp(name, "Misc_PS2Disc"))
-				sprintf(setting->Misc_PS2Disc, "%s%s", setting->Misc, value);
+		else if (!strcmp(name, "Misc_PS2Disc"))
+			sprintf(setting->Misc_PS2Disc, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_FileBrowser"))
-				sprintf(setting->Misc_FileBrowser, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_FileBrowser, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_PS2Browser"))
-				sprintf(setting->Misc_PS2Browser, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_PS2Browser, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_PS2Net"))
-				sprintf(setting->Misc_PS2Net, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_PS2Net, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_PS2PowerOff"))
-				sprintf(setting->Misc_PS2PowerOff, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_PS2PowerOff, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_HddManager"))
-				sprintf(setting->Misc_HddManager, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_HddManager, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_TextEditor"))
-				sprintf(setting->Misc_TextEditor, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_TextEditor, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_Configure"))
-				sprintf(setting->Misc_Configure, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_Configure, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_ShowFont"))
-				sprintf(setting->Misc_ShowFont, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_ShowFont, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_Debug_Info"))
-				sprintf(setting->Misc_Debug_Info, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_Debug_Info, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_About_uLE"))
-				sprintf(setting->Misc_About_uLE, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_About_uLE, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_Show_Build_Info"))
-				sprintf(setting->Misc_Show_Build_Info, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_Show_Build_Info, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_OSDSYS"))
-				sprintf(setting->Misc_OSDSYS, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_OSDSYS, DASH_TOOLS_DIR "%s", value);
 			else if (!strcmp(name, "Misc_Exploit_Installer"))
-				sprintf(setting->Misc_Exploit_Installer, "%s%s", setting->Misc,
+				sprintf(setting->Misc_Exploit_Installer, DASH_TOOLS_DIR "%s",
 				        !strcmp(value, "Exploit Installer") ? LNG_DEF(Exploit_Installer) : value);
 			else if (!strcmp(name, "Misc_Reboot_IOP"))
-				sprintf(setting->Misc_Reboot_IOP, "%s%s", setting->Misc, value);
+				sprintf(setting->Misc_Reboot_IOP, DASH_TOOLS_DIR "%s", value);
 			//----------
 			else if (!strcmp(name, "LK_auto_Timer"))
 				setting->timeout = atoi(value);

@@ -26,7 +26,7 @@ code = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#define LNG(x) #x
+#define DASH_TOOLS_NAME "TOOLS"
 #define DASH_FS_SMALL 0.66f
 #define DASH_C_TEXT3 3
 #define DI_USB 1
@@ -108,7 +108,9 @@ int main(void) {
         row(usb,path,path,"USB Storage");
     }
     row("usb:","usb:/","usb:/","USB Storage");
-    row("","MISC/","MISC/","Built-in commands");
+    assert(!strcmp(filerRootDeviceDescription("TOOLS/"),"Built-in commands"));
+    assert(!filerRootDeviceDescription("MISC/"));
+    row("","TOOLS/","TOOLS/","Built-in commands");
     row("custom:","custom:/","custom:/","Fallback description");
     assert(!strcmp(filerRootDeviceDescription("cf:/"),"PC CARD CF"));
     assert(!strcmp(filerRootDeviceDescription("ata:/"),"exFAT HDD"));

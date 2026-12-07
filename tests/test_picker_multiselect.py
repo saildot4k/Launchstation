@@ -58,7 +58,7 @@ static float dashVisualUpdate(void){return .016f;}
 static float dashApproach(float a,float b,float c,float dt){(void)a;(void)c;(void)dt;return b;}
 static float dashAnimSpeed(void){return 1;}
 static float dashEaseOutCubic(float x){return x;}
-static int pickIsMisc(const char*p){(void)p;return 0;}
+static int pickIsToolsDir(const char*p){(void)p;return 0;}
 static void filerLaunchElfFolder(char*p,int n){snprintf(p,n,"mass:/A/");}
 static void pickStartDone(const char*p,int ok,void*arg){(void)p;(void)ok;(void)arg;}
 static int dashDevicesStart(DashDevice*d,void(*fn)(const char*,int,void*),void*arg){(void)d;(void)fn;(void)arg;return -1;}
@@ -94,7 +94,6 @@ static void pickOpen(const char*p){
 static int dashItemColor(int sel){return sel;}
 static int filerFormatUsbPathForDisplay(const char*p,char*out,int n){(void)p;(void)out;(void)n;return 0;}
 static int genCmpFileExt(const char*n,const char*ext){(void)n;(void)ext;return 0;}
-static const char *getMiscEntryDisplayName(const char*p,const char*n){(void)p;return n;}
 static float dashDrawButton(float x,float y,int icon,const char*label){(void)x;(void)y;(void)icon;(void)label;return 18;}
 static float dashTextS(float x,float y,const char*s,int size,int c){(void)y;(void)size;(void)c;return x+strlen(s)*7;}
 static float dashButtonTextY(float y,int size){(void)size;return y;}

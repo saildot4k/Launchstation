@@ -1,7 +1,7 @@
 //--------------------------------------------------------------
 //File name:   dash_hdd.c
 //Native dashboard HDD Manager. Replaces the classic hddManager() whenever
-//the dashboard runs MISC/HddManager (Tools, Devices, launch keys).
+//the dashboard runs HDD Manager (Tools, Files, launch keys).
 //
 //* The partition list is read by the background worker; PFS usage is
 //  probed while browsing. HDL titles load only when the user explicitly

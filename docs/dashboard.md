@@ -131,10 +131,9 @@ operations, browse/view/sort modes, copy/paste, VMC backup operations and
 PathPad features remain in the same browser. The directory reader keeps its
 USB/PAD serialization across all tabs (including reads started before a tab switch) and invalidates in-flight results when switching tabs.
 
-**Tools** provides individual built-in utilities. When choosing an
-**Automatic start target** or a **Launch key** under Settings > Launching,
-the popup file browser retains **MISC/** for selecting built-in commands.
-**Configure** switches to Settings, and **File Browser** switches to Files.
+**Tools** provides individual built-in utilities. The **Automatic start target**
+and **Launch key** pickers under **Settings > Launching** list those commands
+in menu order in the `TOOLS/` folder.
 
 **Tools > System > Check for updates** sits directly below **About
 Launchstation** in builds with native HTTPS support.
@@ -630,4 +629,4 @@ Video mode changes require confirmation within **10 seconds**. The shown Confirm
 
 Scrollable dashboard lists keep the selection near the middle, following the File Browser. The viewport stops at the first and last page so it never introduces empty rows. Settings, Tools, the Files device list, Applications list, HDD Manager, path picker, folder-date editor and menu popups share this behavior. Wrapping places the highlight directly on the new selection, including in short lists and when skipping headings or disabled entries. Grid views also place the viewport at the wrapped selection immediately. Ordinary adjacent movement keeps its animation. Scrollbar thumbs follow the animated viewport for row movement and page jumps. Text Editor scrollbars also glide during cursor-line and L2/R2 page navigation, keeping separate animation state for each open document.
 
-The native File Browser provides eleven rows and the path picker ten, with centered scrolling and endpoint-first Left/Right paging. A page that overshoots lands at the first/last item; the next press at that endpoint wraps. USB entries appear immediately after Memory Card Slot 2. Device rows use two left-aligned columns: the browse path on the left and the device description on the right. Examples include `mc0:/` / Memory Card Slot 1, `mmce0:/` / SD2PSX SD Card Slot 1, and `usbN:/` / USB Storage. Both APA and exFAT HDD units are listed when enabled; mounted VMCs appear once each. PSX Internal Flash uses the driver’s `xfrom0:/` path. Diagnostic status remains in device tools and opening a device reports initialization/errors. MISC/Configure opens dashboard Settings while the dashboard owns the screen; its classic configuration behavior remains available outside the dashboard.
+The native File Browser provides eleven rows and the path picker ten, with centered scrolling and endpoint-first Left/Right paging. A page that overshoots lands at the first/last item; the next press at that endpoint wraps. USB entries appear immediately after Memory Card Slot 2. Device rows use two left-aligned columns: the browse path on the left and the device description on the right. Examples include `mc0:/` / Memory Card Slot 1, `mmce0:/` / SD2PSX SD Card Slot 1, and `usbN:/` / USB Storage. Both APA and exFAT HDD units are listed when enabled; mounted VMCs appear once each. PSX Internal Flash uses the driver’s `xfrom0:/` path. Diagnostic status remains in device tools and opening a device reports initialization/errors.
