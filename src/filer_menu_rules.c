@@ -69,22 +69,17 @@ void filerMenuEnables(const char *path, const FILEINFO *file, int nmarked, int c
 		}
 	}
 
-	//identify cases where write access is illegal, and disable menu items accordingly
-	if ((!strncmp(path, "cdfs", 4))  //Writing is always illegal for CDVD drive
-#if defined(ETH) && defined(UDPFS)
-	    || ((!strncmp(path, "host", 4) || !strncmp(path, "udpfs", 5))
-#elif defined(ETH)
-	    || ((!strncmp(path, "host", 4))
-#elif defined(UDPFS)
-	    || ((!strncmp(path, "udpfs", 5))
-#endif
-#if defined(ETH) || defined(UDPFS)
-	        && ((!setting->HOSTwrite)                         //host/udpfs writing is illegal if not enabled in CNF
-	            || (host_elflist && !strcmp(path, "host:/"))  //it's also illegal in elflist.txt
-	            ))
-#endif
-				)
+	/* Writes to host and UDPFS require the user's network write setting. */
+	if (!strncmp(path, "cdfs", 4))
 		write_disabled = 1;
+#ifdef ETH
+	if (!setting->HOSTwrite && !strncmp(path, "host", 4))
+		write_disabled = 1;
+#endif
+#ifdef UDPFS
+	if (!setting->HOSTwrite && !strncmp(path, "udpfs", 5))
+		write_disabled = 1;
+#endif
 
 	if ((isHddRootPath(path) || !strcmp(path, "dvr_hdd0:/")) || path[0] == 0)  //No menu cmds in partition/device lists
 		menu_disabled = 1;

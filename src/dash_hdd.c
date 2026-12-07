@@ -1,7 +1,6 @@
 //--------------------------------------------------------------
 //File name:   dash_hdd.c
-//Native dashboard HDD Manager. Replaces the classic hddManager() whenever
-//the dashboard runs HDD Manager (Tools, Files, launch keys).
+//Dashboard HDD Manager for Tools, Files and launch keys.
 //
 //* The partition list is read by the background worker; PFS usage is
 //  probed while browsing. HDL titles load only when the user explicitly
@@ -1620,9 +1619,7 @@ static void actSystemCnf(HddPart *p)
 	if (!dashWorkerAwaitAll("Finishing up"))
 		return;
 	releaseMounts();
-	hddHeaderTextEditor = editorForHeader;
-	ret = EditHddPartitionHeaderSystemCnf(p->name);
-	hddHeaderTextEditor = TextEditor;
+	ret = EditHddPartitionHeaderSystemCnf(p->name, editorForHeader);
 	if (ret > 0)
 		dashToast(DASH_TOAST_OK, "SYSTEM.CNF updated");
 	else if (ret == 0)

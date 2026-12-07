@@ -57,8 +57,7 @@ int DashFtpServer(void)
 	LsFtpStatus status;
 	int stopping = 0, ok = 1;
 	u64 next_poll = 0;
-	/* No worker callbacks, device probes, artwork IO, remote launch commands
-	 * or ISO receiver polling run inside this screen. Rendering and controller input remain. */
+	/* Only rendering and controller input run while the FTP screen owns the session. */
 	if (!dashWorkerAwaitAll("Preparing FTP Server"))
 		return 0;
 	filerRootMcPollIdle();

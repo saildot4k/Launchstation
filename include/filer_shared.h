@@ -36,14 +36,9 @@ extern int PM_flag[MAX_RECURSE];
 extern int PM_file[MAX_RECURSE];
 
 extern unsigned char *elisaFnt;
-extern int elisa_failed;
-extern u64 freeSpace;
-extern int mcfreeSpace;
 extern int mctype_PSx;
-extern int vfreeSpace;
 extern int browser_cut;
 extern int nclipFiles;
-extern int nmarks;
 extern unsigned int clipIopResetGeneration;
 extern u64 written_size;
 extern u64 PasteTime;
@@ -64,25 +59,13 @@ static inline int fileShowTitles(void)
 {
 	return file_show == FILE_SHOW_TITLE || file_show == FILE_SHOW_TITLE_DETAILS;
 }
-static inline int fileShowDetails(void)
-{
-	return file_show == FILE_SHOW_NAME_DETAILS || file_show == FILE_SHOW_TITLE_DETAILS;
-}
-extern int file_sort;
-extern int file_sort_descending;
 extern int size_valid;
 extern int time_valid;
 
-extern char cnfmode_extU[CNFMODE_CNT][4];
-extern char cnfmode_extL[CNFMODE_CNT][4];
 extern char clipPath[MAX_PATH];
 extern char LastDir[MAX_NAME];
-extern char marks[MAX_ENTRY];
 extern FILEINFO clipFiles[MAX_ENTRY];
 
-#if defined(ETH) || defined(UDPFS)
-extern int host_elflist;
-#endif
 #ifdef UDPFS
 extern int udpfs_dir_open_failed;
 #endif

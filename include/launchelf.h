@@ -64,9 +64,6 @@
 #include <debug.h>
 #include <gsKit.h>
 #include <dmaKit.h>
-#ifdef LIBCDVD_LEGACY
-#include <cdvd_rpc.h>
-#else
 #if defined(__has_include)
 #if __has_include(<libcdvd-rpc.h>)
 #include <libcdvd-rpc.h>
@@ -76,13 +73,11 @@
 #else
 #include <cdvd_rpc.h>
 #endif
-#endif
 #include <libcdvd.h>
 #include <libkbd.h>
 #include <math.h>
 #include <usbhdfsd-common.h>
 #include "hdl_rpc.h"
-#include "cdvd_macro.h"
 #include "iop/ds34usb/ee/libds34usb.h"
 #include "iop/ds34bt/ee/libds34bt.h"
 
@@ -172,23 +167,6 @@ static inline size_t wle_strnlen(const char *s, size_t maxlen)
 #define SCECdESRDVD_1 0x16  // ESR-patched DVD, as seen with ESR driver active
 #endif
 
-enum {                // cnfmode values for getFilePath in browsing for configurable file paths
-	NON_CNF = 0,      // Normal browser mode, not configuration mode
-	LK_ELF_CNF,       // Normal ELF choice for launch keys
-	USBD_IRX_CNF,     // USBD.IRX choice for startup
-	USBKBD_IRX_CNF,   // USB keyboard IRX choice (only PS2SDK)
-	KBDMAP_FILE_CNF,  // USB keyboard mapping table choice
-	CNF_PATH_CNF,     // CNF Path override choice
-	TEXT_CNF,         // No restriction choice
-	DIR_CNF,          // Directory choice
-	USBMASS_IRX_CNF,  // USB_MASS.IRX choice for startup
-	LANG_CNF,         // Language file choice
-	FONT_CNF,         // Font file choice ( .fnt )
-	SAVE_CNF,         // Generic Save choice (with or without selected file)
-	ELF_FILE_CNF,     // Generic ELF file choice
-	CNFMODE_CNT       // Total number of cnfmode values defined
-};
-
 enum {
 	SCREEN_MARGIN = 16,
 	FONT_WIDTH = 8,
@@ -258,8 +236,6 @@ enum VIRTUAL_KEYBOARD_LAYOUT {
 #define VKEY_LAYOUT_COLS 17
 #define VKEY_LAYOUT_ROWS 5
 #define VKEY_LAYOUT_SIZE (VKEY_LAYOUT_COLS * VKEY_LAYOUT_ROWS)
-#define VKEY_EDITOR_COLS (VKEY_LAYOUT_COLS + 3)
-#define VKEY_EDITOR_SIZE (VKEY_EDITOR_COLS * VKEY_LAYOUT_ROWS)
 
 enum HIDE_HDD_MODE {
 	HIDE_HDD_SHOW_ALL = 0,
@@ -398,17 +374,12 @@ int readSystemCnf(void);
 int uLE_InitializeRegion(void);
 int uLE_cdDiscValid(void);
 int uLE_cdStop(void);
-int IsSupportedFileType(char *path);
 void CleanUpForExec(void);
 /* Keep-IOP launches must drain dashboard IO/audio and fully release this
  * process's libpad RPC client before another ELF inherits the IOP. */
 int CleanUpForKeepIopExec(const char *title);
 /* Ember uses the same clean keep-IOP preparation, plus its USB bootstrap. */
 int CleanUpForEmberExec(void);
-/* remote_control.c: MrRexD-compatible PC command inbox. */
-int remoteCommandPoll(char *runpath, int runpath_size, char *message, int message_size);
-/* pc_game_receiver.c: MrRexD-compatible UDPFS ISO receiver. */
-int pcGameReceiverPoll(char *message, int message_size);
 #ifdef XFROM
 int loadFlashModules(void);
 #endif
@@ -455,11 +426,8 @@ int LaunchNeutrinoIso(const char *path, char *message, size_t message_size);
 #define FOLDER 0
 #define WARNING 1
 
-extern unsigned char icon_folder[];
-extern unsigned char icon_warning[];
 
 extern GSGLOBAL *gsGlobal;
-extern GSTEXTURE TexIcon[2];
 extern int SCREEN_WIDTH;
 extern int SCREEN_HEIGHT;
 extern int Menu_start_x;
@@ -491,7 +459,6 @@ void drawChar(unsigned int c, int x, int y, u64 color);
 int printXY(const char *s, int x, int y, u64 color, int draw, int space);
 int printXY_sjis(const unsigned char *s, int x, int y, u64 color, int);
 char *transcpy_sjis(char *d, const unsigned char *s);
-void loadIcon(void);
 int loadFont(char *path_arg);
 //Comment out WriteFont_C when not used (also requires patch in draw.c)
 //int	WriteFont_C(char *pathname);
@@ -515,7 +482,6 @@ extern int isRunning;
 int setupPad(void);
 void padSuspendForRecovery(void);
 void padForgetAfterRecovery(void);
-int reopenPadPorts(void);
 int readpad(void);
 int readpad_no_KB(void);
 int readpad_noRepeat(void);
@@ -542,8 +508,6 @@ extern char PathPad[30][MAX_PATH];
 extern SETTING *setting;
 void initConfig(void);
 int loadConfig(char *, char *);  //0==OK, -1==load failed
-void config(char *, char *);
-void saveConfigToPath(char *, char *, const char *);
 int get_CNF_string(char **CNF_p_p,
                    char **name_p_p,
                    char **value_p_p);  //main CNF name,value parser
@@ -567,8 +531,6 @@ extern int vmcMounted[2];
 extern int vmc_PartyIndex[2];            //PFS index for each VMC, unless -1
 extern int Party_vmcIndex[MOUNT_LIMIT];  //VMC index for each PFS, unless -1
 extern unsigned char *elisaFnt;
-char *PathPad_menu(const char *path);
-int getFilePath(char *out, const int cnfmode);
 #ifdef ETH
 void initHOST(void);
 #endif
@@ -580,10 +542,8 @@ void nonDialog(char *message);
 int keyboard(char *out, int max);
 /* Filename entry omits forward/back slashes; directory is shown by the dashboard. */
 int filenameKeyboard(char *out, int max, const char *directory);
-void filerPasteInto(char *mess, char *path);
 void filerPasteModeInto(char *mess, char *path, int rename);
 void filerPsuPasteInto(char *mess, char *path);
-const char *filerPsuPasteLabel(const char *path);
 int filerMountVmc(const char *path, const FILEINFO *file, int slot, char *msg, int msg_size);
 int filerUnmountVmc(int slot);
 int filerCreateFolderIcon(const char *path, const char *title, const char *text, char *msg, int msg_size);
@@ -626,22 +586,16 @@ int mountDVRPParty(const char *party);
 #endif
 void unmountAll(void);
 void invalidatePartitionCaches(void);
-int setFileList(const char *path, const char *ext, FILEINFO *files, int cnfmode);
 
 /* hdd.c */
-void DebugDisp(char *Message);
-void hddManager(void);
 const char *hddStatusShortText(int status);
 const char *hddStatusInfoText(int status);
 
-/* editor.c */
+/* Dashboard text editor result. */
 enum {
 	TEXTEDITOR_RESULT_EXIT = 0,
-	TEXTEDITOR_RESULT_LAUNCH_ARGS = 1,
-	TEXTEDITOR_RESULT_BROWSE_DIR = 2
+	TEXTEDITOR_RESULT_LAUNCH_ARGS = 1
 };
-
-int TextEditor(char *path);
 
 /* timer.c */
 extern u64 WaitTime;
@@ -694,11 +648,6 @@ char getVirtualKeyboardFilenameChar(int layout, int index, int caps);
 int isVirtualKeyboardFilenameChar(unsigned char c);
 int isVirtualKeyboardFilenameKey(int layout, int index);
 int getVirtualKeyboardLayoutNextKey(int layout, int index, int dx, int dy);
-int getVirtualKeyboardEditorLayoutIndex(int editor_index);
-char getVirtualKeyboardEditorChar(int layout, int editor_index, int caps);
-char getVirtualKeyboardEditorDisplayChar(int layout, int editor_index, int caps);
-int isVirtualKeyboardEditorKey(int layout, int editor_index);
-int getVirtualKeyboardEditorNextKey(int layout, int editor_index, int dx, int dy);
 
 void Init_Default_Language(void);
 void Load_External_Language(void);

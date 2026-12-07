@@ -7,8 +7,6 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 editor = (root / "src/dash_editor.c").read_text()
-classic = (root / "src/editor_menu.c").read_text()
-private = (root / "include/editor_private.h").read_text()
 
 
 def function(source, signature):
@@ -59,17 +57,6 @@ static char *clip;
 static const char *const eol_names[]={"LF","CRLF","CR"};
 static int selRange(EdDoc *d,int *a,int *b){(void)d;*a=*b=0;return 0;}
 ''' + menu
-for first in ("NEW,", "CREATED,"):
-    start=private.rfind("enum {",0,private.index("\t"+first))
-    code += private[start:private.index("};",start)+2]+"\n"
-code += r'''
-static int Window[10][NUM_STATE],Active_Window,Num_Window=1;
-static char Path[10][64];
-static int classicArgsEnabled(void){char enable[NUM_MENU];
-'''
-start=classic.index("\tmemset(enable, TRUE, NUM_MENU);")
-end=classic.index("\tfor (Menu_Sel = 0;",start)
-code += classic[start:end]+"return enable[LAUNCH_WITH_ARGS];}\n"
 code += r'''
 int main(void) {
     /* Clean documents need no prompt. */
@@ -103,15 +90,12 @@ int main(void) {
     /* Launch arguments are available from every active buffer, including an
      * empty draft, an unsaved document, and nonexistent/arbitrary file paths. */
     const char *paths[]={"","usb0:/missing.bin","mc0:/new.anything","usb0:/settings.TXT"};
-    active=Active_Window=0;ndocs=Num_Window=1;
+    active=0;ndocs=1;
     for(unsigned i=0;i<sizeof(paths)/sizeof(paths[0]);i++)for(int dirty=0;dirty<2;dirty++)for(int empty=0;empty<2;empty++) {
         strcpy(docs[0].path,paths[i]);docs[0].dirty=dirty;docs[0].len=empty?0:7;
         assert(editorMenu(&docs[0])==M_LAUNCH);
-        strcpy(Path[0],paths[i]);Window[0][OPENED]=1;Window[0][CREATED]=dirty;Window[0][SAVED]=!dirty;
-        assert(classicArgsEnabled());
     }
-    Window[0][OPENED]=0;assert(!classicArgsEnabled());
-    puts("PASS: both editors offer launch arguments for new/unsaved/empty buffers and arbitrary or nonexistent paths");
+    puts("PASS: the editor offers launch arguments for new/unsaved/empty buffers and arbitrary or nonexistent paths");
     puts("PASS: editor exit Save/Discard/Cancel/Back, failed saves, clean documents and multiple unsaved documents");
 }
 '''

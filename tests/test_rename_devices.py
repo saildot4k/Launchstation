@@ -497,10 +497,9 @@ int main(void){
 }
 '''
 
-# Both browsers use the shared menu capability check and preserve large names.
-browser = component_source('src/filer_browser.c')
+# The dashboard uses the shared menu capability check and preserves large names.
+browser = (root / "src/filer_menu_rules.c").read_text()
 assert 'if (!genCanRenamePath(path))\n\t\tenable[RENAME] = FALSE;' in browser
-assert 'filenameKeyboard(tmp, MAX_NAME - 1, path)' in browser
 assert 'dashModalFilename("New name", name, MAX_NAME - 1, fb.dir)' in (root / 'src/dash_browser.c').read_text()
 with tempfile.TemporaryDirectory(prefix='rename-devices-') as folder:
     folder = Path(folder)

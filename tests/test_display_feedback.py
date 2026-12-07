@@ -344,4 +344,4 @@ assert "TV_mode_480P,\n\tTV_mode_576P," in (root / "include/launchelf.h").read_t
 assert gs.count("case TV_mode_576P:") == 2  # initial setup and live changes
 settings = component_source('src/dash_settings.c')
 assert '"Auto", "NTSC", "PAL", "VGA", "480p", "576p"}' in settings
-assert '"576i"' not in settings and '"576i"' not in (root / "src/config_screen.c").read_text()
+assert '"576i"' not in settings

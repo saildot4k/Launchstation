@@ -61,7 +61,7 @@ static void loadUsbDModule(void) {
 }
 static void waitForUsbMassBdmfsSettle(void) {}
 static void delay(int n) { (void)n; }
-static int reopenPadPorts(void) { pad_restarts++; return 1; }
+static int setupPad(void) { pad_restarts++; return 1; }
 static int loadAtaModules(void) { return 1; }
 static int loadHddModules(void) { return 1; }
 static void loadCdModules(void) {}

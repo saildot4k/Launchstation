@@ -1,4 +1,5 @@
 #include "filer_saves_internal.h"
+#include "dash.h"
 
 static int metadata(const char *path, const SaveArchiveEntry *e, int folder)
 {
@@ -147,7 +148,7 @@ int filerExtractSave(const SaveArchive *s, const char *destination, char *messag
 	if (replacing) {
 		int choice;
 		snprintf(message, size, "Save already exists: %s\n\nDo you wish to overwrite it?", name);
-		choice = save_progress.active && save_progress.count > 1 ? filerConfirmSaveOverwrite(name) : ynDialog(message);
+		choice = save_progress.active && save_progress.count > 1 ? DashSaveConflictChoice(name) : ynDialog(message);
 		if (choice == 0) {
 			snprintf(message, size, "Skipped %s", name); result = 0; goto done;
 		}

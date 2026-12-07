@@ -20,7 +20,6 @@ DASH_PROFILE ?= 0
 DASH_VU0 ?= 0
 DASH_VU1 ?= 0
 DASH_VU1_REFERENCE ?= 0
-LCDVD ?= LATEST#or LEGACY
 # ----------------------------- #
 .SILENT:
 
@@ -32,12 +31,12 @@ else
   EE_BIN = UNC-BOOT.ELF
   EE_BIN_PKD = BOOT.ELF
 endif
-EE_OBJS = main.o main_actions.o main_boot.o main_modules.o main_title.o main_info_screens.o main_console_info.o main_gameid.o main_gameid_table.o neutrino_gameid.o main_history.o remote_control.o pc_game_receiver.o init.o main_startup.o main_fileops.o main_exploit_installer.o kelf_signer.o config.o config_screen.o config_startup.o config_network.o config_advanced.o gui.o gui_colors.o virtual_keyboard.o elf.o draw.o draw_gs.o draw_text.o loader_elf.o filer.o filer_device.o filer_mount.o filer_fileops.o filer_actions.o filer_tree.o filer_size_cache.o filer_transfer.o filer_browser.o filer_menu.o filer_menu_rules.o filer_copy.o \
+EE_OBJS = main.o main_actions.o main_boot.o main_modules.o main_title.o main_console_info.o main_gameid.o main_gameid_table.o neutrino_gameid.o main_history.o init.o main_startup.o main_fileops.o main_exploit_installer.o kelf_signer.o config.o config_network.o gui.o gui_colors.o virtual_keyboard.o elf.o draw.o draw_gs.o draw_text.o loader_elf.o filer.o filer_device.o filer_mount.o filer_fileops.o filer_actions.o filer_tree.o filer_size_cache.o filer_transfer.o filer_browser.o filer_menu.o filer_menu_rules.o filer_copy.o \
 	gui_sort.o gui_texteditor.o gui_hdd0_format.o psu_functions.o save_sign.o save_archive.o save_lzari.o filer_saves.o filer_save_export.o filer_save_cards.o filer_save_io.o filer_save_progress.o \
 	poweroff_irx.o iomanx_irx.o filexio_irx.o ps2dev9_irx.o dev9_poweroff_irx.o \
 	ps2hdd_irx.o ps2fs_irx.o usbd_irx.o mcman_irx.o mcserv_irx.o \
 	cdvd_irx.o xparam_irx.o vmcman_irx.o ps2kbd_irx.o \
-	hdd.o hdd_filesystem.o hdd_app.o dash_hdd_app.o dash_cdvd_rip.o cdvd_rip_layout.o cdvd_hdl_install.o dash_game_mini.o dash_game_metadata.o hdd_apa_boundary.o hdd_format.o hdd_format_recovery.o hdd_format_upcase.o hdd_format_ps2.o hdd_install_plan.o hdd_install_log.o hdd_install_recovery.o hdd_install_resume.o hdd_install_resume_ps2.o hdd_install_ps2.o hdd_install_boot.o hdd_install_psbbn.o hdd_install_overlay.o dash_hdd_install.o install_archive.o install_tar.o install_ext2.o install_psbbn_media.o hdd_format_irx.o libhdd.o hdd_header_injector.o hdl_rpc.o hdl_info_irx.o editor.o editor_menu.o editor_input.o editor_rules.o editor_file.o timer.o icon.o lang.o popstarter.o popstarter_path.o popstarter_vcd.o popstarter_gameid.o popstarter_elf.o ember.o ember_gameid.o neutrino_iso.o gui_neutrino.o \
+	hdd.o hdd_filesystem.o hdd_app.o dash_hdd_app.o dash_cdvd_rip.o cdvd_rip_layout.o cdvd_hdl_install.o dash_game_mini.o dash_game_metadata.o hdd_apa_boundary.o hdd_format.o hdd_format_recovery.o hdd_format_upcase.o hdd_format_ps2.o hdd_install_plan.o hdd_install_log.o hdd_install_recovery.o hdd_install_resume.o hdd_install_resume_ps2.o hdd_install_ps2.o hdd_install_boot.o hdd_install_psbbn.o hdd_install_overlay.o dash_hdd_install.o install_archive.o install_tar.o install_ext2.o install_psbbn_media.o hdd_format_irx.o libhdd.o hdd_header_injector.o hdl_rpc.o hdl_info_irx.o timer.o lang.o popstarter.o popstarter_path.o popstarter_vcd.o popstarter_gameid.o popstarter_elf.o ember.o ember_gameid.o neutrino_iso.o gui_neutrino.o \
 	font_uLE.o makeicon.o chkesr.o allowdvdv_irx.o \
 	dash_main.o dash_clock_sync.o dash_ftp.o ftp_session.o dash_gfx.o dash_profile.o dash_vu_math.o dash_vu1.o dash_font.o dash_font_data.o dash_font_emotion_engine.o dash_font_emotion_engine_bold.o dash_icons.o dash_png.o dash_art.o dash_bg.o dash_bg_ps2.o dash_bg_geo.o dash_store.o dash_lib.o dash_devices.o dash_ui.o dash_home.o dash_apps.o dash_tools.o dash_settings.o dash_settings_clock.o dash_settings_theme.o dash_theme.o dash_themes.o dash_sound.o dash_worker.o dash_io.o dash_widgets.o dash_info.o dash_image.o dash_jpeg.o dash_editor.o dash_hdd.o dash_browser.o dash_exploit.o \
 	exploit_system_xlf_header.o exploit_xsystem_xlf_header.o exploit_dtl_system_xlf_header.o exploit_xlf_body.o \
@@ -57,7 +56,7 @@ endif
 EE_INCS := -I$(PS2DEV)/gsKit/include -I$(PS2SDK)/ports/include -Iinclude
 EE_INCS += -Ipackages/world/audsrv/include -Iee_libs/hdd/include
 
-EE_LDFLAGS := -Wl,--gc-sections -L$(PS2DEV)/gsKit/lib -L$(PS2SDK)/ports/lib -Liop/oldlibs/libcdvd/lib -s -Wl,--no-warn-mismatch
+EE_LDFLAGS := -Wl,--gc-sections -L$(PS2DEV)/gsKit/lib -L$(PS2SDK)/ports/lib -s -Wl,--no-warn-mismatch
 EE_LDFLAGS += -Lpackages/world/audsrv/lib
 # Keep SDK RPC waits cooperative without changing client return-value contracts.
 EE_LDFLAGS += -Wl,--wrap=sceSifCallRpc -Wl,--wrap=sceSifBindRpc -Wl,--wrap=mcSync -Wl,--wrap=xfromSync -Wl,--wrap=SifIopReset -Wl,--wrap=SifIopSync -Wl,--wrap=DelayThread -Wl,--wrap=saveArchiveParse -Wl,--wrap=saveArchiveBuild
@@ -94,18 +93,9 @@ $(error bin2s not found. Install PS2SDK tools, or set BIN2S_TOOL=/full/path/to/b
 endif
 BIN2S = @$(BIN2S_TOOL)
 
-ifeq ($(LCDVD),LEGACY)
-  $(info -- Building with legacy libcdvd)
-  EE_CFLAGS += -DLIBCDVD_LEGACY
-  CDVD_SOURCE = iop/cdvd.irx
-  EE_INCS += -Iiop/oldlibs/libcdvd/ee
-  EE_LIBS += -lcdvdfs
-else
-  EE_CFLAGS += -DLIBCDVD_LATEST
-  CDVD_SOURCE = iop/__precompiled/cdfs.irx
-  ifneq ($(wildcard $(PS2SDK)/iop/irx/cdfs.irx),)
-    CDVD_SOURCE = $(PS2SDK)/iop/irx/cdfs.irx
-  endif
+CDVD_SOURCE = iop/__precompiled/cdfs.irx
+ifneq ($(wildcard $(PS2SDK)/iop/irx/cdfs.irx),)
+  CDVD_SOURCE = $(PS2SDK)/iop/irx/cdfs.irx
 endif
 SECR_LIB_SOURCE := thirdparty/ps2sdk-master/ee/rpc/secr/src/libsecr.c
 IOPREBOOT_INC_DIR := $(PS2SDK)/ee/iopreboot/include
@@ -364,7 +354,6 @@ clean:
 	$(MAKE) -C iop/hdl_info clean
 	$(MAKE) -C iop/ps2host clean
 	$(MAKE) -C iop/AllowDVDV clean
-	$(MAKE) -C iop/oldlibs/libcdvd clean
 	$(MAKE) -C iop/oldlibs/ps2ftpd clean
 	$(MAKE) -C iop/ps2hdd_osd clean
 	$(MAKE) -C iop/hdd_format clean

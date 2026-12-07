@@ -4,7 +4,6 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 
-main_info = (root / "src/main_info_screens.c").read_text(encoding="utf-8")
 tools = (root / "src/dash_tools.c").read_text(encoding="utf-8")
 draw = (root / "src/draw.c").read_text(encoding="utf-8")
 browser = (root / "src/dash_browser.c").read_text(encoding="utf-8")
@@ -15,7 +14,6 @@ issue = (root / ".github/ISSUE_TEMPLATE/issue.yml").read_text(encoding="utf-8")
 readme = (root / "README.md").read_text(encoding="utf-8")
 credits = (root / "src/dash_info.c").read_text(encoding="utf-8")
 
-assert "About Launchstation" in main_info
 assert '"About Launchstation"' in tools
 assert "Launchstation %s" in draw
 assert "Launchstation cannot open this type of file" in browser
@@ -45,4 +43,4 @@ assert 'aria-label="Launchstation PS2 towers and orbs"' in logo
 for asset in ("APP_LAUNCHSTATION.psu", "APP_LAUNCHSTATION.zip",
               "APP_LAUNCHSTATION-DS.psu", "APP_LAUNCHSTATION-DS.zip"):
     assert f"            {asset}\n" in workflow, asset
-assert "About r3LaunchELF_ATTDASH" not in main_info
+assert "About r3LaunchELF_ATTDASH" not in credits

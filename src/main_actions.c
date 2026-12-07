@@ -4,10 +4,8 @@
 #include "launchelf.h"
 #include "init.h"
 #include "main_actions.h"
-#include "main_exploit_installer.h"
 #include "main_gameid.h"
 #include "main_history.h"
-#include "main_info_screens.h"
 #include "dash.h"
 #include "dash_sound.h"
 
@@ -84,24 +82,6 @@ static int isHddLaunchPath(const char *path)
 	return (!strncmp(path, "hdd", 3) && path[3] >= '0' && path[3] <= '9' && path[4] == ':' && path[5] == '/');
 }
 
-static int isMiscAboutWlePath(const char *path)
-{
-	char current_path[MAX_PATH];
-	char legacy_path[MAX_PATH];
-
-	if (path == NULL || setting == NULL)
-		return FALSE;
-	if (!stricmp(path, setting->Misc_About_uLE))
-		return TRUE;
-
-	snprintf(current_path, sizeof(current_path), DASH_TOOLS_DIR "%s", LNG(About_uLE));
-	if (!stricmp(path, current_path))
-		return TRUE;
-
-	snprintf(legacy_path, sizeof(legacy_path), DASH_TOOLS_DIR "About uLE");
-	return !stricmp(path, legacy_path);
-}
-
 #ifdef XFROM
 static int isMbrLaunchPath(const char *path)
 {
@@ -117,43 +97,6 @@ static const char *getLaunchArgsSidecarBasePath(const char *path, const char *fu
 	if (path != NULL && !strncmp(path, "mc:/", 4) && fullpath != NULL && fullpath[0] != '\0')
 		return fullpath;
 	return path;
-}
-
-static void getTextEditorReturnPath(char *out)
-{
-	getFilePath(out, FALSE);
-	LastDir[0] = '\0';
-}
-
-static void executeBrowserSelection(char *selected_path, const MainExecuteContext *ctx)
-{
-	int editor_result;
-
-	while (selected_path[0]) {
-		if (IsTextEditorFileType(selected_path)) {
-			editor_result = TextEditor(selected_path);
-			selected_path[0] = 0;
-			if (editor_result == TEXTEDITOR_RESULT_LAUNCH_ARGS) {
-				getFilePath(selected_path, FALSE);
-				if (!selected_path[0])
-					LaunchArgsClear();
-				continue;
-			}
-			LaunchArgsClear();
-			if (editor_result == TEXTEDITOR_RESULT_BROWSE_DIR) {
-				getTextEditorReturnPath(selected_path);
-				continue;
-			}
-		} else {
-			if (LaunchArgsPending() &&
-			    !genCmpFileExt(selected_path, "ELF") &&
-			    !genCmpFileExt(selected_path, "KELF") &&
-			    !genCmpFileExt(selected_path, "XLF"))
-				LaunchArgsClear();
-			ExecuteMainAction(selected_path, ctx);
-		}
-		break;
-	}
 }
 
 /* A forced mode lives in the caller's copied launch context, never in CNF.
@@ -173,7 +116,6 @@ static int elfLaunchIopMode(const MainExecuteContext *ctx)
 //------------------------------
 void ExecuteMainAction(char *pathin, const MainExecuteContext *ctx)
 {
-	char tmp[MAX_PATH];
 	static char path[MAX_PATH];
 	static char fullpath[MAX_PATH];
 	static char party[MAX_PATH];
@@ -207,6 +149,11 @@ void ExecuteMainAction(char *pathin, const MainExecuteContext *ctx)
 	    !genCmpFileExt(path, "KELF") &&
 	    !genCmpFileExt(path, "XLF"))
 		LaunchArgsClear();
+
+	if (DashRunScreenCommand(path)) {
+		ctx->main_msg[0] = '\0';
+		return;
+	}
 
 Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 
@@ -555,13 +502,6 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 		sprintf(ctx->main_msg, "%s => %s CDVD 0x%02X", LNG(PS2Disc), LNG(Failed), cdmode);
 	Done_PS2Disc:
 		x = x;
-	} else if (!stricmp(path, setting->Misc_FileBrowser)) {
-		ctx->main_msg[0] = 0;
-		tmp[0] = 0;
-		LastDir[0] = 0;
-		getFilePath(tmp, FALSE);
-		executeBrowserSelection(tmp, ctx);
-		return;
 	} else if (!stricmp(path, setting->Misc_PS2Browser)) {
 		char *args[1] = {"BootBrowser"};
 
@@ -583,46 +523,6 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 		}
 		closeAllAndPoweroff();
 		return;
-	} else if (!stricmp(path, setting->Misc_HddManager)) {
-		hddManager();
-		return;
-	} else if (!stricmp(path, setting->Misc_TextEditor)) {
-		t = TextEditor(NULL);
-		if (t == TEXTEDITOR_RESULT_LAUNCH_ARGS) {
-			tmp[0] = 0;
-			getFilePath(tmp, FALSE);
-			if (!tmp[0])
-				LaunchArgsClear();
-			executeBrowserSelection(tmp, ctx);
-		} else if (t == TEXTEDITOR_RESULT_BROWSE_DIR) {
-			tmp[0] = 0;
-			getTextEditorReturnPath(tmp);
-			executeBrowserSelection(tmp, ctx);
-		}
-		return;
-	} else if (!stricmp(path, setting->Misc_Configure)) {
-		if (DashOpenSettings())
-			return;
-		Load_External_Language();
-		loadFont(setting->font_file);
-		config(ctx->main_msg, ctx->cnf_path);
-		return;
-		//Next clause is for an optional font test routine
-	} else if (!stricmp(path, setting->Misc_ShowFont)) {
-		ShowFont();
-		return;
-	} else if (!stricmp(path, setting->Misc_Debug_Info)) {
-		ShowDebugInfo(ctx->boot_argc, ctx->boot_argv, ctx->boot_path, ctx->default_osdsys_path2, ctx->rough_region, ctx->romver_data);
-		return;
-	} else if (isMiscAboutWlePath(path)) {
-		Show_About_uLE();
-		return;
-	} else if (!stricmp(path, setting->Misc_Show_Build_Info)) {
-		Show_build_info();
-		return;
-	} else if (!stricmp(path, setting->Misc_Exploit_Installer)) {
-		ShowExploitInstaller(ctx);
-		return;
 	} else if (!stricmp(path, setting->Misc_Reboot_IOP)) {
 		ctx->main_msg[0] = 0;
 		rebootIopAndReloadCoreStack();
@@ -630,8 +530,7 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 		return;
 	} else if (!strncmp(path, "cdfs", 4)) {
 		loadCdModules();
-		LCDVD_FLUSHCACHE();
-		LCDVD_DISKREADY(0);
+		sceCdDiskReady(0);
 		party[0] = 0;
 		goto CheckELF_path;
 	} else if (!strncmp(path, "rom", 3)) {
@@ -688,20 +587,3 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 //------------------------------
 //endfunc ExecuteMainAction
 //---------------------------------------------------------------------------
-
-//---------------------------------------------------------------------------
-// ExecuteBrowserFrom opens the FileBrowser in start_dir ("" = device list)
-// and then processes the selection exactly like the File Browser command does.
-//---------------------------------------------------------------------------
-void ExecuteBrowserFrom(const char *start_dir, const MainExecuteContext *ctx)
-{
-	char tmp[MAX_PATH];
-
-	if (ctx == NULL)
-		return;
-	ctx->main_msg[0] = 0;
-	tmp[0] = 0;
-	snprintf(LastDir, MAX_NAME, "%s", start_dir != NULL ? start_dir : "");
-	getFilePath(tmp, FALSE);
-	executeBrowserSelection(tmp, ctx);
-}
