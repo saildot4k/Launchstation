@@ -687,13 +687,12 @@ if not compiler:
 failures = []
 waitcode = common + r"""
 enum { PAD_STATE_STABLE=1, PAD_STATE_FINDCTP1=2, PAD_STATE_DISCONN=0 };
-static int states[2]={3,3}, settle;
-static int pad_reopen_active=1;
-static int legacy_reads;
+static int states[2]={3,3}, state_reads;
 static int padGetState(int p,int s) {
     (void)s;
-    if(!pad_reopen_active && states[p]==3 && ++legacy_reads>=4) return PAD_STATE_STABLE;
-    return settle && now_ms>=1500 ? PAD_STATE_STABLE : states[p];
+    if (states[p] == 3 && ++state_reads >= 4)
+        return PAD_STATE_STABLE;
+    return states[p];
 }
 static void padStateInt2String(int s,char *out) { (void)s; out[0]=0; }
 static void DelayThread(int us) { now_ms+=us/1000; }
@@ -701,16 +700,19 @@ static void DelayThread(int us) { now_ms+=us/1000; }
 waitcode += function(pad, "void waitPadReady(") + function(pad, "void waitAnyPadReady(")
 waitcode += r"""
 int main(void) {
-    waitPadReady(0,0); assert(now_ms==2000);
-    states[0]=PAD_STATE_DISCONN; waitAnyPadReady(); assert(now_ms==2000);
-    states[0]=PAD_STATE_STABLE; pad_reopen_active=0; waitPadReady(0,0); assert(now_ms==2000);
-    pad_reopen_active=1;
-    now_ms=1000; states[0]=3; settle=1; waitPadReady(0,0); assert(now_ms==1500);
-    now_ms=1000; settle=0; pad_reopen_active=0; legacy_reads=0;
-    waitPadReady(0,0); assert(now_ms==1003 && legacy_reads==4);
-    now_ms=1000;legacy_reads=0;waitAnyPadReady();
-    assert(now_ms==1001 && legacy_reads==4); /* Both negotiations yield for rendering. */
-    puts("PASS: runtime pad wait yields/expires; legacy ready/disconnected handling is preserved");
+    int start = now_ms;
+    waitPadReady(0,0); assert(now_ms == start + 3 && state_reads == 4);
+    start = now_ms; state_reads = 0;
+    waitAnyPadReady(); assert(now_ms == start + 1 && state_reads == 4);
+
+    start = now_ms;
+    states[0] = PAD_STATE_DISCONN;
+    waitAnyPadReady(); assert(now_ms == start);
+    states[0] = PAD_STATE_STABLE;
+    waitPadReady(0,0); assert(now_ms == start);
+    states[0] = PAD_STATE_FINDCTP1;
+    waitPadReady(0,0); assert(now_ms == start);
+    puts("PASS: controller waits yield during negotiation and accept ready or disconnected states");
 }
 """
 art = read("src/dash_art.c")

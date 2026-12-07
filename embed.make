@@ -541,9 +541,6 @@ endif
 
 # ----- #
 
-iop/cdvd.irx: iop/oldlibs/libcdvd
-	$(MAKE) -C $<
-
 $(EE_ASM_DIR)cdvd_irx.s: $(CDVD_SOURCE) | $(EE_ASM_DIR)
 	$(BIN2S) $< $@ cdvd_irx
 

@@ -59,7 +59,7 @@ Completed so far:
 2. `src/main_startup.c` now owns startup/system parsing helpers (`getIpConfig`, `readSystemCnf`).
 3. Legacy SMB and the old classic JPG-viewer subsystem were removed from the runtime/build paths. Image viewing has since returned as a native dashboard viewer: PNG uses `src/dash_png.c`, while JPG/JPEG uses the bounded `src/dash_jpeg.c` libjpeg path.
 4. `src/filer.c` helper splits now include:
-   - `src/gui_sort.c` (`cmpFile`, `sort`)
+   - `src/gui_sort.c` (`hddPartitionPriority`)
    - `src/gui_texteditor.c` (`canOpenInTextEditor`)
    - `src/gui_hdd0_format.c` (`getHddParty`, `getHddDVRPParty`)
    - `src/psu_functions.c` (`clear_psu_header`, `pad_psu_header`)
@@ -67,13 +67,12 @@ Completed so far:
    - `src/gui_colors.c` (`scanSkinCNF`, `storeSkinCNF`)
 5. PSU data layout structs are centralized in `include/psu_types.h` to avoid duplicated type blocks in `filer.c`.
 6. `src/main.c` helper splits now include:
-   - `src/main_info_screens.c` (`Show_About_uLE`, `Show_build_info`, `ShowDebugInfo`, `ShowFont`)
    - `src/main_gameid.c` (RetroGem/game-ID helpers)
    - `src/main_actions.c` (`Execute` action dispatch + launch cleanup)
 7. Startup flow now consists of:
    - `src/main_boot.c` (early boot sequence + argument capture)
    - `src/main_modules.c` (runtime module/font/pad startup + CNF path validation)
-   - `src/dash_main.c` owns the active shell, launch keys and boot countdowns. The old main-menu loop and separate Devices list/grid views have been removed.
+   - `src/dash_main.c` owns the active shell, launch keys and boot countdowns. The old main-menu loop and separate Devices list/grid views have been removed. Dashboard information screens live in `src/dash_info.c`.
 
 Recommended extraction order (lowest risk first):
 

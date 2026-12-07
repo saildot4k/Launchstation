@@ -4,7 +4,6 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 ember = (root / "src/ember.c").read_text(encoding="utf-8")
 actions = (root / "src/main_actions.c").read_text(encoding="utf-8")
-fileops = (root / "src/main_fileops.c").read_text(encoding="utf-8")
 browser = (root / "src/dash_browser.c").read_text(encoding="utf-8")
 tools = (root / "src/dash_tools.c").read_text(encoding="utf-8")
 dash_main = (root / "src/dash_main.c").read_text(encoding="utf-8")
@@ -64,8 +63,7 @@ assert "child_argv0_override" in elf
 assert "WLE_PFS_WRITETHROUGH" in elf
 
 # Browser routes remain independent of the removed Tools image shortcuts.
-assert 'genCmpFileExt(path, "CUE")' in fileops
-assert "IsEmberGamePath(path)" in fileops
+assert '!genCmpFileExt(path, "CUE") && !IsEmberGamePath(path)' in dash_main
 assert 'genCmpFileExt(path, "CUE")' in browser
 assert "IsEmberGamePath(path)" in browser
 for ext in ('"CUE"', '"BIN"'):

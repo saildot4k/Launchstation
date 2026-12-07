@@ -1,4 +1,4 @@
-"""Exercise the physical libmc reader and both browsers' shared menu rules.
+"""Exercise the physical libmc reader and dashboard browser menu rules.
 
 The fixtures cover both slots, PS1/PS2 changes, multi-block saves, bounded
 listings and failed card requests. They do not emulate physical SIO timing.
@@ -14,7 +14,6 @@ root = Path(__file__).resolve().parents[1]
 filer = (root / 'src/filer.c').read_text()
 browser = component_source('src/filer_browser.c')
 dash = (root / 'src/dash_browser.c').read_text()
-shared = (root / 'include/filer_menu.h').read_text()
 header = (root / 'include/launchelf.h').read_text()
 fileops = (root / 'src/filer_fileops.c').read_text()
 texteditor = (root / 'src/gui_texteditor.c').read_text()
@@ -31,8 +30,6 @@ def function(source, signature):
     return source[start:end] + '\n'
 
 
-enum_start = shared.index('enum {')
-enum_end = shared.index('};', enum_start) + 2
 code = '#include "' + str(root / 'src/filer_menu.c') + '"\n' + r'''
 #define filerSizeCacheInvalidate(path) ((void)(path))
 #define filerSizeCacheOpened(fd,path,mode) ((void)(fd),(void)(path),(void)(mode))
@@ -50,12 +47,11 @@ code = '#include "' + str(root / 'src/filer_menu.c') + '"\n' + r'''
 #define sceMcResFailDetect2 -13
 #define sceMcResFailDetect -12
 #define sceMcFileAttrSubdir 0x20
+#define DASH_TOOLS_DIR "TOOLS/"
 #define TRUE 1
 #define FALSE 0
 typedef struct {unsigned AttrFile,FileSizeByte;char EntryName[32];} sceMcTblGetDir;
 typedef struct {char name[256];sceMcTblGetDir stats;} FILEINFO;
-#define DASH_TOOLS_DIR "TOOLS/"
-static struct {uint64_t color[4];} settings,*setting=&settings;
 static int mctype_PSx,time_valid,size_valid,types[2]={1,1},handshake_result;
 static int selected_port,dir_start_result,dir_result=2,sync_return=1,dir_calls,limit;
 static sceMcTblGetDir entries[4];
@@ -71,8 +67,6 @@ static void DelayThread(int delay){(void)delay;}
 static int nclipFiles,archive_kind,import_eligible=1;static FILEINFO clipFiles[MAX_ENTRY];
 #define FILER_SAVE_NONE 0
 static int filerArchiveClipboardKind(void){return nclipFiles>0?archive_kind:FILER_SAVE_NONE;}
-enum {PSU_ACTION_NONE,PSU_ACTION_CREATE,PSU_ACTION_EXTRACT};
-static int classifyPsuAction(const char *p){(void)p;return PSU_ACTION_EXTRACT;}
 static int cf_online=1;
 static int isPcCardCfPath(const char *p){return !strncmp(p,"cf",2);}
 static int isPcCardCfOnline(void){return cf_online;}
@@ -97,52 +91,7 @@ static int fileXioMount(const char *dev,const char *image,int flags){
  assert(!strcmp(dev,"vmc0:")||!strcmp(dev,"vmc1:"));assert(flags==FIO_MT_RDWR);
  assert(!strcmp(image,"usb0:/card.mcd")||!strcmp(image,"usb0:/card.MC2"));mount_calls++;return 0;
 }
-'''+function(browser, 'int filerUnmountVmc(')+function(browser, 'int filerMountVmc(')+r'''
-/* Run the classic menu with controller input and capture its final drawn frame. */
-typedef uint64_t u64;
-#define LNG(label) #label
-#define SCREEN_WIDTH 640
-#define SCREEN_MARGIN 16
-#define FONT_WIDTH 8
-#define FONT_HEIGHT 16
-#define COLOR_BACKGR 0
-#define COLOR_TEXT 1
-#define COLOR_FRAME 2
-#define COLOR_SELECT 3
-#define LEFT_CUR 1
-#define PAD_UP 1
-#define PAD_DOWN 2
-#define PAD_TRIANGLE 4
-#define PAD_CROSS 8
-#define PAD_CIRCLE 16
-#define PAD_SQUARE 32
-#define FILER_CARD_PS1 1
-static int nmarks,swapKeys,new_pad,Menu_tooltip_y=450;
-static int pad_calls,down_count,drawn_mounts,drawn_args,drawn_rows,cursor_y,size_y,date_y,popup_bottom;
-static int filerPs1CardCandidate(const FILEINFO *f){(void)f;return 0;}
-static void filerClipboardExtractLabel(char *out,size_t n){snprintf(out,n,"Extract archive...");}
-static void waitPadReady(int port,int slot){(void)port;(void)slot;}
-static int readpad(void){
- assert(++pad_calls<20);if(pad_calls==1)return 0;
- new_pad=pad_calls<=down_count+1?PAD_DOWN:PAD_CIRCLE;return 1;
-}
-static void drawPopSprite(u64 c,int x,int y,int right,int bottom){
- (void)c;(void)x;(void)y;(void)right;popup_bottom=bottom;drawn_mounts=drawn_args=drawn_rows=0;
-}
-static void drawFrame(int x,int y,int right,int bottom,u64 c){(void)x;(void)y;(void)right;(void)bottom;(void)c;}
-static void drawSprite(u64 c,int x,int y,int right,int bottom){(void)c;(void)x;(void)y;(void)right;(void)bottom;}
-static void printXY(const char *text,int x,int y,u64 c,int enabled,int z){
- (void)x;(void)c;(void)enabled;(void)z;
- if(y==Menu_tooltip_y)return;
- drawn_rows++;assert(y<popup_bottom);
- if(!strncmp(text,"Mount vmc",9))drawn_mounts++;
- if(!strcmp(text,"Get_Size"))size_y=y;
- if(!strcmp(text,"Set_Custom_Date"))date_y=y;
- if(!strcmp(text,"Launch_With_Args"))drawn_args++;
-}
-static void drawChar(int ch,int x,int y,u64 c){(void)ch;(void)x;(void)c;cursor_y=y;}
-static void drawScr(void){}
-'''+function(browser, 'static int menu(')
+'''+function(browser, 'int filerUnmountVmc(')+function(browser, 'int filerMountVmc(')
 native_menu = function(dash, 'static void actionsMenu(void)')
 native_menu = native_menu[:native_menu.index('\tr = dashModalMenu("File Browser"')]
 start = dash.rfind('enum {', 0, dash.index('\tFB_SORT_TYPE = 0,'))
@@ -150,6 +99,9 @@ code += dash[start:dash.index('};', start)+2] + '\n'
 icons = sorted(set(re.findall(r'\bDI_\w+', native_menu)))
 code += 'enum {' + ','.join(icons) + '};\n'
 code += r'''
+#define FILER_CARD_PS1 1
+static int filerPs1CardCandidate(const FILEINFO *f){(void)f;return 0;}
+static void filerClipboardExtractLabel(char *out,size_t n){snprintf(out,n,"Extract archive...");}
 typedef struct {int icon;const char *label,*detail;int disabled;} DashMenuItem;
 static struct {char dir[MAX_PATH];int sel,n,nmarked,card_type;FILEINFO files[1];} fb;
 static int fb_sort=FB_SORT_TYPE,fb_sort_desc,fb_show,browser_cut;
@@ -190,7 +142,7 @@ int main(void){
  const char *paths[]={"mc0:/","mc1:/","vmc0:/","vmc1:/"};
  FILEINFO save={0};strcpy(save.name,"SAVE.TXT");nclipFiles=1;
  char enabled[NUM_MENU];
- /* Both browsers offer mounts only for whole-card suffixes, without case sensitivity. */
+ /* The browser offers mounts only for whole-card suffixes, without case sensitivity. */
  const char *extensions[]={"vmc","mcd","mc2","bin","mcr","mc","srm","vm1",
                            "ddf","ps","psm","sav","ps2","vm2","raw","gme","vgs","mem","vmp"};
  for(unsigned i=0;i<sizeof(extensions)/sizeof(extensions[0]);i++) {
@@ -263,18 +215,6 @@ int main(void){
   unmount_error=0;assert(!filerMountVmc("usb0:/",&image,slot,message,sizeof(message)));
   assert(!filerUnmountVmc(slot)&&!vmcMounted[slot]&&vmc_PartyIndex[slot]==-1&&Party_vmcIndex[1]==-1);
  }
- /* Hidden rows shrink the menu; navigation still returns the original command ID. */
- for(int selection=0;selection<3;selection++) {
-  int mount=selection==1,args=selection==0;
-  strcpy(image.name,mount?"card.VmC":"notes.txt");image.stats.AttrFile=selection==2?sceMcFileAttrSubdir:0;
-  down_count=selection==2?8:10;pad_calls=0;
-  assert(menu("usb0:/",&image,0,&image)==TIMEMANIP_CUSTOM);
-  assert(drawn_mounts==(mount?2:0)&&drawn_args==args);
-  int hidden=(mount?0:2)+(args?0:1);
-  assert(drawn_rows==NUM_MENU-hidden);
-  assert(popup_bottom==64+(drawn_rows+1)*FONT_HEIGHT);
-  assert(cursor_y==date_y&&date_y==64+FONT_HEIGHT/2+(TIMEMANIP_CUSTOM-hidden)*FONT_HEIGHT);
- }
  /* Native Options hide the row for directories, unsupported files, no cursor
   * target and the device root. All supported text suffixes work in any case. */
  const char *text_suffixes[]={"txt","cht","cfg","ini","cnf","pbt","js","lua","xml","toml","yaml","yml","arg"};
@@ -294,19 +234,16 @@ int main(void){
  strcpy(fb.dir,"mc0:/");fb.card_type=1;assert(!argsActionVisible());
  strcpy(fb.dir,"cf0:/");fb.card_type=0;assert(argsActionVisible()==1);
  cf_online=0;assert(!argsActionVisible());cf_online=1;
- puts("PASS: both browser menus hide launch arguments for non-text selections; all supported case-insensitive text suffixes offer it without I/O");
- puts("PASS: classic menu hides mount rows, resizes its border and keeps cursor/navigation aligned");
+ puts("PASS: the browser menu hides launch arguments for non-text selections; all supported case-insensitive text suffixes offer it without I/O");
  puts("PASS: real-card libmc path for both slots, flat multi-block saves, card swaps, bounded reads/errors and PS1-only browser actions");
- puts("PASS: both browsers filter mount choices by whole-card extensions in all cases");
+ puts("PASS: the browser filters mount choices by whole-card extensions in all cases");
  puts("PASS: shared mounts accept MCD/MC2 names and retain mounted state/partition locks when flushing fails");
 }
 '''
 
-# The two UIs must pass the media type belonging to their current listing.
-assert 'filerMenuEnables(path, file, nmarks, card_type, enable)' in browser
+# The dashboard passes the media type belonging to the current listing.
 assert 'filerMenuEnables(fb.dir, f != NULL ? f : &none, fb.nmarked, fb.card_type, en)' in dash
 assert 'int ps1_card = fb.card_type == 1;' in function(dash, 'static void actionsMenu(void)')
-assert 'getFilePath(destination, DIR_CNF) >= 0' in browser  # DIR_CNF confirms with 0.
 
 with tempfile.TemporaryDirectory(prefix='ps1-physical-') as folder:
     folder = Path(folder)
@@ -335,7 +272,7 @@ typedef uint32_t u32;
 struct FilerFileInfo { char name[256];struct {unsigned AttrFile;}stats; };
 typedef struct {int HOSTwrite;} MenuCompileSettings;
 extern MenuCompileSettings *setting;
-extern int nclipFiles,host_elflist;
+extern int nclipFiles;
 extern FILEINFO clipFiles[32];
 int genCmpFileExt(const char *,const char *);
 int genCanRenamePath(const char *);

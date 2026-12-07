@@ -14,8 +14,6 @@ int filerSaveKind(const char *folder, const FILEINFO *file, int card_type);
 void filerExtractLabel(const char *name, char *label, int size);
 void filerClipboardExtractLabel(char *label, int size);
 int filerLoadSave(const char *source, SaveArchive *save, uint8_t **data, char *message, int size);
-/* Batch save conflict: 1 continues, 0 skips, -1 cancels. */
-int filerConfirmSaveOverwrite(const char *name);
 /* 1 extracts, 0 skips a batch conflict, -1 cancels or fails. */
 int filerExtractSave(const SaveArchive *save, const char *destination, char *message, int size);
 /* Copy/Cut records listing metadata only: no directory probes or save reads. */

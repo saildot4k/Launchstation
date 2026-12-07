@@ -12,7 +12,6 @@ GSGLOBAL *gsGlobal;
 void (*drawMsgOverride)(const char *msg) = NULL;
 /* Incremented every time gsKit_init_screen() re-creates the VRAM layout. */
 int gsScreenGeneration = 0;
-GSTEXTURE TexIcon[2];
 int SCREEN_WIDTH = 640;
 int SCREEN_HEIGHT = 448;
 //dlanor: values shown above are defaults for NTSC mode
@@ -201,34 +200,6 @@ void drawLastMsg(void)
 }
 //--------------------------------------------------------------
 
-
-//--------------------------------------------------------------
-void loadIcon(void)
-{
-	TexIcon[0].Width = 16;
-	TexIcon[0].Height = 16;
-	TexIcon[0].PSM = GS_PSM_CT32;
-	TexIcon[0].Mem = (void *)icon_folder;
-	gsGlobal->CurrentPointer = 0x280000;
-	TexIcon[0].Vram = gsKit_vram_alloc(gsGlobal, gsKit_texture_size(TexIcon[0].Width, TexIcon[0].Height, TexIcon[0].PSM), GSKIT_ALLOC_USERBUFFER);
-	TexIcon[0].Filter = GS_FILTER_LINEAR;
-	gsKit_texture_upload(gsGlobal, &TexIcon[0]);
-	free(TexIcon[0].Mem);
-
-	TexIcon[1].Width = 16;
-	TexIcon[1].Height = 16;
-	TexIcon[1].PSM = GS_PSM_CT32;
-	TexIcon[1].Mem = (void *)icon_warning;
-	gsGlobal->CurrentPointer = 0x284000;
-	TexIcon[1].Vram = gsKit_vram_alloc(gsGlobal, gsKit_texture_size(TexIcon[0].Width, TexIcon[0].Height, TexIcon[0].PSM), GSKIT_ALLOC_USERBUFFER);
-	TexIcon[1].Filter = GS_FILTER_LINEAR;
-	gsKit_texture_upload(gsGlobal, &TexIcon[1]);
-	free(TexIcon[1].Mem);
-}
-//--------------------------------------------------------------
-//------------------------------
-//endfunc loadFont
-//--------------------------------------------------------------
 void clrScr(u64 color)
 {
 	if (DashThemeLegacyEnabled() && setting != NULL && color == setting->color[COLOR_BACKGR]) {

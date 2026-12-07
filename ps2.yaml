@@ -6,7 +6,7 @@
 #
 # This mirrors the legacy Makefile's default profile:
 #   MMCE=1 MX4SIO=1 SIO2MAN=1 EXFAT=1 UDPFS=1 ETH=1 DVRP=1 XFROM=1
-#   TMANIP=1 IOP_RESET=1 DS34=0 LCDVD=LATEST CUSTOM_COLORS
+#   TMANIP=1 IOP_RESET=1 DS34=0 CUSTOM_COLORS
 #
 # IOP drivers that the SDK suite already packages are embedded straight from
 # PS2BUILD packages (embed_irx). Modules that are wLaunchELF-specific, or that
@@ -291,14 +291,11 @@ targets:
       - src/main_boot.c
       - src/main_modules.c
       - src/main_title.c
-      - src/main_info_screens.c
       - src/main_console_info.c
       - src/main_gameid.c
       - src/main_gameid_table.c
       - src/neutrino_gameid.c
       - src/main_history.c
-      - src/remote_control.c
-      - src/pc_game_receiver.c
       - src/https_client.c
       - ee_libs/tcpips/ps2ipc.c
       - src/self_update.c
@@ -309,10 +306,7 @@ targets:
       - src/main_exploit_installer.c
       - src/kelf_signer.c
       - src/config.c
-      - src/config_screen.c
-      - src/config_startup.c
       - src/config_network.c
-      - src/config_advanced.c
       - src/gui.c
       - src/gui_colors.c
       - src/virtual_keyboard.c
@@ -374,13 +368,7 @@ targets:
       - src/install_psbbn_media.c
       - src/hdd_header_injector.c
       - src/hdl_rpc.c
-      - src/editor.c
-      - src/editor_menu.c
-      - src/editor_input.c
-      - src/editor_rules.c
-      - src/editor_file.c
       - src/timer.c
-      - src/icon.c
       - src/lang.c
       - src/popstarter.c
       - src/popstarter_path.c
@@ -442,7 +430,6 @@ targets:
     defines:
       - WLE_PS2BUILD
       - NEWLIB_PORT_AWARE
-      - LIBCDVD_LATEST
       - XFROM
       - DVRP
       - MMCE

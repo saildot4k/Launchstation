@@ -67,7 +67,7 @@ int filerCardInfo(const char *,VmcInfo *);
 int filerSaveKind(const char*,const FILEINFO*,int);
 int filerIsPs1Image(const char*);
 int filerExtractSave(const SaveArchive *, const char *, char *, int);
-int filerConfirmSaveOverwrite(const char *);
+int DashSaveConflictChoice(const char *);
 int filerPrepareMemoryCardRead(int);int mcGetInfo(int,int,int*,int*,int*);int mcSync(int,void*,int*);
 int genFixPath(const char*,char*);int genOpen(const char*,int);s64 genLseek(int,s64,int);int genRead(int,void*,int);int genWrite(int,void*,int);int genClose(int);
 int genDopen(char*);int genDclose(int);int genMkdir(const char*,int);int genRemove(char*);int genRmdir(char*);
@@ -118,7 +118,7 @@ static DIR *reclaim_dirs[1024];
 static char changed_archive[MAX_PATH];
 static int overwrite_answer=-1,overwrite_prompts,exploit_answer=1;
 static int conflict_answers[3],conflict_count,conflict_index;
-int filerConfirmSaveOverwrite(const char *name){
+int DashSaveConflictChoice(const char *name){
  assert(!handles&&name&&name[0]);overwrite_prompts++;
  if(conflict_count){assert(conflict_index<conflict_count);return conflict_answers[conflict_index++];}
  return overwrite_answer;

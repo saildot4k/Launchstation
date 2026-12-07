@@ -32,7 +32,6 @@ def extract_function(source: str, signature: str) -> str:
 assert "canonicalizePcCardCfPath" in filer_c
 assert 'isPcCardCfPath(path)' in filer_c
 assert 'canonicalizePcCardCfPath(path, cf_path)' in filer_c
-assert 'strcpy(files[nfiles].name, "cf:")' in filer_c
 
 # Check filer_fileops.c online checks and path normalization
 assert "ensurePathPcCardCfOnline" in fileops_c
@@ -56,7 +55,7 @@ assert "genRenameNoReplace(from, to)" in actions_c
 assert "return filerRenameSiblingOnce(old_path, new_path," in actions_c
 assert "!ensurePathPcCardCfOnline(from)" in fileops_c
 
-# Check filer_browser.c root label mapping, title.cfg, and menu disables
+# Check browser root labels and shared menu restrictions.
 assert '{"cf:", "PC CARD CF"}' in browser_c
 assert '{"cf0:", "PC CARD CF"}' in browser_c
 assert 'isPcCardCfPath(path)' in browser_c

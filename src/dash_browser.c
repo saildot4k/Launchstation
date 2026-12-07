@@ -1,8 +1,6 @@
 //--------------------------------------------------------------
 //File name:   dash_browser.c
-//Native dashboard File Browser. Replaces the classic getFilePath() browser
-//whenever the dashboard opens a folder (FILES, DEVICES, Tools, "Show in
-//File Browser").
+//Dashboard File Browser for Files, Devices and Tools.
 //
 //* Folders are read by the background worker; the list stays usable and
 //  a spinner shows while a slow device answers.
@@ -55,8 +53,7 @@ static struct
 	int args_loaded;    /* launch arguments loaded here, not started yet */
 } fb;
 
-/* View and sort choices last the session, like the classic browser's
- * L1 pop-up (they are the classic file_show / file_sort values). */
+/* View and sort choices last the session. */
 static int fb_show = 1; /* 0 names, 1 names + details, 2 titles + details, 3 titles */
 static int fbShowsTitles(int mode)
 {
@@ -371,9 +368,7 @@ static void listDone(void *arg)
 		}
 		fb.n = o;
 		file_show = fbShowsTitles(fb_show) ? 2 : fb_show;
-		/* Shared operations still inspect the legacy globals; native sorting is
-		 * broader and handled here. */
-		file_sort = (fb_sort == FB_SORT_TITLE) ? 2 : (fb_sort == FB_SORT_DATE) ? 3 : 1;
+		/* Sort the browser rows after updating the title setting used by saves. */
 		if (fb_sort != FB_SORT_STORED && fb.n > 1 && !isPartitionList(j->path))
 			fbSortFiles(fb.files, fb.n);
 		fb.free_valid = j->free_valid;
@@ -1492,9 +1487,9 @@ static void actionsMenu(void)
 		ADD(DI_PLUS, "Paste here", nclipFiles > 0 ? (browser_cut ? "move" : "copy") : NULL, !en[PASTE], F_PASTE);
 		if (en[PASTE])
 			ADD(DI_PASTE_RENAME, "Paste with new names...", NULL, 0, F_PASTE_RENAME);
-		if (filerMenuVisible(CREATE_ARCHIVE, en, FILER_MENU_NATIVE))
+		if (filerMenuVisible(CREATE_ARCHIVE, en))
 			ADD(DI_ARCHIVE_CREATE, "Create archive...", nclipFiles > 1 ? "One archive per copied save" : "Save from clipboard", 0, F_CREATE);
-		if (filerMenuVisible(IMPORT_SAVE, en, FILER_MENU_NATIVE))
+		if (filerMenuVisible(IMPORT_SAVE, en))
 			ADD(DI_ARCHIVE_EXTRACT, extract_label, browser_cut ? "Move saves from clipboard into this folder" : "Extract clipboard into this folder", 0, F_IMPORT);
 		if ((ps1_card && en[EXPORT_PS1]) || (en[COPY] && save_kind == FILER_CARD_PS1))
 			ADD(DI_MC, "Save card as...", "Whole PS1 card", 0, F_EXPORT_PS1);
@@ -1502,10 +1497,10 @@ static void actionsMenu(void)
 		ADD(DI_EDIT, "Rename...", NULL, f == NULL || !en[RENAME], F_RENAME);
 		if (!ps1_card)
 			ADD(DI_FOLDER, "New folder...", NULL, !en[NEWDIR], F_NEWDIR);
-		if (filerMenuVisible(NEWICON, en, FILER_MENU_NATIVE))
+		if (filerMenuVisible(NEWICON, en))
 			ADD(DI_IMAGE, "Create folder icon...", "icon.sys", 0, F_NEWICON);
 		ADD(DI_INFO, "Size", NULL, !has_target || !en[GETSIZE], F_SIZE);
-		if (f != NULL && !isDir(f) && filerMenuVisible(OPEN_TEXTEDITOR, en, FILER_MENU_NATIVE))
+		if (f != NULL && !isDir(f) && filerMenuVisible(OPEN_TEXTEDITOR, en))
 			ADD(DI_TEXT, "Open in Text Editor", NULL, 0, F_EDIT);
 #if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
 		if (f && !isDir(f) && fb.nmarked <= 1 && fullPath(f, path, sizeof(path)) && genCmpFileExt(path, "PSU"))
@@ -1515,16 +1510,16 @@ static void actionsMenu(void)
 			int args_disabled = isPcCardCfPath(fb.dir) ? 1 : 0;
 			ADD(DI_LAUNCH_ARGS, "Start with arguments...", args_disabled ? "Direct launch unsupported" : NULL,
 			    args_disabled, F_ARGS);
-			if (filerMenuVisible(TITLE_CFG, en, FILER_MENU_NATIVE))
+			if (filerMenuVisible(TITLE_CFG, en))
 				ADD(DI_SETTINGS, "Create title.cfg", NULL, 0, F_TITLECFG);
 		}
-		if (f != NULL && !isDir(f) && filerMenuVisible(MOUNTVMC0, en, FILER_MENU_NATIVE)) {
+		if (f != NULL && !isDir(f) && filerMenuVisible(MOUNTVMC0, en)) {
 			ADD(DI_MC, "Mount as vmc0:", vmcMounted[0] ? "replaces the mounted one" : NULL, 0, F_VMC0);
 			ADD(DI_MC, "Mount as vmc1:", vmcMounted[1] ? "replaces the mounted one" : NULL, !en[MOUNTVMC1], F_VMC1);
 		}
-		if (filerMenuVisible(TIMEMANIP_CUSTOM, en, FILER_MENU_NATIVE))
+		if (filerMenuVisible(TIMEMANIP_CUSTOM, en))
 			ADD(DI_CLOCK, "Folder dates...", "order the saves", 0, F_DATES);
-		if (f != NULL && !isDir(f) && filerMenuVisible(LAUNCH_ELF_ARGS, en, FILER_MENU_NATIVE))
+		if (f != NULL && !isDir(f) && filerMenuVisible(LAUNCH_ELF_ARGS, en))
 			ADD(DI_LAUNCH_ARGS, "Use as launch arguments", "then choose the application", 0, F_USE_ARGS);
 		ADD(DI_SELECT_ALL, "Select all", NULL, fb.n == 0, F_SELALL);
 		ADD(DI_INVERT_SELECTION, "Invert selection", NULL, fb.n == 0, F_INVERT);

@@ -24,7 +24,6 @@ typedef struct
 } MainExecuteContext;
 
 void ExecuteMainAction(char *pathin, const MainExecuteContext *ctx);
-void ExecuteBrowserFrom(const char *start_dir, const MainExecuteContext *ctx);
 extern void (*mainActionLaunchHook)(const char *path);
 
 #endif

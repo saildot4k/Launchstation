@@ -100,7 +100,7 @@ typedef struct {int unit;} iomanX_iop_file_t;
 static struct {int PSU_HugeNames,PSU_DateNames,PSU_NoOverwrite;} config,*setting=&config;
 static int PSU_content;
 static int PM_flag[MAX_RECURSE],PM_file[MAX_RECURSE],PasteMode,PasteProgress_f,mctype_PSx;
-static int nclipFiles,browser_cut,browser_pushed,browser_cd;
+static int nclipFiles,browser_cut;
 static void filerClearArchiveClipboard(void) {}
 static FILEINFO clipFiles[MAX_ENTRY];static char clipPath[MAX_PATH];
 static unsigned clipIopResetGeneration,generation;
@@ -343,7 +343,7 @@ code+=function(copy,'int filerGetGameTitle(')
 code+=copy[copy.index('int copy('):]
 code+=function(browser,'static int waitForClipboardSourceDevice(')
 code+=function(browser,'int filerPrepareClipboardTransfer(')
-code+=function(browser,'static void subfunc_Paste(')
+code+=function(browser,'static void pasteClipboard(')
 code+=r'''
 static void put(const char *p,const unsigned char *data,int n){int fd=open(p,O_CREAT|O_TRUNC|O_WRONLY,0600);assert(fd>=0);assert(write(fd,data,n)==n);assert(!close(fd));}
 static int matches(const char *p,const unsigned char *data,int n){unsigned char out[70000];int fd=open(p,O_RDONLY);if(fd<0)return 0;int count=read(fd,out,sizeof(out));close(fd);return count==n&&!memcmp(data,out,n);}
@@ -380,7 +380,7 @@ static int matchesPsu(const char *path,int size) {
  }
  close(fd);return !n && done==size;
 }
-static void reset(void){assert(!handles&&!mmce_locked);overwrite_prompt[0]=last_output_path[0]=0;destination_reads=0;small_read_cap=0;last_file_index=last_file_count=0;fatfs_stat_error=0;hdd_attr_calls=mc_attr_calls=mc_normal_files=mc_normal_folders=0;mx4sio_driver_running=0;USB_mass_loaded=1;mmce_fault_phase=mmce_bad_marker=mmce_stat_calls=0;mmce_status=-1;mc_stat_is_dir=mc_stat_checks=psu_metadata=folder_deletes=overwrite_confirms=0;read_cap=4096;write_cap=37;source_ready=load_ok=dash_active=1;reset_preflight=0;fail_open=fail_rewind=fail_read=fail_write=fail_close=fail_listing=cancel_copy=fail_stat=fail_out_open=early_eof=fail_measure=stat_calls=rename_calls=fail_tail_read=fail_tail_write=0;read_calls=write_calls=0;browser_cut=0;browser_cd=0;generation=1;clipIopResetGeneration=1;PasteMode=PM_NORMAL;strcpy(clipPath,"udpfs:/");nclipFiles=1;memset(clipFiles,0,sizeof(clipFiles));strcpy(clipFiles[0].name,"BOOT.ELF");clipFiles[0].stats.FileSizeByte=sizeof(input);}
+static void reset(void){assert(!handles&&!mmce_locked);overwrite_prompt[0]=last_output_path[0]=0;destination_reads=0;small_read_cap=0;last_file_index=last_file_count=0;fatfs_stat_error=0;hdd_attr_calls=mc_attr_calls=mc_normal_files=mc_normal_folders=0;mx4sio_driver_running=0;USB_mass_loaded=1;mmce_fault_phase=mmce_bad_marker=mmce_stat_calls=0;mmce_status=-1;mc_stat_is_dir=mc_stat_checks=psu_metadata=folder_deletes=overwrite_confirms=0;read_cap=4096;write_cap=37;source_ready=load_ok=dash_active=1;reset_preflight=0;fail_open=fail_rewind=fail_read=fail_write=fail_close=fail_listing=cancel_copy=fail_stat=fail_out_open=early_eof=fail_measure=stat_calls=rename_calls=fail_tail_read=fail_tail_write=0;read_calls=write_calls=0;browser_cut=0;generation=1;clipIopResetGeneration=1;PasteMode=PM_NORMAL;strcpy(clipPath,"udpfs:/");nclipFiles=1;memset(clipFiles,0,sizeof(clipFiles));strcpy(clipFiles[0].name,"BOOT.ELF");clipFiles[0].stats.FileSizeByte=sizeof(input);}
 int main(void){
  assert(!strcmp(filerXfromRelativePath("xfrom:/APPS/APP"),"APPS/APP"));
  assert(!strcmp(filerXfromRelativePath("xfrom0:APPS/APP"),"APPS/APP"));
@@ -403,7 +403,7 @@ int main(void){
   put("mc0:/MC_USB/APPLICATION.ELF",input,length);
   reset();browser_cut=cut;strcpy(clipPath,"mc0:/");strcpy(clipFiles[0].name,"MC_USB");
   clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;
-  message[0]=0;subfunc_Paste(message,"usb0:/");
+  message[0]=0;pasteClipboard(message,"usb0:/");
   if(message[0])fprintf(stderr,"MC-to-USB folder failure: %s\n",message);
   assert(!message[0]&&!handles&&generation==1&&last_file_index==1&&last_file_count==1);
   assert(matches("usb0:/MC_USB/APPLICATION.ELF",input,length));
@@ -419,7 +419,7 @@ int main(void){
   const unsigned char old[]="old destination";put("usb0:/FATFS_GUARD.ELF",old,sizeof(old));
   reset();browser_cut=cut;fatfs_stat_error=fatfs_failures[i];
   strcpy(clipPath,"mc0:/");strcpy(clipFiles[0].name,"FATFS_GUARD.ELF");
-  message[0]=0;subfunc_Paste(message,"usb0:/");
+  message[0]=0;pasteClipboard(message,"usb0:/");
   assert(!message[0]&&!handles&&!stat_calls&&!rename_calls);
   assert(matches("usb0:/FATFS_GUARD.ELF",input,257));
   assert(cut?access("mc0:/FATFS_GUARD.ELF",F_OK)<0:matches("mc0:/FATFS_GUARD.ELF",input,257));
@@ -433,7 +433,7 @@ int main(void){
   read_cap=65536;write_cap=4093;
   clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;
   char dest[12];snprintf(dest,sizeof(dest),"mmce%d:/",port);
-  message[0]=0;subfunc_Paste(message,dest);
+  message[0]=0;pasteClipboard(message,dest);
   if(message[0])fprintf(stderr,"MC-to-MMCE failure: %s\n",message);
   assert(!message[0]&&!handles&&!mmce_locked&&!mmce_stat_calls&&!stat_calls&&!rename_calls&&generation==1);
   assert(copy_diag.total==15523560&&copy_diag.done==15523560);
@@ -447,7 +447,7 @@ int main(void){
  reset();strcpy(clipPath,"mc0:/");strcpy(clipFiles[0].name,"COUNT_TREE");
  clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;
  strcpy(clipFiles[1].name,"COUNT_LAST.BIN");nclipFiles=2;
- message[0]=0;subfunc_Paste(message,"usb0:/");
+ message[0]=0;pasteClipboard(message,"usb0:/");
  assert(!message[0]&&!handles&&last_file_index==4&&last_file_count==4);
  /* Both MMCE units work in either direction with MC/USB and each other,
   * including shorter direct overwrites with no stale trailing bytes. */
@@ -457,14 +457,14 @@ int main(void){
   int length=attempt?17:257;char from[MAX_PATH];
   snprintf(from,sizeof(from),"%sROUTE.BIN",routes[route][0]);put(from,input,length);
   reset();strcpy(clipPath,routes[route][0]);strcpy(clipFiles[0].name,"ROUTE.BIN");
-  clipFiles[0].stats.FileSizeByte=length;message[0]=0;subfunc_Paste(message,(char*)routes[route][1]);
+  clipFiles[0].stats.FileSizeByte=length;message[0]=0;pasteClipboard(message,(char*)routes[route][1]);
   assert(!message[0]&&!handles&&!mmce_locked&&generation==1);
   snprintf(target,sizeof(target),"%sROUTE.BIN",routes[route][1]);assert(matches(target,input,length));
  }
  for(unsigned route=0;route<sizeof(routes)/sizeof(routes[0]);route++) {
   char from[MAX_PATH];snprintf(from,sizeof(from),"%sMOVE.BIN",routes[route][0]);put(from,input,257);
   reset();browser_cut=1;strcpy(clipPath,routes[route][0]);strcpy(clipFiles[0].name,"MOVE.BIN");
-  clipFiles[0].stats.FileSizeByte=257;message[0]=0;subfunc_Paste(message,(char*)routes[route][1]);
+  clipFiles[0].stats.FileSizeByte=257;message[0]=0;pasteClipboard(message,(char*)routes[route][1]);
   assert(!message[0]&&!handles&&!nclipFiles&&access(from,F_OK)<0);
   snprintf(target,sizeof(target),"%sMOVE.BIN",routes[route][1]);assert(matches(target,input,257));
  }
@@ -479,7 +479,7 @@ int main(void){
   else mmce_status=failure==4?2:255;
   iox_stat_t reply;assert(genGetStat("mmce0:/GUARD.BIN",&reply)<0&&!mmce_locked);
   assert(matches("mmce0:/GUARD.BIN",guard,sizeof(guard)));
-  int lookups=stat_calls;message[0]=0;subfunc_Paste(message,"mmce0:/");
+  int lookups=stat_calls;message[0]=0;pasteClipboard(message,"mmce0:/");
   assert(!message[0]&&!handles&&!mmce_locked&&stat_calls==lookups&&!rename_calls);
   assert(matches("mmce0:/GUARD.BIN",input,257));
   assert(browser_cut?access("mc0:/GUARD.BIN",F_OK)<0:matches("mc0:/GUARD.BIN",input,257));
@@ -493,14 +493,14 @@ int main(void){
  assert(mmce_stat_calls==before_stat&&!mmce_locked);
  for(int device=0;device<3;device++)for(int attempt=0;attempt<3;attempt++){
   reset();message[0]=0;char dest[12];strcpy(dest,destinations[device]);
-  subfunc_Paste(message,dest);assert(!message[0]&&!handles);
+  pasteClipboard(message,dest);assert(!message[0]&&!handles);
   snprintf(target,sizeof(target),"%sBOOT.ELF",dest);assert(matches(target,input,sizeof(input)));
  }
  /* Legacy host: cannot stat files; new and shorter replacement writes must work. */
  for(int attempt=0;attempt<3;attempt++){
   int length=attempt==2?17:(int)sizeof(input);
   put("usb0:/HOST.BIN",input,length);reset();strcpy(clipPath,"usb0:/");strcpy(clipFiles[0].name,"HOST.BIN");
-  message[0]=0;subfunc_Paste(message,"host:/");assert(!message[0]&&!handles);
+  message[0]=0;pasteClipboard(message,"host:/");assert(!message[0]&&!handles);
   assert(matches("host:/HOST.BIN",input,length));
  }
  /* Exercise all fixture boundary lengths through ordinary and replacement I/O. */
@@ -509,7 +509,7 @@ int main(void){
   put("udpfs:/BOUNDARY.BIN",input,lengths[length]);unlink("mc0:/BOUNDARY.BIN");
   for(int attempt=0;attempt<2;attempt++){
    reset();strcpy(clipFiles[0].name,"BOUNDARY.BIN");clipFiles[0].stats.FileSizeByte=lengths[length];
-   message[0]=0;subfunc_Paste(message,"mc0:/");assert(!message[0]&&!handles);
+   message[0]=0;pasteClipboard(message,"mc0:/");assert(!message[0]&&!handles);
    assert(matches("mc0:/BOUNDARY.BIN",input,lengths[length]));
   }
  }
@@ -521,7 +521,7 @@ int main(void){
   if(failure==3)fail_write=1;if(failure==4)fail_close=1;if(failure==5)cancel_copy=1;
   if(failure==6)load_ok=0;if(failure==7){source_ready=0;reset_preflight=1;}
   if(failure==8)fail_out_open=1;if(failure==9)early_eof=1;if(failure==10)fail_measure=1;
-  message[0]=0;subfunc_Paste(message,"mc0:/");
+  message[0]=0;pasteClipboard(message,"mc0:/");
   assert(message[0]&&strstr(message,stages[failure])&&strstr(message,"fixture-head"));
   assert(!handles&&nclipFiles==1&&matches("udpfs:/BOOT.ELF",input,sizeof(input)));
   int before_destination=failure==0||failure==1||failure==6||failure==7||failure==10;
@@ -540,7 +540,7 @@ int main(void){
   snprintf(from,sizeof(from),folder?"mmce0:/MC-PASTE/SETTINGS.INI":"mmce0:/MC-PASTE.INI");put(from,input,length);
   reset();strcpy(clipPath,"mmce0:/");strcpy(clipFiles[0].name,folder?"MC-PASTE":"MC-PASTE.INI");
   clipFiles[0].stats.AttrFile=folder?sceMcFileAttrSubdir:0;clipFiles[0].stats.FileSizeByte=length;
-  mc_stat_is_dir=1;fail_stat=1;browser_cut=cut;message[0]=0;subfunc_Paste(message,dest);
+  mc_stat_is_dir=1;fail_stat=1;browser_cut=cut;message[0]=0;pasteClipboard(message,dest);
   assert(!message[0]&&!handles&&!stat_calls&&!mc_stat_checks&&!rename_calls&&!destination_reads);
   snprintf(target,sizeof(target),folder?"%sMC-PASTE/SETTINGS.INI":"%sMC-PASTE.INI",dest);
   assert(matches(target,input,length));assert(cut?access(from,F_OK)<0:matches(from,input,length));
@@ -554,31 +554,31 @@ int main(void){
   snprintf(directory,sizeof(directory),"%sREAL-DIR",dest);mkdir(directory,0700);
   snprintf(child,sizeof(child),"%s/KEEP.BIN",directory);put(child,input,17);
   put("udpfs:/REAL-DIR",input,72);reset();browser_cut=1;strcpy(clipFiles[0].name,"REAL-DIR");
-  message[0]=0;subfunc_Paste(message,dest);
+  message[0]=0;pasteClipboard(message,dest);
   assert(strstr(message,"Opening destination (-21)")&&!handles&&!stat_calls&&!rename_calls&&!write_calls);
   assert(nclipFiles==1&&matches("udpfs:/REAL-DIR",input,72)&&matches(child,input,17));
  }
  /* Nested ordinary folders use the same production recursion. */
  reset();mkdir("udpfs:/NESTED",0700);put("udpfs:/NESTED/CHILD.BIN",input,257);
  strcpy(clipFiles[0].name,"NESTED");clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;
- message[0]=0;subfunc_Paste(message,"mc0:/");assert(!message[0]);assert(matches("mc0:/NESTED/CHILD.BIN",input,257));
+ message[0]=0;pasteClipboard(message,"mc0:/");assert(!message[0]);assert(matches("mc0:/NESTED/CHILD.BIN",input,257));
  /* A failed source listing must not report a successful empty folder copy. */
  reset();strcpy(clipFiles[0].name,"NESTED");clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;fail_listing=1;
- message[0]=0;subfunc_Paste(message,"mc1:/");assert(strstr(message,"Counting source files (-5)"));
+ message[0]=0;pasteClipboard(message,"mc1:/");assert(strstr(message,"Counting source files (-5)"));
  /* An empty folder can be pasted repeatedly even without a game-save title. */
  reset();mkdir("udpfs:/EMPTY",0700);strcpy(clipFiles[0].name,"EMPTY");clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;
- for(int attempt=0;attempt<3;attempt++){message[0]=0;subfunc_Paste(message,"mc0:/");assert(!message[0]&&!handles);}
+ for(int attempt=0;attempt<3;attempt++){message[0]=0;pasteClipboard(message,"mc0:/");assert(!message[0]&&!handles);}
  /* Same-directory paste is a no-op, even for Cut. Preserve the source and
   * do not perform device setup, copy I/O, or move-source deletion. */
  for(int cut=0;cut<2;cut++) {
   reset();strcpy(clipPath,"mc0:/");browser_cut=cut;message[0]=0;
   put("mc0:/BOOT.ELF",input,sizeof(input));load_ok=source_ready=0;
-  subfunc_Paste(message,"mc0:/");
-  assert(!message[0] && browser_cd && !handles && !read_calls && !write_calls);
+  pasteClipboard(message,"mc0:/");
+  assert(!message[0] && !handles && !read_calls && !write_calls);
   assert(nclipFiles==(cut?0:1));assert(matches("mc0:/BOOT.ELF",input,sizeof(input)));
  }
  /* Repeated operations clear prior error state, and formatting is bounded. */
- reset();message[0]=0;subfunc_Paste(message,"mc0:/");assert(!message[0]);
+ reset();message[0]=0;pasteClipboard(message,"mc0:/");assert(!message[0]);
  char bounded[17];memset(bounded,'x',sizeof(bounded));filerCopyDiagFormat(bounded,16,-1);assert(!bounded[15]&&bounded[16]=='x');
 
  /* Reproduce the reported MC stat response: it classified the new archive's
@@ -594,7 +594,7 @@ int main(void){
    snprintf(target,sizeof(target),"%sAPP_LAUNCHSTATION/icon.sys",dest);put(target,icon,sizeof(icon));
    small_read_cap=7; /* A short header read used to hide a valid existing title. */
   }
-  message[0]=0;subfunc_Paste(message,dest);
+  message[0]=0;pasteClipboard(message,dest);
   if(message[0])fprintf(stderr,"PSU failure: %s\n",message);
   assert(!message[0] && !handles && !copy_diag.error && generation==1);
   assert(!mc_stat_checks && psu_metadata==4 && last_file_index==3 && last_file_count==3);
@@ -613,7 +613,7 @@ int main(void){
  strcpy(clipPath,"mc0:/");strcpy(clipFiles[0].name,"APP_LAUNCHSTATION");
  memcpy(clipFiles[0].stats.EntryName,"APP_LAUNCHSTATION",16);
  clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;write_cap=read_cap=65536;
- message[0]=0;subfunc_Paste(message,"usb0:/PSU-CREATE/");
+ message[0]=0;pasteClipboard(message,"usb0:/PSU-CREATE/");
  if(message[0])fprintf(stderr,"PSU creation failure: %s\n",message);
  assert(!message[0]&&!handles&&last_file_index==3&&last_file_count==3);
  u64 psu_files=0;assert(!copyCountPsuFiles("usb0:/PSU-CREATE/APP_LAUNCHSTATION.psu",&psu_files));
@@ -623,33 +623,33 @@ int main(void){
  reset();PasteMode=PM_PSU_BACKUP;strcpy(clipPath,"mc0:/");
  strcpy(clipFiles[0].name,"APP_LAUNCHSTATION");memcpy(clipFiles[0].stats.EntryName,"APP_LAUNCHSTATION",16);
  clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;write_cap=read_cap=65536;
- message[0]=0;subfunc_Paste(message,"usb0:/PSU-CREATE/");assert(!message[0]&&!handles);
+ message[0]=0;pasteClipboard(message,"usb0:/PSU-CREATE/");assert(!message[0]&&!handles);
  mkdir("mc0:/SECOND_SAVE",0700);put("mc0:/SECOND_SAVE/ONE.BIN",input,1);
  reset();PasteMode=PM_PSU_BACKUP;strcpy(clipPath,"mc0:/");
  strcpy(clipFiles[0].name,"APP_LAUNCHSTATION");memcpy(clipFiles[0].stats.EntryName,"APP_LAUNCHSTATION",16);
  clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;strcpy(clipFiles[1].name,"SECOND_SAVE");
  memcpy(clipFiles[1].stats.EntryName,"SECOND_SAVE",11);clipFiles[1].stats.AttrFile=sceMcFileAttrSubdir;
  nclipFiles=2;write_cap=read_cap=65536;
- message[0]=0;subfunc_Paste(message,"usb0:/PSU-CREATE/");
+ message[0]=0;pasteClipboard(message,"usb0:/PSU-CREATE/");
  assert(!message[0]&&!handles&&last_file_index==4&&last_file_count==4);
  config.PSU_DateNames=config.PSU_NoOverwrite=0;
- reset();mc_stat_is_dir=1;message[0]=0;subfunc_Paste(message,"mc0:/APP_LAUNCHSTATION/");
+ reset();mc_stat_is_dir=1;message[0]=0;pasteClipboard(message,"mc0:/APP_LAUNCHSTATION/");
  assert(!message[0] && !mc_stat_checks && !handles);
  assert(matches("mc0:/APP_LAUNCHSTATION/BOOT.ELF",input,sizeof(input)));
  assert(matchesPsu("mc0:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",1443120));
  /* A real write failure still reports the failing entry and can be retried
   * over the empty restore folder left behind, with overwrite confirmation. */
  mkdir("mc0:/PSU-FAIL",0700);reset();PasteMode=PM_PSU_RESTORE;strcpy(clipFiles[0].name,"SAVE.PSU");
- mc_stat_is_dir=1;fail_write=1;message[0]=0;subfunc_Paste(message,"mc0:/PSU-FAIL/");
+ mc_stat_is_dir=1;fail_write=1;message[0]=0;pasteClipboard(message,"mc0:/PSU-FAIL/");
  assert(strstr(message,"Writing destination (-28)") && strstr(message,"LAUNCHSTATION.ELF") && !handles);
  assert(!mc_stat_checks && access("mc0:/PSU-FAIL/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",F_OK)<0);
  reset();PasteMode=PM_PSU_RESTORE;strcpy(clipFiles[0].name,"SAVE.PSU");mc_stat_is_dir=1;
- message[0]=0;subfunc_Paste(message,"mc0:/PSU-FAIL/");
+ message[0]=0;pasteClipboard(message,"mc0:/PSU-FAIL/");
  assert(!message[0] && !handles && folder_deletes==1 && overwrite_confirms==1);
  assert(matchesPsu("mc0:/PSU-FAIL/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",1443120));
  makePsu("udpfs:/TRUNC.PSU");assert(!truncate("udpfs:/TRUNC.PSU",4*512+1000));
  mkdir("mc0:/PSU-TRUNC",0700);reset();PasteMode=PM_PSU_RESTORE;strcpy(clipFiles[0].name,"TRUNC.PSU");
- message[0]=0;subfunc_Paste(message,"mc0:/PSU-TRUNC/");
+ message[0]=0;pasteClipboard(message,"mc0:/PSU-TRUNC/");
  assert(strstr(message,"Counting source files (-5)") && strstr(message,"TRUNC.PSU") && !handles);
  /* Full device-family matrix: real copy, move and stack policy; file I/O,
   * mounts, flash RPC and VMCMAN rename contract use host adapters. Logical
@@ -672,7 +672,7 @@ int main(void){
   fixtureDir(src,src_dir);fixtureDir(dst,dst_dir);
   reset();int policy=devicePrepareTransfer(src,dst);
   if(policy==TRANSFER_STACK_INCOMPATIBLE){
-   strcpy(clipPath,src);message[0]=0;subfunc_Paste(message,dst);
+   strcpy(clipPath,src);message[0]=0;pasteClipboard(message,dst);
    assert(!handles&&!read_calls&&!write_calls);blocked++;continue;
   }
   assert(policy==TRANSFER_STACK_READY);pairs++;
@@ -684,7 +684,7 @@ int main(void){
    clipFiles[0].stats.FileSizeByte=sizes[attempt];browser_cut=attempt==3;
    snprintf(from,sizeof(from),"%sMATRIX.BIN",src_dir);put(from,input,sizes[attempt]);
    snprintf(target,sizeof(target),"%sMATRIX.BIN",dst_dir);if(!attempt)unlink(target);
-   message[0]=0;subfunc_Paste(message,dst);
+   message[0]=0;pasteClipboard(message,dst);
    if(message[0])fprintf(stderr,"Matrix %s -> %s attempt %d: %s\n",src,dst,attempt,message);
    assert(!message[0]&&!handles&&!stat_calls&&!rename_calls&&!destination_reads&&matches(target,input,sizes[attempt]));
    assert(browser_cut?(!nclipFiles&&access(from,F_OK)<0):matches(from,input,sizes[attempt]));file_ops++;
@@ -697,7 +697,7 @@ int main(void){
    snprintf(from,sizeof(from),"%sTREE/LEAF.BIN",src_dir);put(from,input,257);
    reset();read_cap=127;write_cap=31;strcpy(clipPath,src);strcpy(clipFiles[0].name,"TREE");
    clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;browser_cut=cut;
-   message[0]=0;subfunc_Paste(message,dst);
+   message[0]=0;pasteClipboard(message,dst);
    if(message[0])fprintf(stderr,"Folder matrix %s -> %s: %s\n",src,dst,message);
    assert(!message[0]&&!handles&&!stat_calls&&!rename_calls&&!destination_reads);snprintf(target,sizeof(target),"%sTREE/LEAF.BIN",dst_dir);
    assert(matches(target,input,257));snprintf(target,sizeof(target),"%sTREE/EMPTY",dst_dir);
@@ -720,7 +720,7 @@ int main(void){
   strcpy(clipFiles[0].name,"TAIL.BIN");clipFiles[0].stats.FileSizeByte=boundaries[b];
   char from[MAX_PATH];snprintf(from,sizeof(from),"%sTAIL.BIN",clipPath);putPattern(from,boundaries[b]);
   snprintf(target,sizeof(target),"%sTAIL.BIN",tail_dest[d]);if(!attempt)unlink(target);
-  message[0]=0;subfunc_Paste(message,(char*)tail_dest[d]);
+  message[0]=0;pasteClipboard(message,(char*)tail_dest[d]);
   assert(!message[0]&&!handles&&matchesPsu(target,boundaries[b]));boundary_ops++;
  }
  /* Premature EOF or a stalled write on byte 257 must retain a Cut source.
@@ -730,7 +730,7 @@ int main(void){
   put("udpfs:/LAST.BIN",input,257);unlink("mmce0:/LAST.BIN");
   if(replacing)put("mmce0:/LAST.BIN",guard,sizeof(guard));
   fail_tail_read=reading;fail_tail_write=!reading;message[0]=0;
-  subfunc_Paste(message,"mmce0:/");
+  pasteClipboard(message,"mmce0:/");
   assert(strstr(message,reading?"Reading source":"Writing destination")&&!handles&&nclipFiles==1);
   assert(matches("udpfs:/LAST.BIN",input,257));
   assert(access("mmce0:/LAST.BIN",F_OK)<0);
@@ -739,7 +739,7 @@ int main(void){
  reset();browser_cut=1;nclipFiles=2;fail_read=2;
  strcpy(clipFiles[0].name,"FIRST.BIN");clipFiles[1]=clipFiles[0];strcpy(clipFiles[1].name,"SECOND.BIN");
  put("udpfs:/FIRST.BIN",input,257);put("udpfs:/SECOND.BIN",input,257);
- unlink("mmce0:/FIRST.BIN");unlink("mmce0:/SECOND.BIN");message[0]=0;subfunc_Paste(message,"mmce0:/");
+ unlink("mmce0:/FIRST.BIN");unlink("mmce0:/SECOND.BIN");message[0]=0;pasteClipboard(message,"mmce0:/");
  assert(strstr(message,"Reading source")&&!handles&&nclipFiles==2);
  assert(matches("udpfs:/FIRST.BIN",input,257)&&matches("udpfs:/SECOND.BIN",input,257));
  assert(matches("mmce0:/FIRST.BIN",input,257)&&access("mmce0:/SECOND.BIN",F_OK)<0);
@@ -753,7 +753,7 @@ int main(void){
   reset();strcpy(clipPath,network?"udpfs:/":"usb0:/");
   if(network){mkdir("udpfs:/OSD-APP",0700);put("udpfs:/OSD-APP/BOOT.ELF",input,257);}
   strcpy(clipFiles[0].name,"OSD-APP");clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;
-  message[0]=0;subfunc_Paste(message,dest);assert(!message[0]&&!handles);
+  message[0]=0;pasteClipboard(message,dest);assert(!message[0]&&!handles);
   assert(mc_attr_calls==2&&mc_normal_files==1&&mc_normal_folders==1&&mc_last_port==port);
   assert(mc_last_flags==(network?4:MC_SFI));
  }
@@ -765,7 +765,7 @@ int main(void){
   clipFiles[0].stats.AttrFile=MC_ATTR_norm_folder|sceMcFileAttrPDAExec|sceMcFileAttrDupProhibit;
   clipFiles[0].stats.Reserve1=0x1234;clipFiles[0].stats.Reserve2=0x98765432;
   clipFiles[0].stats._Create.Year=2001;clipFiles[0].stats._Modify.Year=2026;
-  sceMcTblGetDir expected=clipFiles[0].stats;message[0]=0;subfunc_Paste(message,dest);
+  sceMcTblGetDir expected=clipFiles[0].stats;message[0]=0;pasteClipboard(message,dest);
   assert(!message[0]&&!handles&&mc_attr_calls==1&&mc_last_port==1-source_port&&mc_last_flags==MC_SFI);
   assert(!memcmp(&mc_last_info,&expected,sizeof(expected)));
  }
@@ -775,7 +775,7 @@ int main(void){
   fixtureDir(dest,dir);mkdir(dir,0700);
   reset();strcpy(clipPath,"mc0:/");strcpy(clipFiles[0].name,"OSD-HDD");
   clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir|((kind&1)?sceMcFileAttrDupProhibit:0)|((kind&2)?sceMcFileAttrPDAExec:0);
-  message[0]=0;subfunc_Paste(message,dest);assert(!message[0]&&!handles);
+  message[0]=0;pasteClipboard(message,dest);assert(!message[0]&&!handles);
   assert(hdd_attr_calls==((kind&2)?0:1));
   if(!(kind&2)){assert(hdd_last_attr==((kind&1)?HDD_ATTR_save_prot_folder:HDD_ATTR_save_folder));
    snprintf(target,sizeof(target),"pfs%d:/OSD-ROOT/OSD-HDD/",unit);assert(!strcmp(hdd_last_path,target));}
@@ -784,7 +784,7 @@ int main(void){
  for(int i=0;i<2;i++) {
   char dir[MAX_PATH];fixtureDir(no_hdd_flag[i],dir);mkdir(dir,0700);
   reset();strcpy(clipPath,"mc0:/");strcpy(clipFiles[0].name,"OSD-HDD");clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;
-  message[0]=0;subfunc_Paste(message,(char*)no_hdd_flag[i]);assert(!message[0]&&!hdd_attr_calls&&!handles);
+  message[0]=0;pasteClipboard(message,(char*)no_hdd_flag[i]);assert(!message[0]&&!hdd_attr_calls&&!handles);
  }
  puts("PASS: R3Z MC0/MC1 normalization and preserved application/protection metadata; __common HDD-OSD flags 0xC4A7/0xC4AF, level and PDA exclusions");
  /* Full 32-byte card names, nested well beyond the driver's leaf limit. */
@@ -795,7 +795,7 @@ int main(void){
   strcat(dest,"/SECOND-FOLDER");mkdir(dest,0700);strcat(dest,"/");
   reset();strcpy(clipPath,"usb0:/");strcpy(clipFiles[0].name,long_leaf);
   int size=attempt?17:257;snprintf(from,sizeof(from),"usb0:/%s",long_leaf);put(from,input,size);
-  message[0]=0;subfunc_Paste(message,dest);assert(!message[0]&&!handles);
+  message[0]=0;pasteClipboard(message,dest);assert(!message[0]&&!handles);
   snprintf(target,sizeof(target),"%s%s",dest,long_leaf);assert(matches(target,input,size));
  }
  /* Save/archive actions share Paste's real compatibility and source-ready policy. */

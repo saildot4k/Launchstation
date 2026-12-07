@@ -61,13 +61,9 @@ int vmcMounted[2] = {0, 0};                          //flags true for mounted VM
 int vmc_PartyIndex[2] = {-1, -1};                    //PFS index for each VMC, unless -1
 int Party_vmcIndex[MOUNT_LIMIT] = {-1, -1, -1, -1};  //VMC for each PFS, unless -1
 unsigned char *elisaFnt = NULL;
-int elisa_failed = FALSE;  //Set at failure to load font, cleared at browser entry
-u64 freeSpace;
-int mcfreeSpace;
-int mctype_PSx;  //dlanor: Needed for proper scaling of mcfreespace
-int vfreeSpace;  //flags validity of freespace value
+int mctype_PSx;
 int browser_cut;
-int nclipFiles, nmarks;
+int nclipFiles;
 unsigned int clipIopResetGeneration;
 #ifdef DVRP
 static int ndvrpparties;
@@ -76,8 +72,6 @@ int latestDVRPMount = -1;
 #endif
 
 int file_show = FILE_SHOW_NAME_DETAILS;
-int file_sort = 1;  //dlanor: 0==none, 1==name, 2==title, 3==mtime
-int file_sort_descending = FALSE; // inverse order within folder/ELF grouping
 int size_valid = 0;
 int time_valid = 0;
 static char hddParties[2][MAX_PARTITIONS][MAX_PART_NAME + 1];
@@ -85,7 +79,7 @@ static int hddNparties[2] = {0, 0};
 #ifdef DVRP
 static char dvrParties[MAX_PARTITIONS][MAX_PART_NAME + 1];
 #endif
-char clipPath[MAX_PATH], LastDir[MAX_NAME], marks[MAX_ENTRY];
+char clipPath[MAX_PATH], LastDir[MAX_NAME];
 FILEINFO clipFiles[MAX_ENTRY];
 int fileMode = FIO_S_IRUSR | FIO_S_IWUSR | FIO_S_IXUSR | FIO_S_IRGRP | FIO_S_IWGRP | FIO_S_IXGRP | FIO_S_IROTH | FIO_S_IWOTH | FIO_S_IXOTH;
 
@@ -98,41 +92,8 @@ int fileMode = FIO_S_IRUSR | FIO_S_IWUSR | FIO_S_IXUSR | FIO_S_IRGRP | FIO_S_IWG
 #define FILEOP_TRACE 0
 #endif
 
-char cnfmode_extU[CNFMODE_CNT][4] = {
-    "*",    // cnfmode FALSE
-    "ELF",  // cnfmode TRUE
-    "IRX",  // cnfmode USBD_IRX_CNF
-    "IRX",  // cnfmode USBKBD_IRX_CNF
-    "KBD",  // cnfmode KBDMAP_FILE_CNF
-    "CNF",  // cnfmode CNF_PATH_CNF
-    "*",    // cnfmode TEXT_CNF
-    "",     // cnfmode DIR_CNF
-    "IRX",  // cnfmode USBMASS_IRX_CNF
-    "LNG",  // cnfmode LANG_CNF
-    "FNT",  // cnfmode FONT_CNF
-    "*",    // cnfmode SAVE_CNF
-    "ELF"   // cnfmode ELF_FILE_CNF
-};
-
-char cnfmode_extL[CNFMODE_CNT][4] = {
-    "*",    // cnfmode FALSE
-    "elf",  // cnfmode TRUE
-    "irx",  // cnfmode USBD_IRX_CNF
-    "irx",  // cnfmode USBKBD_IRX_CNF
-    "kbd",  // cnfmode KBDMAP_FILE_CNF
-    "cnf",  // cnfmode CNF_PATH_CNF
-    "*",    // cnfmode TEXT_CNF
-    "",     // cnfmode DIR_CNF
-    "irx",  // cnfmode USBMASS_IRX_CNF
-    "lng",  // cnfmode LANG_CNF
-    "fnt",  // cnfmode FONT_CNF
-    "*",    // cnfmode SAVE_CNF
-    "elf"   // cnfmode ELF_FILE_CNF
-};
 #if defined(ETH) || defined(UDPFS)
-int host_ready = 0;
 int host_error = 0;
-int host_elflist = 0;
 int host_use_Bsl = 1;  //By default assume that host paths use backslash
 #endif
 #ifdef UDPFS
@@ -457,7 +418,6 @@ int readXFROM(const char *path, FILEINFO *info, int max)
 //endfunc readXFROM
 //--------------------------------------------------------------
 #endif
-#ifndef LIBCDVD_LEGACY
 int readCD(const char *path, FILEINFO *info, int max)
 {
 	iox_dirent_t record;
@@ -505,9 +465,6 @@ int readCD(const char *path, FILEINFO *info, int max)
 closed = fileXioDclose(dd);
 	return result < 0 ? result : closed < 0 ? closed : n;
 }
-#else
-#include "snippets/readCD.h"
-#endif
 //------------------------------
 //endfunc readCD
 //--------------------------------------------------------------
@@ -637,11 +594,6 @@ static void setPartyListForDevice(const char *device)
 		qsort(hddParties[unit], hddNparties[unit], sizeof(hddParties[unit][0]), hddPartyNameCmp);
 }
 
-void setPartyList(void)
-{
-	setPartyListForDevice("hdd0:");
-}
-
 /* Prepare drivers, HDD partitions, and unresolved/reinserted physical cards
  * on the UI thread before getDir() runs on the dashboard's worker. Unknown
  * or cached-absent cards need a fresh handshake before browsing. */
@@ -768,8 +720,7 @@ int genFixPath(const char *inp_path, char *gen_path)
 	if (!strncmp(uLE_path, "mc1:", 4)) {
 		ensureMemoryCardPortAccessible(1);
 	} else if (!strncmp(uLE_path, "cdfs", 4)) {  //if using CD or DVD disc path
-		LCDVD_FLUSHCACHE();
-		LCDVD_DISKREADY(0);
+		sceCdDiskReady(0);
 		//end of clause for using a CD or DVD path
 
 	} else if (!strncmp(uLE_path, "usb", 3)) {  //if using USB alias path
@@ -1222,41 +1173,6 @@ int prepareUsbRootBrowse(void)
 //------------------------------
 //endfunc prepareUsbRootBrowse
 //--------------------------------------------------------------
-static int addRootUsbDeviceEntry(FILEINFO *files, int nfiles, int unit)
-{
-	if (unit < 0) {
-		strcpy(files[nfiles].name, "usb:");
-	} else if (unit <= 9) {
-		snprintf(files[nfiles].name, sizeof(files[nfiles].name), "usb%d:", unit);
-	} else
-		return nfiles;
-
-	files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-
-	return nfiles;
-}
-
-static int addRootUsbDeviceEntries(FILEINFO *files, int nfiles)
-{
-	int i, added;
-
-	added = 0;
-	if (USB_mass_scanned) {
-		for (i = 0; (i < USB_mass_max_drives) && (i < USB_BROWSER_MAX_DRIVES); i++) {
-			if (USB_mass_ix[i] == 0)
-				continue;
-
-			nfiles = addRootUsbDeviceEntry(files, nfiles, i);
-			added = 1;
-		}
-	}
-
-	if (!added)
-		nfiles = addRootUsbDeviceEntry(files, nfiles, -1);
-
-	return nfiles;
-}
-
 static int isMx4sioRootPath(const char *path)
 {
 	if (path == NULL)
@@ -1275,17 +1191,6 @@ void discardNextMx4sioRootListing(const char *path)
 static int memoryCardResultIndicatesPresent(int ret)
 {
 	return (ret == -1 || ret == 0);
-}
-
-static int rootMemoryCardExists(int port)
-{
-	if (port < 0 || port > 1)
-		return FALSE;
-
-	if (boot_show_all_devices || setting == NULL || !setting->Hide_MCMMCE)
-		return TRUE;
-
-	return root_mc_present[port];
 }
 
 /* A request with no trustworthy result keeps the slot's last-known state but
@@ -1355,9 +1260,6 @@ int pollRootMemoryCardDevices(void)
 	return FALSE;
 }
 
-//------------------------------
-//endfunc addRootUsbDeviceEntries
-//--------------------------------------------------------------
 int readGENERIC(const char *path, FILEINFO *info, int max)
 {
 	iox_dirent_t record;
@@ -1448,23 +1350,6 @@ copy_passthrough:
 }
 #endif
 //--------------------------------------------------------------
-char *makeFslPath(char *dp, char *sp)
-{
-	int i;
-	char ch;
-
-	for (i = 0; i < MAX_PATH - 1; i++) {
-		ch = sp[i];
-		if (ch == '\\')
-			dp[i] = '/';
-		else
-			dp[i] = ch;
-		if (!ch)
-			break;
-	}
-	return dp;
-}
-//--------------------------------------------------------------
 #if defined(ETH) || defined(UDPFS)
 #ifdef UDPFS
 static int initUDPFS(void)
@@ -1473,8 +1358,6 @@ static int initUDPFS(void)
 
 	ret = load_udpfs();
 	host_error = 1;
-	host_elflist = 0;
-	host_ready = 1;
 	if (!ret) return -ENODEV;
 	fd = fileXioDopen("udpfs:/");
 	if (fd < 0) return fd;
@@ -1491,18 +1374,10 @@ void initHOST(void)
 	int fd;
 
 	load_ps2host();
-	host_error = 0;
-	if ((fd = fileXioOpen("host:elflist.txt", FIO_O_RDONLY, 0)) >= 0) {
-		fileXioClose(fd);
-		host_elflist = 1;
-	} else {
-		host_elflist = 0;
-		if ((fd = fileXioDopen("host:")) >= 0)
-			fileXioDclose(fd);
-		else
-			host_error = 1;
-	}
-	host_ready = 1;
+	fd = fileXioDopen("host:");
+	host_error = fd < 0;
+	if (fd >= 0)
+		fileXioDclose(fd);
 }
 #endif
 #ifdef ETH
@@ -1511,64 +1386,18 @@ int readHOST(const char *path, FILEINFO *info, int max)
 	iox_dirent_t hostcontent;
 	int hfd, rv, closed, hostcount = 0;
 	char host_path[MAX_PATH];
-	char Win_path[MAX_PATH];
 
+	if (max <= 0)
+		return 0;
 	initHOST();
-	snprintf(host_path, MAX_PATH, "%s", path);
-
-	if (!strncmp(path, "host:/", 6))
-		strcpy(host_path + 5, path + 6);
-	if (host_elflist && !strcmp(host_path, "host:")) {
-		int size, contentptr;
-		char *elflisttxt, elflistchar;
-		char host_next[MAX_PATH];
-
-		if ((hfd = fileXioOpen("host:elflist.txt", FIO_O_RDONLY, 0)) < 0)
-			return 0;
-		if ((size = fileXioLseek(hfd, 0, SEEK_END)) <= 0) {
-			fileXioClose(hfd);
-			return 0;
-		}
-		elflisttxt = (char *)memalign(64, size);
-		fileXioLseek(hfd, 0, SEEK_SET);
-		fileXioRead(hfd, elflisttxt, size);
-		fileXioClose(hfd);
-		contentptr = 0;
-		for (rv = 0; rv <= size; rv++) {
-			elflistchar = elflisttxt[rv];
-			if ((elflistchar == 0x0a) || (rv == size)) {
-				host_next[contentptr] = 0;
-				snprintf(host_path, sizeof(host_path), "host:%.*s", (int)(sizeof(host_path) - sizeof("host:")), host_next);
-				clearMcTable(&info[hostcount].stats);
-				if ((hfd = fileXioOpen(makeHostPath(Win_path, host_path), FIO_O_RDONLY, 0)) >= 0) {
-					fileXioClose(hfd);
-					info[hostcount].stats.AttrFile = MC_ATTR_norm_file;
-					makeFslPath(info[hostcount++].name, host_next);
-				} else if ((hfd = fileXioDopen(Win_path)) >= 0) {
-					fileXioDclose(hfd);
-					info[hostcount].stats.AttrFile = MC_ATTR_norm_folder;
-					makeFslPath(info[hostcount++].name, host_next);
-				}
-				contentptr = 0;
-				if (hostcount > max)
-					break;
-			} else if ((elflistchar != 0x0d) && (contentptr < (MAX_PATH - 1))) {
-				host_next[contentptr++] = elflistchar;
-			}
-		}
-		free(elflisttxt);
-		return hostcount - 1;
-	}
-
-	if ((hfd = fileXioDopen(makeHostPath(Win_path, host_path))) < 0)
+	snprintf(host_path, sizeof(host_path), "%s", path);
+	if ((hfd = fileXioDopen(makeHostPath(host_path, host_path))) < 0)
 		return hfd;
-	strcpy(host_path, Win_path);
 	while ((rv = fileXioDread(hfd, &hostcontent)) > 0) {
 		if (!memchr(hostcontent.name, 0, sizeof(hostcontent.name))) { rv = -EINVAL; break; }
 		if (strcmp(hostcontent.name, ".") && strcmp(hostcontent.name, "..")) {
 			size_valid = 1;
 			time_valid = 1;
-			snprintf(Win_path, MAX_PATH - 1, "%s%s", host_path, hostcontent.name);
 			strcpy(info[hostcount].name, hostcontent.name);
 			clearMcTable(&info[hostcount].stats);
 
@@ -1589,7 +1418,6 @@ int readHOST(const char *path, FILEINFO *info, int max)
 		}
 	}
 	closed = fileXioDclose(hfd);
-	strcpy(info[hostcount].name, "\0");
 	return rv < 0 ? rv : closed < 0 ? closed : hostcount;
 }
 #endif
@@ -1905,174 +1733,7 @@ int getDir(const char *path, FILEINFO *info)
 	return n;
 }
 //--------------------------------------------------------------
-int setFileList(const char *path, const char *ext, FILEINFO *files, int cnfmode)
-{
-	int nfiles, i, j, ret, allow_usb_devices;
-
-	size_valid = 0;
-	time_valid = 0;
-	nfiles = 0;
-	if (path[0] == 0) {
-		//-- Start case for browser root pseudo folder with device links --
-		if (USB_mass_scanned)  //if mass drives were scanned in earlier browsing
-			scan_USB_mass();   //then allow another scan here (timer dependent)
-		allow_usb_devices = ((cnfmode != USBD_IRX_CNF) && (cnfmode != USBKBD_IRX_CNF) && (cnfmode != USBMASS_IRX_CNF));
-
-		if (rootMemoryCardExists(0)) {
-			strcpy(files[nfiles].name, "mc0:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-		if (rootMemoryCardExists(1)) {
-			strcpy(files[nfiles].name, "mc1:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-
-		if (allow_usb_devices) {
-			nfiles = addRootUsbDeviceEntries(files, nfiles);
-		}
-
-#ifdef MMCE
-		if (rootMemoryCardExists(0)) {
-			strcpy(files[nfiles].name, "mmce0:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-		if (rootMemoryCardExists(1)) {
-			strcpy(files[nfiles].name, "mmce1:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-#endif
-
-#ifdef MX4SIO
-		if (allow_usb_devices) {
-			strcpy(files[nfiles].name, "mx4sio:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-#endif
-
-		if (shouldShowHddDevice(0)) {
-			strcpy(files[nfiles].name, "hdd0:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-		if (shouldShowHddDevice(1)) {
-			strcpy(files[nfiles].name, "hdd1:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-
-#ifdef EXFAT
-		if (allow_usb_devices && (isPcCardCfEligible() || boot_show_all_devices)) {
-			strcpy(files[nfiles].name, "cf:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-#endif
-#ifdef DVRP
-		if (console_is_PSX || boot_show_all_devices) {
-			strcpy(files[nfiles].name, "dvr_hdd0:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-#endif
-#ifdef XFROM
-		if (console_is_PSX || boot_show_all_devices) {
-			strcpy(files[nfiles].name, "xfrom0:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-#endif
-
-#ifdef EXFAT
-		if (allow_usb_devices && shouldShowAtaDevice(0)) {
-			strcpy(files[nfiles].name, "ata0:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-		if (allow_usb_devices && shouldShowAtaDevice(1)) {
-			strcpy(files[nfiles].name, "ata1:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		}
-#endif
-
-			strcpy(files[nfiles].name, "cdfs:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-
-			if (!cnfmode) {
-				//This condition blocks selecting any CONFIG items on PC
-				//or in a virtual memory card
-#ifdef ETH
-				strcpy(files[nfiles].name, "host:");
-				files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-#endif
-				if (vmcMounted[0]) {
-					strcpy(files[nfiles].name, "vmc0:");
-					files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-				}
-				if (vmcMounted[1]) {
-					strcpy(files[nfiles].name, "vmc1:");
-					files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-				}
-			}
-#ifdef UDPFS
-			strcpy(files[nfiles].name, "udpfs:");
-			files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-#endif
-			if (cnfmode == LK_ELF_CNF) {
-				memset(&files[nfiles], 0, sizeof(files[nfiles]));
-				nfiles++;
-				strcpy(files[nfiles].name, DASH_TOOLS_NAME);
-			files[nfiles].stats.AttrFile = sceMcFileAttrSubdir;
-			nfiles++;
-		}
-		for (i = 0; i < nfiles; i++)
-			files[i].title[0] = 0;
-		vfreeSpace = FALSE;
-		//-- End case for browser root pseudo folder with device links --
-	} else if (cnfmode == LK_ELF_CNF && !strcmp(path, DASH_TOOLS_DIR)) {
-		const char *tool_name;
-		strcpy(files[nfiles].name, "..");
-		files[nfiles++].stats.AttrFile = sceMcFileAttrSubdir;
-		for (unsigned tool = 0; (tool_name = DashToolName(tool)) != NULL; tool++) {
-			strcpy(files[nfiles].name, tool_name);
-			files[nfiles++].stats.AttrFile = sceMcFileAttrFile;
-		}
-		for (i = 0; i < nfiles; i++)
-			files[i].title[0] = 0;
-	} else {
-		//-- Start case for normal folder with file/folder links --
-		strcpy(files[0].name, "..");
-		files[0].stats.AttrFile = sceMcFileAttrSubdir;
-		nfiles = getDir(path, &files[1]);
-		if (nfiles < 0) nfiles = 0;
-		nfiles++;
-		if (strcmp(ext, "*")) {
-			for (i = j = 1; i < nfiles; i++) {
-				if (files[i].stats.AttrFile & sceMcFileAttrSubdir)
-					files[j++] = files[i];
-				else {
-					if (genCmpFileExt(files[i].name, ext))
-						files[j++] = files[i];
-				}
-			}
-			nfiles = j;
-		}
-		if (fileShowTitles() || (file_sort == 2)) {
-			for (i = 1; i < nfiles; i++) {
-				ret = filerGetGameTitle(path, &files[i], files[i].title);
-				if (ret < 0)
-					files[i].title[0] = 0;
-			}
-		}
-		if (isHddRootPath(path) || !strcmp(path, "dvr_hdd0:/"))
-			vfreeSpace = FALSE;
-		else if (nfiles > 1)
-			sort(&files[1], 0, nfiles - 2);
-		//-- End case for normal folder with file/folder links --
-	}
-	return nfiles;
-}
-//------------------------------
-//endfunc setFileList
-//--------------------------------------------------------------
-//End of file: filer.c
-//--------------------------------------------------------------
-
-//--------------------------------------------------------------
-// Dashboard accessors (read-only views of state the browser already keeps).
+// Dashboard accessors for device state.
 //--------------------------------------------------------------
 int filerRootMcPresent(int port, int *type, int *free_kb)
 {

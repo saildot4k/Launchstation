@@ -7,11 +7,9 @@ browser = (root / "src/dash_browser.c").read_text(encoding="utf-8")
 devices = (root / "src/dash_devices.c").read_text(encoding="utf-8")
 settings = component_source('src/dash_settings.c')
 editor = (root / "src/dash_editor.c").read_text(encoding="utf-8")
-classic = component_source('src/filer_browser.c')
 
-# 54/74: seconds stay; layout changes instead of deleting precision.
-assert "menuTitleFormatClockTime(time_text, sizeof(time_text), hour, minute, second, use_12h)" in classic
-assert "(details_column + 9) * FONT_WIDTH" in classic
+# 54/74: browsing uses the shared date formatter and leaves room for it.
+assert "filerDateEditorFormat(&f->stats._Modify, date, sizeof(date))" in browser
 assert "explicit size/date-time gap" in browser
 
 # 55/75: sort keys and direction are dashboard controls.

@@ -13,7 +13,6 @@ tools = (root / "src/dash_tools.c").read_text()
 apps = (root / "src/dash_apps.c").read_text()
 settings = component_source('src/dash_settings.c')
 widgets = (root / "src/dash_widgets.c").read_text()
-filer = (root / "src/filer.c").read_text()
 tool_paths = "\n".join(line for line in (root / "include/dash.h").read_text().splitlines()
                        if line.startswith("#define DASH_TOOLS_"))
 
@@ -131,6 +130,9 @@ for name in ("static int hddExploitAvailable", "static int toolAvailable", "cons
              "static void runTool", "static const Tool *findToolPath", "int DashIsToolPath",
              "int DashRunToolPath"):
     code += function(tools, name + "(")
+code += '#define MAX_PATH 1025\n#define LNG(name) "Localized About"\n'
+code += function(main,"static int isAboutCommand(")
+code += function(main,"int DashRunScreenCommand(")
 code += function(main,"void dashRunConfiguredCommand(")
 code += function(main,"void dashRunMisc(")
 code += r'''
@@ -141,14 +143,10 @@ static struct { int mode,n;struct {char name[MAX_NAME];int dir;} entries[PICK_MA
 static void dashStrCopy(char *out,const char *in,int n) { snprintf(out,n,"%s",in); }
 typedef struct { char name[MAX_NAME],title[MAX_NAME]; struct { int AttrFile; } stats; } FILEINFO;
 enum { sceMcFileAttrSubdir=1,sceMcFileAttrFile=2 };
-enum { NON_CNF, LK_ELF_CNF, USBD_IRX_CNF };
 '''
 
 code += function(widgets,"static void pickToolsList(void)\n{")
 code += function(widgets,"static int pickIsToolsDir(const char *dir)\n{")
-classic_listing = function(filer, "if (cnfmode == LK_ELF_CNF && !strcmp(path, DASH_TOOLS_DIR)) {")
-code += "static int classicToolsList(const char *path, FILEINFO *files, int cnfmode) { int i, nfiles=0;\n"
-code += classic_listing + "return nfiles; }\n"
 code+=r'''
 int main(void) {
     assert(dashVisibleSectionCount()==4);
@@ -241,7 +239,6 @@ int main(void) {
         "Build information", "Font viewer", "About Launchstation", "Check for updates",
         "Reboot IOP", "Power off"
     };
-    FILEINFO classic[PICK_MAX];
     unsigned length=sizeof(expected)/sizeof(expected[0]);
     for(int eligible=0;eligible<2;eligible++) {
         strcpy(ROMVER_data,eligible?"0190AC":"0180JC");
@@ -249,16 +246,10 @@ int main(void) {
         pickToolsList();
         assert(pickIsToolsDir(DASH_TOOLS_DIR) && !pickIsToolsDir("MISC/"));
         assert((unsigned)pk.n==length-!eligible);
-        assert(classicToolsList(DASH_TOOLS_DIR,classic,NON_CNF)==0);
-        assert(classicToolsList(DASH_TOOLS_DIR,classic,USBD_IRX_CNF)==0);
-        assert(classicToolsList(DASH_TOOLS_DIR,classic,LK_ELF_CNF)==pk.n+1);
-        assert(!strcmp(classic[0].name,"..") && classic[0].stats.AttrFile==sceMcFileAttrSubdir);
         int row=0;
         for(unsigned i=0;i<length;i++) {
             if (!eligible && !strcmp(expected[i],"HDD exploit installer")) continue;
             assert(!pk.entries[row].dir && !strcmp(pk.entries[row].name,expected[i]));
-            assert(classic[row+1].stats.AttrFile==sceMcFileAttrFile);
-            assert(!strcmp(classic[row+1].name,expected[i]));
             row++;
         }
     }
@@ -283,6 +274,9 @@ int main(void) {
     dashRunMisc(DASH_TOOLS_DIR "OSDSYS");
     assert(misc_runs==1 && !strcmp(last_misc,setting->Misc_OSDSYS));
     assert(DashRunToolPath(DASH_TOOLS_DIR "HDD Manager") && native_called==5);
+    assert(DashRunScreenCommand(DASH_TOOLS_DIR "About uLE") && native_called==10);
+    assert(DashRunScreenCommand(DASH_TOOLS_DIR "Localized About"));
+    assert(!DashRunScreenCommand("usb0:/About Launchstation"));
     puts("PASS: unified tabs and ordered TOOLS commands in launch-target pickers");
 }
 '''

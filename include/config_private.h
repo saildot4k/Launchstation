@@ -48,15 +48,10 @@ enum {
 	DEF_FB_NOICONS = 0,
 };
 
-void configFormatLabelValue(char *dst, size_t dst_size, const char *label, const char *value);
-void configFormatLabelValueAligned(char *dst, size_t dst_size, const char *label, const char *value, int label_width);
-void configFormatSavePathValue(char *dst, size_t dst_size, const char *path, const char *loaded_path);
 void configAppendPathFile(char *dst, size_t dst_size, const char *dir, const char *filename);
 void configBuildSysconfPath(char *dst, size_t dst_size, const char *filename);
 void configEnsureSysconfDir(const char *path);
 void configUpdateLocalizedCommandPaths(void);
-int normalizeHideHddMode(int mode);
-const char *getHideHddModeDisplayName(int mode);
 
 enum CONFIG_SAVE_TARGET {
 	CONFIG_SAVE_TARGET_CANCEL = -1,
@@ -67,21 +62,11 @@ enum CONFIG_SAVE_TARGET {
 
 void configBuildSaveTargets(char *save_override_path, size_t save_override_path_size, char *save_cwd_path, size_t save_cwd_path_size, char *save_sysconf_path, size_t save_sysconf_path_size, const char *filename, const char *loaded_path, int *has_override_path);
 void configRefreshSaveTargetForWrite(enum CONFIG_SAVE_TARGET save_target, char *target_path, size_t target_path_size, const char *filename, const char *loaded_path);
-int configSaveTargetPrompt(const char *save_override_path, const char *save_cwd_path, const char *save_sysconf_path, const char *loaded_path, int has_override_path);
-int configDefaultSaveTargetPath(const char *filename, const char *loaded_path, char *out, size_t out_size);
 int configSnapshotSaveTargetPath(const char *filename, const char *loaded_path, const char *override_dir, char *out, size_t out_size);
 /* Caller owns the serialized buffer; capture before handing work to a thread. */
 char *configBuildSaveText(int *out_size);
 int configWriteNetworkSnapshot(const char *target_path, const char *firstline);
-/* Writes ip/netmask/gw as the first line of `target_path` (IPCONFIG.DAT),
- * keeping any further lines. `msg` receives the classic status text. */
-void configSaveNetworkToPath(char *msg, const char *target_path);
 
 int CheckMC(void);
-
-void Config_Screen(void);
-void Config_Startup(void);
-void Config_Network(void);
-void Config_Advanced(void);
 
 #endif

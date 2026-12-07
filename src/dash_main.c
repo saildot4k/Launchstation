@@ -356,8 +356,6 @@ static void runMiscCommand(const char *misc_path)
 		title = "Starting FTP Server";
 	else if (!stricmp(misc_path, setting->Misc_Reboot_IOP))
 		title = "Rebooting the IOP";
-	else if (!stricmp(misc_path, setting->Misc_Configure) || !stricmp(misc_path, setting->Misc_Exploit_Installer))
-		return; /* handled natively by dashRunConfiguredCommand() */
 
 	dashStrCopy(path, misc_path, sizeof(path));
 	/* saves, scans and driver work finish first: the command may reboot
@@ -394,50 +392,49 @@ static void runMiscCommand(const char *misc_path)
 	showActionMessage();
 }
 
-void dashRunConfiguredCommand(const char *misc_path)
+static int isAboutCommand(const char *path)
 {
-	if (misc_path == NULL || misc_path[0] == '\0')
-		return;
-	/* screens and tools that have a native dashboard version */
-	if (!stricmp(misc_path, setting->Misc_Configure)) {
-		/* every classic configuration option lives in SETTINGS now */
+	char localized_path[MAX_PATH];
+
+	if (!stricmp(path, setting->Misc_About_uLE) || !stricmp(path, DASH_TOOLS_DIR "About uLE"))
+		return 1;
+	snprintf(localized_path, sizeof(localized_path), DASH_TOOLS_DIR "%s", LNG(About_uLE));
+	return !stricmp(path, localized_path);
+}
+
+int DashRunScreenCommand(const char *path)
+{
+	if (path == NULL || strncasecmp(path, DASH_TOOLS_DIR, sizeof(DASH_TOOLS_DIR) - 1))
+		return 0;
+
+	if (!stricmp(path, setting->Misc_Configure))
 		DashOpenSettings();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_HddManager)) {
-		/* PSX too: like the classic one it manages hdd0: (no formatting) */
+	else if (!stricmp(path, setting->Misc_HddManager))
 		dashHddManager();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_FileBrowser)) {
+	else if (!stricmp(path, setting->Misc_FileBrowser))
 		dashNavigateFilesTab(NULL);
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_TextEditor)) {
+	else if (!stricmp(path, setting->Misc_TextEditor))
 		dashOpenTextEditor(NULL);
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_Exploit_Installer)) {
+	else if (!stricmp(path, setting->Misc_Exploit_Installer))
 		dashExploitInstaller();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_About_uLE)) {
+	else if (isAboutCommand(path))
 		dashShowAbout();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_Show_Build_Info)) {
+	else if (!stricmp(path, setting->Misc_Show_Build_Info))
 		dashShowBuildInfo();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_Debug_Info)) {
+	else if (!stricmp(path, setting->Misc_Debug_Info))
 		dashShowSystemInfo();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_ShowFont)) {
+	else if (!stricmp(path, setting->Misc_ShowFont))
 		dashShowFontViewer();
-		return;
-	}
-	runMiscCommand(misc_path);
+	else
+		return 0;
+
+	return 1;
+}
+
+void dashRunConfiguredCommand(const char *path)
+{
+	if (path != NULL && path[0] && !DashRunScreenCommand(path))
+		runMiscCommand(path);
 }
 
 void dashRunMisc(const char *path)
@@ -679,72 +676,6 @@ static void applyScanResult(void)
 		dashToast(before >= 0 && n > before ? DASH_TOAST_OK : DASH_TOAST_INFO, msg);
 		scan_count_before = -1;
 	}
-}
-
-//--------------------------------------------------------------
-// MrRexD-compatible PC game receiver. A complete PS2-RECEBER.TXT switches
-// FTP -> UDPFS, streams into the HDD staging directory, writes the result,
-// then restores FTP. Only HOME polls it, and only after remote access is on.
-//--------------------------------------------------------------
-static void pollPcGameReceiver(void)
-{
-#if defined(ETH) && defined(UDPFS) && defined(EXFAT)
-	char msg[MAX_PATH];
-	int r;
-
-	if (section != DASH_SEC_HOME || boot_phase || dashWorkerIoBusy() || dashIopParked() || !isFtpNetworkReady())
-		return;
-
-	r = pcGameReceiverPoll(msg, sizeof(msg));
-	if (r < 0) {
-		dashToast(DASH_TOAST_ERROR, msg[0] ? msg : "Invalid PC game-transfer request");
-		return;
-	}
-	if (r == 0)
-		return;
-
-	/* Switching between the ETH and UDPFS IOP stacks invalidates dashboard
-	 * audio/device state even though the receiver restores FTP before return. */
-	afterMiscCommand();
-	if (msg[0])
-		dashToast(DASH_TOAST_INFO, msg);
-#endif
-}
-
-//--------------------------------------------------------------
-// MrRexD-compatible PC remote commands. The file protocol is polled only on
-// HOME after FTP has explicitly been started; no network or HDD work occurs
-// during ordinary dashboard boot.
-//--------------------------------------------------------------
-static void pollRemotePcCommand(void)
-{
-#ifdef ETH
-	char path[MAX_PATH], msg[128];
-	DashApp tmp;
-	int r;
-
-	if (section != DASH_SEC_HOME || boot_phase || dashWorkerIoBusy() || dashIopParked() || !isFtpNetworkReady())
-		return;
-
-	r = remoteCommandPoll(path, sizeof(path), msg, sizeof(msg));
-	if (r < 0) {
-		dashToast(DASH_TOAST_ERROR, msg[0] ? msg : "Invalid PC command");
-		return;
-	}
-	if (r == 0)
-		return;
-
-	if (!stricmp(path, setting->Misc_OSDSYS) || !stricmp(path, setting->Misc_PS2PowerOff)) {
-		dashRunMisc(path);
-		return;
-	}
-	if (strchr(path, ':') != NULL) {
-		dashToast(DASH_TOAST_INFO, "PC requested application launch");
-		dashLaunchApp(dashLibResolve(path, &tmp), 0);
-		return;
-	}
-	dashToast(DASH_TOAST_ERROR, "PC command path is not launchable");
-#endif
 }
 
 //--------------------------------------------------------------
@@ -1132,7 +1063,6 @@ void DashRun(const MainExecuteContext *ctx, int from_boot)
 	DashInput in;
 	u64 next_device_poll;
 	u64 next_disc_poll;
-	u64 next_remote_poll;
 
 	if (dash_active || ctx == NULL)
 		return;
@@ -1175,7 +1105,6 @@ void DashRun(const MainExecuteContext *ctx, int from_boot)
 	last_frame_ms = Timer();
 	next_device_poll = last_frame_ms;
 	next_disc_poll = last_frame_ms + 750;
-	next_remote_poll = last_frame_ms;
 	if (from_boot)
 		bootBegin();
 	startup_audio_ready = 1;
@@ -1231,19 +1160,6 @@ void DashRun(const MainExecuteContext *ctx, int from_boot)
 
 		/* Results of background work that change what screens point at. */
 		applyScanResult();
-		/*
-		 * Remote-control and receiver probes touch the network filesystem.
-		 * Polling them every rendered frame was needlessly hammering the IOP
-		 * once FTP/network access was enabled and showed up as animation/input
-		 * stutter. Half-second latency is still effectively immediate for a
-		 * file-based command inbox.
-		 */
-		if (now >= next_remote_poll) {
-			pollPcGameReceiver();
-			pollRemotePcCommand();
-			next_remote_poll = now + 500;
-		}
-
 		/* Housekeeping is wall-clock throttled. The old per-frame device poll
 		 * and frame-count CD probe caused regular IOP RPC traffic even when
 		 * nothing changed. Keep hotplug responsive without spending render time

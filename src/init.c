@@ -1185,7 +1185,6 @@ static void loadCoreCdvdModule(void)
 	if (!have_cdvd) {
 		sceCdInit(SCECdINoD);  // SCECdINoD init without check for a disc. Reduces risk of a lockup if the drive is in a erroneous state.
 		id = SifExecModuleBuffer(cdvd_irx, size_cdvd_irx, 0, NULL, &ret);
-		LCDVD_INIT();
 		DPRINTF(" [CDVD]: id=%d, ret=%d\n", id, ret);
 		have_cdvd = 1;
 	}
@@ -1255,7 +1254,7 @@ int uLE_cdStop(void)
 				uLE_cdmode = (cdmode == SCECdPS2DVD) ? SCECdESRDVD_1 : SCECdESRDVD_0;
 			}
 		}
-		LCDVD_STOP();
+		sceCdStop();
 		sceCdSync(0);
 	}
 	return uLE_cdmode;
@@ -1309,8 +1308,7 @@ static void getExternalFilePath(const char *argPath, char *filePath)
 	} else if (!strncmp(argPath, "cdfs", 4)) {
 		loadCdModules();
 		strcpy(filePath, argPath);
-		LCDVD_FLUSHCACHE();
-		LCDVD_DISKREADY(0);
+		sceCdDiskReady(0);
 	} else {
 		genFixPath(argPath, filePath);
 	}

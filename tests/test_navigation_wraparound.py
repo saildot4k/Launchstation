@@ -102,7 +102,7 @@ static struct {
  FILEINFO *files;unsigned char *mark;u64 free_bytes;
 } fb;
 enum { FB_SORT_STORED,FB_SORT_NAME,FB_SORT_TITLE,FB_SORT_SIZE,FB_SORT_DATE };
-static int file_show,file_sort,fb_show=1,fb_sort=FB_SORT_NAME;
+static int file_show,fb_show=1,fb_sort=FB_SORT_NAME;
 static int browser_usb_jobs,browser_usb_input_rearm;
 static void dashStrCopy(char *out,const char *in,int n) { snprintf(out,n,"%s",in); }
 static int compareName(const void *a,const void *b) { return strcmp(((const FILEINFO *)a)->name,((const FILEINFO *)b)->name); }
@@ -228,7 +228,7 @@ static void checkParentCompletion(void) {
   if(n)assert(!strcmp(fb.files[fb.sel].name,name));
   assert(fb.free_valid && fb.free_bytes==123456);
   assert(fb.card_type==card_type && fb.ps1_free==ps1_free);
-  assert(file_sort==1 && file_show==fb_show && !fb.nmarked);
+  assert(file_show==fb_show && !fb.nmarked);
   assert(!browser_usb_jobs && browser_usb_input_rearm==(storage==1));
  }
  /* A late result from a previous folder must not move the current view. */
