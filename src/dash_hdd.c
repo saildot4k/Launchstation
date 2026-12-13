@@ -2051,7 +2051,7 @@ static void actUpdatePsbbn(void)
         hddInstallLog("Preparing the network for update checks");
         dashHttpsCaPath(in->ca_path, sizeof(in->ca_path));
         ret = hddInstallLoadCa(in);
-        if (ret >= 0 && !ensureDashboardIpNetworkReady()) {
+        if (ret >= 0 && !dashPrepareHttpsNetwork()) {
             snprintf(in->error, sizeof(in->error), "%s", dashboardIpNetworkError());
             ret = -EIO;
         }

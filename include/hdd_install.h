@@ -133,6 +133,7 @@ int hddInstallSelectedAsset(const HddInstall *install, unsigned asset);
 int hddInstallLanguages(const char *script, const char *english, HddInstallLanguage *languages, unsigned capacity);
 int hddInstallArchiveItem(const char *script, char item[96]);
 int hddInstallLinuxArchiveItem(const char *script, char item[96]);
+int hddInstallCheckHosdSources(HddInstall *install);
 int hddInstallLanguageChoices(HddInstall *install, HddInstallLanguage *languages, unsigned capacity);
 int hddInstallHex(const char *text, unsigned length);
 /* Strict, bounded JSON readers for authenticated upstream manifests. */
@@ -207,7 +208,9 @@ enum {
     HDD_INSTALL_PHASE_COMPLETE
 };
 #define HDD_INSTALL_LOG_ROWS 256
-#define HDD_INSTALL_LOG_COLS 80
+/* At 90% Emotion Engine Bold, 267 narrow characters including the
+ * timestamp fit in the 546-pixel log area. Keep room for the terminator. */
+#define HDD_INSTALL_LOG_COLS 272
 #define HDD_INSTALL_LOG_COMPLETE "Installation finished successfully."
 typedef struct {
     unsigned first, next;
@@ -217,7 +220,7 @@ typedef struct {
     unsigned overall; /* 0..1000, weighted work estimate; 1000 only on success. */
     char phase[48];
 } HddInstallLogSnapshot;
-void hddInstallLogStart(void);
+void hddInstallLogStart(float width);
 void hddInstallLogStop(void);
 /* Exclude time spent in a prompt from the displayed elapsed time. */
 void hddInstallLogPauseElapsed(int paused);
@@ -231,7 +234,7 @@ void hddInstallPhase(unsigned phase);
 void hddInstallOverall(uint64_t done, uint64_t total);
 void hddInstallRawTrace(int command, uint32_t lba, unsigned count, int pending, int result);
 void hddInstallLogSnapshot(HddInstallLogSnapshot *snapshot);
-int hddInstallLogRead(unsigned index, char line[HDD_INSTALL_LOG_COLS]);
+int hddInstallLogRead(unsigned index, char line[HDD_INSTALL_LOG_COLS], int *danger);
 void hddInstallLogFlush(HddInstall *install);
 /* A NULL plan opens the shared log for an existing-drive update. */
 void dashHddInstallDebugBegin(HddInstall *install, const HddFormatPlan *plan);

@@ -6,6 +6,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "src/dash_clock_sync.c").read_text()
+runtime = source[source.index("static int clockSetThisSession;"):source.index("#ifdef ETH")]
 start = source.index("#define SNTP_PACKET_SIZE")
 end = source.index("\n#else", start)
 
@@ -30,16 +31,28 @@ static int write_delay,write_timer_reset;
 static u64 Timer(void) { return now_ms; }
 static int network_ready,clock_write_ok,clock_read_ok,clock_writes,refreshes;
 static sceCdCLOCK rtc;
+static int runtime_updates,stale_runtime,warning,log_active;
+static u64 runtime_seconds;
+static u64 writtenUtc(void);
+static void _libcglue_rtc_update(void) {
+    runtime_updates++;
+    if(!stale_runtime)runtime_seconds=writtenUtc();
+}
+#define time(ptr) runtime_seconds
+static int hddInstallLogEnabled(void){return log_active;}
+static void hddInstallLog(const char *fmt,...){warning=!!strstr(fmt,"WARNING");}
+static void hddInstallStatus(const char *s,int i,int n){assert(s&&i>=0&&i<n&&log_active);}
+static int dashLoadingActive(void){return log_active;}
 static int ensureDashboardIpNetworkReady(void) { return network_ready; }
 static const char *dashboardIpNetworkError(void) { return "network startup failed"; }
 static void dashLoadingFrame(const char *s,int i,int n) {
-    assert(s && strstr(s,"0.pool.ntp.org") && strstr(s,"attempt") && i>=0 && i<2 && n==2);
+    assert(s && (strstr(s,"0.pool.ntp.org") || strstr(s,"time.cloudflare.com")) && strstr(s,"attempt") && i>=0 && i<2 && n==2);
 }
 static int sceCdWriteClock(sceCdCLOCK *clock) { clock_writes++;rtc=*clock;return clock_write_ok; }
 static int sceCdReadClock(sceCdCLOCK *clock) { *clock=rtc;return clock_read_ok; }
 static void menuTitleUpdateAsync(int force) { assert(force);refreshes++; }
 '''
-code += source[start:end]
+code += runtime + source[start:end]
 code += r'''
 enum {
     F_NONE,F_DNS,F_DNS_LIST,F_DNS_ADDRESS,F_DNS_LENGTH,F_DNS_FAMILY,
@@ -57,6 +70,8 @@ static char hosts[2][32];
 static u8 request[48],address[4]={203,0,113,9};
 static SntpSockaddrIn destination;
 static void reset(void) {
+    runtime_updates=stale_runtime=warning=clockSetThisSession=0;log_active=1;
+    runtime_seconds=946684800;
     now_ms=10000;write_delay=write_timer_reset=0;
     network_ready=clock_write_ok=clock_read_ok=1;
     clock_writes=refreshes=query_calls=socket_calls=send_calls=select_calls=receive_calls=closes=0;
@@ -67,7 +82,7 @@ static void reset(void) {
 struct hostent *ps2ipc_gethostbyname(const char *name) {
     static SntpHostEnt host;
     static char *addresses[2];
-    assert(query_calls<2 && !socket_open && !strcmp(name,"0.pool.ntp.org"));
+    assert(query_calls<2 && !socket_open && (!strcmp(name,"0.pool.ntp.org")||!strcmp(name,"time.cloudflare.com")));
     snprintf(hosts[query_calls],sizeof(hosts[0]),"%s",name);
     active_query=&queries[query_calls++];now_ms+=active_query->dns_delay;
     int fault=active_query->fault;
@@ -180,6 +195,7 @@ static void checkSingleSource(void) {
     reset();
     assert(dashClockSyncInternet(result,sizeof(result)));
     assert(query_calls==1 && clock_writes==1 && refreshes==1);
+    assert(runtime_updates==1 && runtime_seconds==writtenUtc() && clockSetThisSession);
     assert(!strcmp(hosts[0],"0.pool.ntp.org") && strstr(result,"synchronized"));
     assert(writtenUtc()==(BASE_MS+now_ms+500)/1000);
     /* DNS delay precedes the fresh reply; it must not be added to that time. */
@@ -238,8 +254,32 @@ static void checkFailures(void) {
     assert(!dashClockSyncInternet(small,8) && small[7]==0 && small[8]=='X');
     puts("PASS: query failure diagnostics, bounded retry, server refusals, timer restart, network startup, RTC failures and bounded result buffers");
 }
+static void checkAutomatic(void) {
+    reset();network_ready=0;
+    assert(!dashPrepareHttpsNetwork()&&!query_calls);
+    reset();queries[0].fault=F_TIMEOUT;
+    assert(dashPrepareHttpsNetwork()&&query_calls==2&&!warning&&clockSetThisSession);
+    assert(!strcmp(hosts[1],"time.cloudflare.com") && runtime_seconds==writtenUtc());
+    assert(dashPrepareHttpsNetwork()&&query_calls==2&&clock_writes==1&&runtime_updates==1);
+    /* Even a correct RTC can have a stale runtime offset. */
+    sceCdCLOCK good=rtc;
+    reset();rtc=good;now_ms+=5000;log_active=0;
+    assert(dashPrepareHttpsNetwork()&&query_calls==1&&runtime_updates==1&&!clock_writes);
+    assert(runtime_seconds==writtenUtc());
+    reset();queries[0].fault=queries[1].fault=F_TIMEOUT;
+    assert(dashPrepareHttpsNetwork()&&query_calls==2&&warning&&!clockSetThisSession);
+    assert(!clock_writes&&!runtime_updates&&runtime_seconds==946684800);
+    /* A manual correction must survive the next HTTPS operation. */
+    clockSetThisSession=1;
+    assert(dashPrepareHttpsNetwork()&&query_calls==2&&!clock_writes);
+    reset();stale_runtime=1;
+    char result[160];
+    assert(!dashClockSyncInternet(result,sizeof(result)) && strstr(result,"application time"));
+    assert(!clockSetThisSession && runtime_updates==1);
+    puts("PASS: HTTPS preparation, fallback, blocked SNTP, runtime refresh, manual override and session reuse");
+}
 int main(void) {
-    checkQuery();checkSingleSource();checkFailures();
+    checkQuery();checkSingleSource();checkFailures();checkAutomatic();
 }
 '''
 compiler = shutil.which("gcc") or shutil.which("cc")

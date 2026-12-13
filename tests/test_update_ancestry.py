@@ -120,7 +120,7 @@ static void httpsSetCaBundle(const unsigned char *data,unsigned size) {
     assert((data && size==2 && !current_ca) || (!data && !size && current_ca));
     current_ca=data;
 }
-static int ensureDashboardIpNetworkReady(void) {
+static int dashPrepareHttpsNetwork(void) {
     assert(ca_checks==1 && ca_ready && loading_active);network_checks++;return network_ready;
 }
 static const char *dashboardIpNetworkError(void) { return "Detailed network startup failure"; }

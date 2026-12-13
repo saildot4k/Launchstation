@@ -618,7 +618,7 @@ void dashToolsCheckUpdates(void)
 		                   ca_path[0] ? ca_path : "Embedded CA bundle");
 		return;
 	}
-	if (!ensureDashboardIpNetworkReady()) {
+	if (!dashPrepareHttpsNetwork()) {
 		free(ca_data);
 		updateCheckMessage(DI_WARNING, "Update check unavailable",
 		                   dashboardIpNetworkError(), NULL);

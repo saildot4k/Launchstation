@@ -378,6 +378,43 @@ static float glyphAdv(const FaceSel *sel, unsigned int c)
 	return sel->f->glyphs[c - DASH_FONT_FIRST].adv16 / 16.0f * sel->s;
 }
 
+#define TEXT_SHADOW_X 0.8f
+
+static float synthesizedBoldOffset(float px)
+{
+	/* Emotion Engine selects its own Bold face in fontFaces(). */
+	return dashTheme.bold && dashTheme.font != DASH_FONT_EMOTION_ENGINE
+	           ? (px < 16.0f ? 0.5f : 0.7f) : 0.0f;
+}
+
+/* Snapshot both pen movement and the right edge of each glyph. A shadow
+ * or second stroke can overhang the advance, but never widens every gap. */
+void dashTextWrapMetrics(float scale, float advance[256], float right[256])
+{
+	FaceSel sel;
+	pickFace(scale, &sel);
+	float shadow = dashTheme.text_shadow ? TEXT_SHADOW_X : 0.0f;
+	float extra = synthesizedBoldOffset(sel.px) + shadow;
+	for (unsigned c = 0; c < 255; c++) {
+		unsigned code = c < FONT_FIRST ? ' ' : c;
+		float edge = 0.0f;
+		if (sel.classic) {
+			const GlyphMetric *m = &metrics[code - FONT_FIRST];
+			/* The softened bitmap includes one column on each side. */
+			if (m->width) edge = (m->width + 2) * sel.s + extra;
+		} else {
+			const DashGlyphData *g = &sel.f->glyphs[code - DASH_FONT_FIRST];
+			if (g->w) edge = (g->xoff + g->w) * sel.s + extra;
+		}
+		advance[c] = glyphAdv(&sel, code);
+		right[c] = edge > advance[c] ? edge : advance[c];
+	}
+	/* A controller escape draws two halves with no synthesized Bold. */
+	float half = glyphAdv(&sel, 0x100);
+	advance[255] = 2 * half;
+	right[255] = half + sel.px * 1.25f * FONT_SLOT_W / FONT_SLOT_H + shadow;
+}
+
 float dashTextWidthN(const char *str, int n, float scale)
 {
 	const unsigned char *s = (const unsigned char *)str;
@@ -424,9 +461,7 @@ static float drawRun(float x, float y, const unsigned char *s, const unsigned ch
 	 * translation only: glyph metrics, dimensions and advances stay intact. */
 	top = dashGfxTextY(y + sel.yshift);
 	y += top - (y + sel.yshift);
-	/* Roboto/System synthesize Bold. Emotion Engine has its own Bold face. */
-	bold_dx = dashTheme.bold && dashTheme.font != DASH_FONT_EMOTION_ENGINE
-	              ? (sel.px < 16.0f ? 0.5f : 0.7f) : 0.0f;
+	bold_dx = synthesizedBoldOffset(sel.px);
 
 	dashSpriteBatchBegin(sel.tex, c);
 	while (*s && (end == NULL || s < end)) {
@@ -506,7 +541,7 @@ float dashTextS(float x, float y, const char *s, float scale, DashColor c)
 		return x;
 	if (!dashTheme.text_shadow)
 		return drawRun(x, y, (const unsigned char *)s, NULL, scale, c);
-	drawRun(x + 0.8f, y + 1.2f, (const unsigned char *)s, NULL, scale, sh);
+	drawRun(x + TEXT_SHADOW_X, y + 1.2f, (const unsigned char *)s, NULL, scale, sh);
 	return drawRun(x, y, (const unsigned char *)s, NULL, scale, c);
 }
 

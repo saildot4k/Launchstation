@@ -628,6 +628,26 @@ static int archiveMetadata(HddInstall *in, const char *item, HttpsResponse *resp
     }
     return 0;
 }
+/* PSBBN language discovery already contacts all three hosts before format.
+ * Check the HOSDMenu sources too, pinning the commit for the later download. */
+int hddInstallCheckHosdSources(HddInstall *in)
+{
+    HttpsResponse response = {0};
+    httpsSetCaBundle(in->ca_data, in->ca_size);
+    hddInstallStatus("Checking HOSDMenu download sources", 0, 0);
+    int ret = request(in, HDD_INSTALL_API "/git/ref/heads/main", &response);
+    if (ret >= 0 && !hddInstallCommit(response.body, in->commit)) ret = -EINVAL;
+    httpsResponseFree(&response);
+    if (ret >= 0) ret = upstreamText(in, hddInstallAssetPath(HI_HOSD_VERSION), &response);
+    httpsResponseFree(&response);
+    if (ret >= 0) ret = archiveMetadata(in, "psbbn-definitive-english-patch-v2", &response);
+    httpsResponseFree(&response);
+    httpsSetCaBundle(NULL, 0);
+    if (ret < 0 && !in->error[0])
+        snprintf(in->error, sizeof(in->error), "Could not reach HOSDMenu download sources (error %d). The HDD has not been changed.", ret);
+    return ret;
+}
+
 int hddInstallLanguageChoices(HddInstall *in, HddInstallLanguage *languages, unsigned capacity)
 {
     HttpsResponse response = {0}, script = {0}, english = {0};

@@ -52,7 +52,13 @@ static void dashLoadingFrame(const char *text,int done,int total) { (void)text;(
 static int sntpQuery(const char *host,SntpSample *out) {
     assert(!strcmp(host,"0.pool.ntp.org"));query_calls++;out->unix_ms=1700000000000ULL;out->received_ms=1000;return SNTP_OK;
 }
-static int writePs2Clock(u64 stamp) { assert(stamp==1700000000ULL);clock_writes++;return 1; }
+typedef long long s64;
+static int clockSetThisSession;
+static int refreshRuntimeClock(s64 t){return t==1700000000LL;}
+static int hddInstallLogEnabled(void){return 0;}
+static void hddInstallStatus(const char *s,int i,int n){(void)s;(void)i;(void)n;assert(0);}
+static int dashLoadingActive(void){return 1;}
+static int writePs2Clock(u64 stamp,int automatic) { assert(!automatic&&stamp==1700000000ULL);clock_writes++;return 1; }
 static int menuTitleUpdateAsync(int force) { assert(force==1);return 0; }
 typedef struct { u32 addr; } DashboardDnsAddress;
 static DashboardDnsAddress dns_servers[2];
@@ -227,6 +233,7 @@ for constant in ("SNTP_ATTEMPTS",):
     query_types += re.search(r"^#define " + constant + r" .+$", clock, re.M).group() + "\n"
 code = code.replace("/* CLOCK_QUERY_DECLARATIONS */", query_types)
 code += function("sntpStatusText", clock)
+code += function("syncInternetClock", clock)
 code += function("dashClockSyncInternet", clock)
 code += r'''
 static void reset(void) {

@@ -40,6 +40,9 @@ code += clock_header[clock_header.index("typedef struct MenuClockSettings"):cloc
 code += title[title.index("typedef struct"):title.index("} MenuTitleClockState;") + len("} MenuTitleClockState;")]
 code += r'''
 static MenuTitleClockState title_clock;
+static int clockSetThisSession, runtime_updates;
+static s64 runtime_utc;
+static int refreshRuntimeClock(s64 utc){runtime_utc=utc;runtime_updates++;return 1;}
 static int osd_local_offset_cached, osd_local_offset_minutes;
 static int local_offset = -480, use_12h, date_format, daylight_saving, osd_version=1;
 static int saved_clock_settings_valid, saved_clock_use12, saved_clock_datefmt, saved_clock_offset;
@@ -203,6 +206,7 @@ int main(void) {
     int before=rtc_reads;
     assert(dashClockSetManual(2028,2,29,23,59,58,result,sizeof(result)));
     assert(rtc_reads==before+2 && rtc_writes==1);
+    assert(clockSetThisSession && runtime_updates==1 && runtime_utc==1835510398LL);
     assert(written.year==0x28 && written.month==0x03 && written.day==0x01);
     assert(written.hour==0x16 && written.minute==0x59 && written.second==0x58);
     assert(strstr(result,"verified"));
@@ -303,9 +307,12 @@ int main(void) {
     assert(rtc.hour==0x02 && rtc.minute==0x14 && rtc.day==0x01 && rtc.month==0x03);
     assert(title_clock.hour==23 && title_clock.minute==59 && title_clock.use_12h && saved_clock_dst);
     // An unavailable NVRAM service leaves preferences intact and restores the previous RTC.
+    s64 original_utc=runtime_utc;
+    int updates_before=runtime_updates;
     sceCdCLOCK original_rtc=rtc;nvm_available=0;preferences.timezone_minutes=540;
     assert(!dashClockSetManualWithSettings(requested,&preferences,1,result,sizeof(result)));
     assert(!memcmp(&rtc,&original_rtc,sizeof(rtc)) && strstr(result,"Previous RTC restored"));
+    assert(runtime_updates==updates_before+2 && runtime_utc==original_utc);
     assert(strstr(result,"NVRAM read open failed") && strstr(result,"status=0x80"));
     assert(saved_clock_timezone==345);
 

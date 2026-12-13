@@ -71,19 +71,21 @@ int httpsRequest(const char *method,const char *host,const char *path,const char
   text="{\"object\":{\"type\":\"commit\",\"sha\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}";
  }else if(!strcmp(host,"raw.githubusercontent.com")){
   assert(strstr(path,"/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/"));
-  if(strstr(path,"/scripts/PSBBN-Installer.sh"))text=script;
+  if(strstr(path,"/scripts/assets/osdmenu/version.txt"))text="1.3.0";
+  else if(strstr(path,"/scripts/PSBBN-Installer.sh"))text=script;
   else if(strstr(path,"/scripts/Extras.sh"))text=shared_item?extras_shared:extras;
   else{assert(strstr(path,"/scripts/assets/lang/eng.txt"));text=english;}
  }else{
   assert(!strcmp(host,"archive.org"));
-  if(!strcmp(path,"/metadata/psbbn-test-v5"))text=shared_item?metadata_shared:metadata;
+  if(!strcmp(path,"/metadata/psbbn-definitive-english-patch-v2"))text=metadata;
+  else if(!strcmp(path,"/metadata/psbbn-test-v5"))text=shared_item?metadata_shared:metadata;
   else{assert(!shared_item&&!strcmp(path,"/metadata/ps2-linux-only"));text=missing_linux?"{\"files\":[]}":metadata_linux;}
  }
  r->status=200;r->body=strdup(text);r->body_len=strlen(text);return 0;
 }
 void httpsResponseFree(HttpsResponse *r){free(r->body);memset(r,0,sizeof(*r));}
 '''
-for sig in ['static int request(', 'static int upstreamText(', 'static int archiveMetadata(', 'int hddInstallLanguageChoices(',
+for sig in ['static int request(', 'static int upstreamText(', 'static int archiveMetadata(', 'int hddInstallCheckHosdSources(', 'int hddInstallLanguageChoices(',
             'static int linuxArchiveSource(', 'static int psbbnArchiveManifest(']:
     code += function(native, sig)
 code += r'''
@@ -106,10 +108,11 @@ code += function((root / 'src/dash_tools.c').read_text(), 'void dashHttpsCaPath(
 code += r'''
 int hddInstallLoadCa(HddInstall *in){assert(source_ready&&strstr(in->ca_path,"udpfs:"));source_reads++;snapshot_ready=1;in->ca_data=(unsigned char*)"CA";in->ca_size=2;return 0;}
 void hddInstallRelease(HddInstall *in){in->ca_data=NULL;in->ca_size=0;releases++;}
-static int ensureDashboardIpNetworkReady(void){assert(snapshot_ready&&source_reads);source_ready=0;return ready;}
+static int dashPrepareHttpsNetwork(void){assert(snapshot_ready&&source_reads);source_ready=0;return ready;}
 static const char *dashboardIpNetworkError(void){return "offline";}
 static void dashModalMessage(int icon,const char *title,const char *body,const char *detail){assert(icon==DI_WARNING&&title&&body&&!detail);modal_errors++;}
-static int elapsed_paused;
+static int elapsed_paused,log_active;
+int hddInstallLogEnabled(void){return log_active;}
 void hddInstallLogPauseElapsed(int paused){assert(paused!=elapsed_paused);elapsed_paused=paused;}
 static int dashWorkerSubmit(const char *s,int flags,void(*run)(void*),void(*done)(void*),void *arg){
  assert(s&&flags==1&&run&&!done&&!elapsed_paused);if(worker_error)return -1;run(arg);worker_runs++;return 1;
@@ -187,6 +190,16 @@ int main(void){
  requests=0;missing_linux=0;shared_item=1;in.error[0]=0;
  assert(psbbnArchiveManifest(&in,item,&phase)==0&&requests==2&&!strcmp(item,"psbbn-test-v5"));
  bundle=NULL;
+ in.flags=HDD_INSTALL_HOSD|HDD_INSTALL_APPS;
+ requests=0;in.commit[0]=0;
+ assert(dashHddInstallPrepare(&in)==1&&requests==3&&!bundle&&in.commit[0]);
+ log_active=1;
+ for(fail_request=1;fail_request<=3;fail_request++){
+  requests=0;in.error[0]=0;
+  assert(!dashHddInstallPrepare(&in)&&!in.ca_data&&!bundle&&in.error[0]&&modal_errors==2);
+ }
+ fail_request=0;requests=0;in.flags|=HDD_INSTALL_EXISTING;
+ assert(dashHddInstallPrepare(&in)==1&&!requests);
  in.flags=0;requests=worker_runs=0;assert(dashHddInstallPrepare(&in)==1&&!requests&&!worker_runs);
  puts("PASS: dynamic language additions, unavailable-pack filtering, Japanese dependencies, pinned and separately hosted Linux archives, network failure, cancellation and matching OSD configuration");
 }

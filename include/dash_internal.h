@@ -410,6 +410,7 @@ void dashFontRebuild(void);
 void dashFontShutdown(void);
 float dashTextWidth(const char *s, float scale);
 float dashTextWidthN(const char *s, int n, float scale);
+void dashTextWrapMetrics(float scale, float advance[256], float right[256]);
 float dashTextLineH(float scale);
 float dashText(float x, float y, const char *s, float scale, DashColor c);
 float dashTextS(float x, float y, const char *s, float scale, DashColor c); /* with drop shadow */
@@ -1046,6 +1047,7 @@ int dashClockSetManualWithSettings(const int fields[6], const struct MenuClockSe
 int dashClockSetManual(int year, int month, int day, int hour, int minute, int second,
                        char *result, int result_size);
 int dashClockSyncInternet(char *result, int result_size);
+int dashPrepareHttpsNetwork(void);
 const MainExecuteContext *dashExecContext(void);
 
 /* Home/Apps shared helpers. */

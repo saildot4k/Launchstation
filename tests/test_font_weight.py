@@ -74,7 +74,7 @@ code += internal_header[start:internal_header.index("};", start) + 2] + "\n"
 code += data_header.replace("#include <tamtypes.h>", "")
 code += data.replace('#include "dash_font_data.h"', "")
 for name in ("FONT_CELL_W", "FONT_CELL_H", "FONT_SLOT_W", "FONT_SLOT_H", "FONT_COLS", "FONT_FIRST", "FONT_LAST",
-             "FONT_GLYPHS", "DASH_FONT_UNIT", "CLASSIC_CELL_EM", "CLASSIC_XMID_ROW"):
+             "FONT_GLYPHS", "TEXT_SHADOW_X", "DASH_FONT_UNIT", "CLASSIC_CELL_EM", "CLASSIC_XMID_ROW"):
     code += re.search(rf"^#define {name} .+$", font, re.M).group() + "\n"
 for name in ("GlyphMetric", "FaceSel"):
     end = font.index("} " + name + ";") + len("} " + name + ";")
@@ -93,6 +93,7 @@ for signature in ("static inline int clutSwizzle(", "static int nextGlyphs(",
                   "static const DashFaceData *fontFaces(", "static void facesShutdown(void)\n{",
                   "static void facesInit(void)\n{",
                   "static float fontScale(", "static void pickFace(", "static float glyphAdv(",
+                  "static float synthesizedBoldOffset(", "void dashTextWrapMetrics(",
                   "float dashTextWidthN(", "static float drawRun(", "float dashTextS(", "void dashFontMonoByte("):
     code += function(signature)
 code += "static const int expected_gamma[] = {" + ",".join(str(round(gamma * 100)) for _, gamma in sizes) + "};\n"
@@ -147,6 +148,21 @@ int main(void) {
     }
     for(int family=0;family<DASH_FONT_COUNT;family++) if(family!=DASH_FONT_SYSTEM)
         for(int bold=0;bold<2;bold++) for(int size=0;size<DASH_FONT_FACES;size++) assert(used_faces[family][bold][size]);
+    /* Compare the right edge to real regular, synthesized and native Bold
+     * draw calls. Shadow adds one offset at the edge, never one per glyph. */
+    for(int face=0;face<DASH_FONT_COUNT;face++) for(int fs=90;fs<=115;fs+=5)
+    for(int bold=0;bold<2;bold++) for(int sh=0;sh<2;sh++){
+        float adv[256],right[256];
+        dashTheme.font=face;dashTheme.font_scale=fs;dashTheme.bold=bold;dashTheme.text_shadow=sh;
+        dashTextWrapMetrics(DASH_FS_SMALL,adv,right);
+        for(int c=33;c<=126;c++){
+            char text[]={(char)c,0};
+            float end=dashTextS(0,20,text,DASH_FS_SMALL,colors[0]);
+            assert(fabsf(end-adv[c])<0.001f && right[c]>=adv[c]);
+            if(face!=DASH_FONT_SYSTEM)
+                assert(fabsf(right[c]-fmaxf(end,last_right+(sh?0.8f:0)))<0.001f);
+        }
+    }
     /* Symbols and document text share the selected regular/Bold face,
      * including Latin-1 bytes. System/custom control glyphs remain literal. */
     for(int face=0;face<DASH_FONT_COUNT;face++) for(int fs=0;fs<3;fs++) for(int bold=0;bold<2;bold++) for(int col=0;col<2;col++) {
