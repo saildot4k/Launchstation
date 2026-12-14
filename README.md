@@ -10,7 +10,7 @@
 
 The full Launchstation reference is published as a PS2-styled GitHub Pages site:
 
-- **Online:** https://nathanneurotic.github.io/Launchstation/
+- **Online:** https://saildot4k.github.io/Launchstation/
 - **Offline:** generate locally with `python docs-site/build.py --out build/docs --zip build/Launchstation-Documentation.zip`
 - **Source:** `docs-site/` in this repository
 
