@@ -106,8 +106,8 @@ void hddInstallLog(const char *format, ...)
         unsigned slot = log_state.next++ % HDD_INSTALL_LOG_ROWS;
         char *line = log_state.lines[slot];
         log_state.danger[slot] = danger;
-        unsigned used = snprintf(line, HDD_INSTALL_LOG_COLS, "[%5u.%03u] %s",
-                                  (unsigned)(elapsed / 1000), (unsigned)(elapsed % 1000), p == text ? "" : "  ");
+        unsigned used = snprintf(line, HDD_INSTALL_LOG_COLS, "[%5u.%03u] ",
+                                  (unsigned)(elapsed / 1000), (unsigned)(elapsed % 1000));
         p = wrapLogLine(line, used, p);
     } while (*p);
     unlock();

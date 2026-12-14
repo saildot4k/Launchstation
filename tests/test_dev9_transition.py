@@ -59,6 +59,7 @@ static int hddInstallLogEnabled(void){return 0;}
 static void hddInstallStatus(const char *s,int i,int n){(void)s;(void)i;(void)n;assert(0);}
 static int dashLoadingActive(void){return 1;}
 static int writePs2Clock(u64 stamp,int automatic) { assert(!automatic&&stamp==1700000000ULL);clock_writes++;return 1; }
+static int menuTitleLoadSavedClockSettings(void){return 1;}
 static int menuTitleUpdateAsync(int force) { assert(force==1);return 0; }
 typedef struct { u32 addr; } DashboardDnsAddress;
 static DashboardDnsAddress dns_servers[2];

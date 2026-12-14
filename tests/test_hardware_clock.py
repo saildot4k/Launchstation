@@ -41,8 +41,14 @@ code += title[title.index("typedef struct"):title.index("} MenuTitleClockState;"
 code += r'''
 static MenuTitleClockState title_clock;
 static int clockSetThisSession, runtime_updates;
-static s64 runtime_utc;
-static int refreshRuntimeClock(s64 utc){runtime_utc=utc;runtime_updates++;return 1;}
+static s64 _ps2sdk_rtc_offset_from_busclk;
+static u64 GetTimerSystemTime(void){return 123456789ULL;}
+static void TimerBusClock2USec(u64 ticks,u32 *seconds,u32 *micros) {
+    assert(ticks==GetTimerSystemTime());
+    *seconds=123;*micros=456789;runtime_updates++;
+}
+#define runtime_utc (_ps2sdk_rtc_offset_from_busclk+123)
+#define time(ptr) runtime_utc
 static int osd_local_offset_cached, osd_local_offset_minutes;
 static int local_offset = -480, use_12h, date_format, daylight_saving, osd_version=1;
 static int saved_clock_settings_valid, saved_clock_use12, saved_clock_datefmt, saved_clock_offset;
@@ -139,7 +145,7 @@ code += "int menuTitleUpdateAsync(int force) { return updateClock(Timer(), force
 code += function(title, "int menuTitleGetClockFields(")
 for signature in (
     "static u8 manualToBcd(", "static int manualFromBcd(",
-    "static int manualLeap(", "int dashClockDaysInMonth(",
+    "static int refreshRuntimeClock(", "static int manualLeap(", "int dashClockDaysInMonth(",
     "static s64 manualSerialSeconds(", "void dashClockManualLimitsForSettings(",
     "void dashClockManualLimits(", "static s64 manualRtcSeconds(", "static const char *writeManualRtc(",
     "int dashClockSetManualWithSettings(", "int dashClockSetManual(",

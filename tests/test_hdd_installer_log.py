@@ -114,7 +114,7 @@ int main(int argc,char**argv){
  dashTheme.font_scale=105;hddInstallLogStart(546);hddInstallLog("%s",check);
  hddInstallLogSnapshot(&snapshot);assert(snapshot.next==2);
  assert(hddInstallLogRead(0,line,NULL)&&strstr(line,"compressed")&&!strstr(line,"byt"));
- assert(hddInstallLogRead(1,line,NULL)&&strstr(line,"bytes)"));
+ assert(hddInstallLogRead(1,line,NULL)&&!strcmp(line,"[    0.000] bytes)"));
  hddInstallLogStop();
  dashTheme.font_scale=100;hddInstallLogStart(546);
  char wide[301],narrow[121];memset(wide,'W',300);wide[300]=0;memset(narrow,'i',120);narrow[120]=0;
@@ -181,9 +181,14 @@ int main(int argc,char**argv){
  int danger;
  hddInstallLog("ERROR: %0300d\nSet the clock in Settings.",1);
  hddInstallLogSnapshot(&snapshot);assert(snapshot.next>=4);
- for(unsigned i=0;i<snapshot.next;i++)assert(hddInstallLogRead(i,line,&danger)&&danger);
+ for(unsigned i=0;i<snapshot.next;i++){
+  assert(hddInstallLogRead(i,line,&danger)&&danger);
+  const char *prefix="[    0.000] ";
+  assert(!strncmp(line,prefix,strlen(prefix))&&line[strlen(prefix)]!=' ');
+ }
  hddInstallLog("Next entry");assert(hddInstallLogRead(snapshot.next,line,&danger)&&!danger);
  hddInstallLog("WARNING\nsecond line");assert(hddInstallLogRead(snapshot.next+2,line,&danger)&&danger);
+ assert(!strcmp(line,"[    0.000] second line"));
  hddInstallLog("SESSION FAILED");assert(hddInstallLogRead(snapshot.next+3,line,&danger)&&danger);
  for(unsigned i=0;i<HDD_INSTALL_LOG_ROWS;i++)hddInstallLog("ordinary row");
  assert(hddInstallLogRead(snapshot.next+3+HDD_INSTALL_LOG_ROWS,line,&danger)&&!danger);
@@ -215,6 +220,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-log-') as directory:
  subprocess.run([str(d/'check'),str(d/'INSTALLER.LOG')],check=True,timeout=10)
  log=(d/'INSTALLER.LOG').read_text()
  assert 'https://archive.org/' in log and 'older lines left the RAM buffer' in log and 'row 599' in log and 'LOG WRITE ERROR' in log
+ assert ']  ' not in log
  assert 'must not appear' not in log
  assert 'done=' not in log and 'total=' not in log and log.count('Downloading system.tar.gz')==1
  assert log.splitlines()[-1].endswith('Installation finished successfully.')

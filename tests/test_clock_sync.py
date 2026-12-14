@@ -13,6 +13,7 @@ end = source.index("\n#else", start)
 code = r'''
 #include <assert.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -32,15 +33,27 @@ static u64 Timer(void) { return now_ms; }
 static int network_ready,clock_write_ok,clock_read_ok,clock_writes,refreshes;
 static sceCdCLOCK rtc;
 static int runtime_updates,stale_runtime,warning,log_active;
-static u64 runtime_seconds;
-static u64 writtenUtc(void);
-static void _libcglue_rtc_update(void) {
-    runtime_updates++;
-    if(!stale_runtime)runtime_seconds=writtenUtc();
+static s64 _ps2sdk_rtc_offset_from_busclk;
+static u64 GetTimerSystemTime(void){return 9821045678ULL;}
+static void TimerBusClock2USec(u64 ticks,u32 *seconds,u32 *micros) {
+    assert(ticks==GetTimerSystemTime());
+    *seconds=9821;*micros=45678;runtime_updates++;
 }
+#define runtime_seconds ((u64)(stale_runtime?946684800:9821+_ps2sdk_rtc_offset_from_busclk))
 #define time(ptr) runtime_seconds
+typedef struct { int timezone_minutes,daylight_saving; } MenuClockSettings;
+static int settings_reads;
+static char display_log[96];
+static int menuTitleLoadSavedClockSettings(void){settings_reads++;return 1;}
+static void menuTitleGetClockSettings(MenuClockSettings *s){*s=(MenuClockSettings){-420,1};}
 static int hddInstallLogEnabled(void){return log_active;}
-static void hddInstallLog(const char *fmt,...){warning=!!strstr(fmt,"WARNING");}
+static void hddInstallLog(const char *fmt,...){
+    if(strstr(fmt,"WARNING"))warning=1;
+    if(strstr(fmt,"Clock display")){
+        va_list args;va_start(args,fmt);
+        vsnprintf(display_log,sizeof(display_log),fmt,args);va_end(args);
+    }
+}
 static void hddInstallStatus(const char *s,int i,int n){assert(s&&i>=0&&i<n&&log_active);}
 static int dashLoadingActive(void){return log_active;}
 static int ensureDashboardIpNetworkReady(void) { return network_ready; }
@@ -50,7 +63,7 @@ static void dashLoadingFrame(const char *s,int i,int n) {
 }
 static int sceCdWriteClock(sceCdCLOCK *clock) { clock_writes++;rtc=*clock;return clock_write_ok; }
 static int sceCdReadClock(sceCdCLOCK *clock) { *clock=rtc;return clock_read_ok; }
-static void menuTitleUpdateAsync(int force) { assert(force);refreshes++; }
+static void menuTitleUpdateAsync(int force) { assert(force&&settings_reads==refreshes+1);refreshes++; }
 '''
 code += runtime + source[start:end]
 code += r'''
@@ -71,7 +84,8 @@ static u8 request[48],address[4]={203,0,113,9};
 static SntpSockaddrIn destination;
 static void reset(void) {
     runtime_updates=stale_runtime=warning=clockSetThisSession=0;log_active=1;
-    runtime_seconds=946684800;
+    _ps2sdk_rtc_offset_from_busclk=946684800-9821;
+    settings_reads=0;display_log[0]=0;
     now_ms=10000;write_delay=write_timer_reset=0;
     network_ready=clock_write_ok=clock_read_ok=1;
     clock_writes=refreshes=query_calls=socket_calls=send_calls=select_calls=receive_calls=closes=0;
@@ -260,12 +274,16 @@ static void checkAutomatic(void) {
     reset();queries[0].fault=F_TIMEOUT;
     assert(dashPrepareHttpsNetwork()&&query_calls==2&&!warning&&clockSetThisSession);
     assert(!strcmp(hosts[1],"time.cloudflare.com") && runtime_seconds==writtenUtc());
+    assert(settings_reads==1&&!strcmp(display_log,"Clock display UTC-06:00 (DST on)"));
     assert(dashPrepareHttpsNetwork()&&query_calls==2&&clock_writes==1&&runtime_updates==1);
     /* Even a correct RTC can have a stale runtime offset. */
     sceCdCLOCK good=rtc;
     reset();rtc=good;now_ms+=5000;log_active=0;
     assert(dashPrepareHttpsNetwork()&&query_calls==1&&runtime_updates==1&&!clock_writes);
-    assert(runtime_seconds==writtenUtc());
+    assert(runtime_seconds==writtenUtc() && !display_log[0]);
+    /* A post-2038 timestamp must retain its full UTC value. */
+    reset();queries[0].override_ms=2208988800000ULL;
+    assert(dashPrepareHttpsNetwork()&&runtime_seconds==2208988800ULL);
     reset();queries[0].fault=queries[1].fault=F_TIMEOUT;
     assert(dashPrepareHttpsNetwork()&&query_calls==2&&warning&&!clockSetThisSession);
     assert(!clock_writes&&!runtime_updates&&runtime_seconds==946684800);

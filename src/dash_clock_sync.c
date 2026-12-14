@@ -15,7 +15,13 @@ static int clockSetThisSession;
 
 static int refreshRuntimeClock(s64 utc)
 {
-	_libcglue_rtc_update();
+	/* The SDK's RTC refresh reads the hardware again via ps2time/mktime,
+	 * which can apply the process timezone and DST to the JST reading.
+	 * We already verified the RTC. Use the same whole bus seconds as
+	 * _gettimeofday and keep local display settings out of TLS time. */
+	u32 seconds, microseconds;
+	TimerBusClock2USec(GetTimerSystemTime(), &seconds, &microseconds);
+	_ps2sdk_rtc_offset_from_busclk = utc - (s64)seconds;
 	s64 now = (s64)time(NULL);
 	return now >= utc - 2 && now <= utc + 2;
 }
@@ -375,8 +381,12 @@ static int syncInternetClock(int automatic, char *result, int result_size)
 			snprintf(result, result_size, "Internet time was received, but the PS2 RTC write could not be verified.");
 		return 0;
 	}
+	int verified = refreshRuntimeClock((s64)chosen);
+	/* The live kernel settings may differ from the saved OSDSYS values.
+	 * Use the same preferences as the manual editor when redisplaying. */
+	menuTitleLoadSavedClockSettings();
 	menuTitleUpdateAsync(1);
-	if (!refreshRuntimeClock((s64)chosen)) {
+	if (!verified) {
 		if (result != NULL && result_size > 0)
 			snprintf(result, result_size, "The PS2 clock was set but application time could not be verified.");
 		return 0;
@@ -398,11 +408,19 @@ int dashPrepareHttpsNetwork(void)
 {
 	char result[160];
 	if (!ensureDashboardIpNetworkReady()) return 0;
-	if (clockSetThisSession) return 1;
-	if (syncInternetClock(1, result, sizeof(result)))
-		hddInstallLog("%s", result);
-	else
-		hddInstallLog("WARNING: %s Trying HTTPS with the current clock. If the date check fails, set the PS2 clock in Settings.", result);
+	if (!clockSetThisSession) {
+		if (syncInternetClock(1, result, sizeof(result)))
+			hddInstallLog("%s", result);
+		else
+			hddInstallLog("WARNING: %s Trying HTTPS with the current clock. If the date check fails, set the PS2 clock in Settings.", result);
+	}
+	if (hddInstallLogEnabled()) {
+		MenuClockSettings settings;
+		menuTitleGetClockSettings(&settings);
+		int offset = settings.timezone_minutes + settings.daylight_saving * 60;
+		hddInstallLog("Clock display UTC%c%02d:%02d (DST %s)", offset < 0 ? '-' : '+',
+		              abs(offset) / 60, abs(offset) % 60, settings.daylight_saving ? "on" : "off");
+	}
 	return 1;
 }
 
