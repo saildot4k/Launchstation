@@ -237,8 +237,8 @@ static void checkParentCompletion(void) {
   j->gen=fb.gen-!abandoned;j->abandoned=abandoned;j->n=1;
   int sel=fb.sel,top=fb.top,card_type=fb.card_type,ps1_free=fb.ps1_free;float anim=fb.sel_anim;
   listDone(j);assert(fb.sel==sel && fb.top==top && fb.sel_anim==anim);
-  const char *card_roots[]={"mc0:/","mc1:/","mmce0:/","mmce1:/"};
-  for(int port=0;port<4;port++) {
+  const char *card_roots[]={"mc0:/","mc1:/","mmce0:/","mmce1:/","xfrom0:/"};
+  for(unsigned port=0;port<sizeof(card_roots)/sizeof(*card_roots);port++) {
    FbListJob *failed=calloc(1,sizeof(*failed));assert(failed);
    failed->files=calloc(1,sizeof(*failed->files));assert(failed->files);
    failed->gen=fb.gen;failed->n=-12;snprintf(failed->path,sizeof(failed->path),"%s",card_roots[port]);

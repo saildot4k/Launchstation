@@ -347,13 +347,18 @@ static void listDone(void *arg)
 
 	if (!j->abandoned && j->gen == fb.gen && fb.files != NULL) {
 		if (j->n < 0 && (!strncmp(j->path, "mc0:", 4) || !strncmp(j->path, "mc1:", 4) ||
-		                  !strncmp(j->path, "mmce0:", 6) || !strncmp(j->path, "mmce1:", 6))) {
-			char card[8], message[96];
-			if (!strncmp(j->path, "mmce", 4))
+		                  !strncmp(j->path, "mmce0:", 6) || !strncmp(j->path, "mmce1:", 6) ||
+		                  !strncmp(j->path, "xfrom", 5))) {
+			char card[9], message[96];
+			int flash = !strncmp(j->path, "xfrom", 5);
+			if (flash)
+				strcpy(card, "xfrom0:/");
+			else if (!strncmp(j->path, "mmce", 4))
 				snprintf(card, sizeof(card), "mmce%c:/", j->path[4]);
 			else
 				snprintf(card, sizeof(card), "mc%c:/", j->path[2]);
-			snprintf(message, sizeof(message), "Memory card could not be read (error %d). Try opening it again.", j->n);
+			snprintf(message, sizeof(message), "%s could not be read (error %d). Try opening it again.",
+			         flash ? "PSX flash" : "Memory card", j->n);
 			free(j->files);
 			free(j);
 			openDir("", card);

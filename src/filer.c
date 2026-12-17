@@ -380,34 +380,56 @@ int readXFROM(const char *path, FILEINFO *info, int max)
 {
 	static sceMcTblGetDir mcDir[MAX_ENTRY] __attribute__((aligned(64)));
 	char dir[MAX_PATH];
-	int i, j, ret, limit;
+	int i, j, ret, limit, type = 0;
 
-	if (!console_is_PSX || !loadFlashModules())
+	if (max <= 0)
+		return 0;
+	if (!console_is_PSX)
+		return -ENODEV;
+	/* The dashboard prepares the driver before dispatching a directory job. */
+	if (!isPathDeviceStackLoaded(path) &&
+	    ((iopResetBlocked && iopResetBlocked()) || !loadFlashModules()))
 		return -ENODEV;
 
-	xfromSync(0, NULL, NULL);
-
-	xfromGetInfo(0, 0, &mctype_PSx, NULL, NULL);
-	xfromSync(0, NULL, &ret);
-	if (mctype_PSx == 2)  //PS2 MC ?
-		time_valid = 1;
-	size_valid = 1;
-
-	strncpy(dir, filerXfromRelativePath(path), sizeof(dir) - 2);
-	dir[sizeof(dir) - 2] = '\0';
-	strcat(dir, "*");
+	/* Anchor both xfrom:/ and xfrom0:/ at the flash root, independent of
+	 * the driver's current directory. The browser supplies the trailing slash. */
+	ret = snprintf(dir, sizeof(dir), "/%s*", filerXfromRelativePath(path));
+	if (ret < 0 || ret >= (int)sizeof(dir))
+		return -ENAMETOOLONG;
 
 	limit = (max < MAX_ENTRY - 2) ? max : MAX_ENTRY - 2;
-	xfromGetDir(0, 0, dir, 0, limit, mcDir);
-	xfromSync(0, NULL, &ret);
+	xfromSync(0, NULL, NULL);
+	for (i = 0; i < MC_BROWSER_RETRY_COUNT; i++) {
+		ret = xfromGetInfo(0, 0, &type, NULL, NULL);
+		if (ret != 0)
+			return ret < 0 ? ret : -EIO;
+		if (xfromSync(0, NULL, &ret) <= 0)
+			return -EIO;
+		if (ret == sceMcResSucceed || ret == sceMcResChangedCard) {
+			ret = xfromGetDir(0, 0, dir, 0, limit, mcDir);
+			if (ret != 0)
+				return ret < 0 ? ret : -EIO;
+			if (xfromSync(0, NULL, &ret) <= 0)
+				return -EIO;
+		}
+		if (ret != sceMcResChangedCard && ret != sceMcResFailDetect && ret != sceMcResFailDetect2)
+			break;
+		if (i + 1 < MC_BROWSER_RETRY_COUNT)
+			DelayThread(MC_BROWSER_RETRY_DELAY_US);
+	}
 	if (ret < 0)
 		return ret;
+	if (ret > limit)
+		return -EIO;
 
-	for (i = j = 0; i < ret && j < max; i++) {
+	time_valid = (type == 2);
+	size_valid = 1;
+	for (i = j = 0; i < ret; i++) {
 		if (mcDir[i].AttrFile & sceMcFileAttrSubdir &&
 		    (!strcmp((char *)mcDir[i].EntryName, ".") || !strcmp((char *)mcDir[i].EntryName, "..")))
-			continue;  //Skip pseudopaths "." and ".."
-		strcpy(info[j].name, (char *)mcDir[i].EntryName);
+			continue;
+		memcpy(info[j].name, mcDir[i].EntryName, sizeof(mcDir[i].EntryName));
+		info[j].name[sizeof(mcDir[i].EntryName)] = 0;
 		info[j].stats = mcDir[i];
 		j++;
 	}

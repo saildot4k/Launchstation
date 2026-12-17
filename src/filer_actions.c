@@ -194,7 +194,7 @@ static int filerGetExploitProtectionType(const char *path, const FILEINFO *file,
 		return FILER_EXPLOIT_PROTECT_NONE;
 
 	is_mc = (!strncmp(path, "mc0:", 4) || !strncmp(path, "mc1:", 4));
-	is_xfrom = (!strncmp(path, "xfrom:", 6));
+	is_xfrom = (!strncmp(path, "xfrom:", 6) || !strncmp(path, "xfrom0:", 7));
 	if (!is_mc && !is_xfrom)
 		return FILER_EXPLOIT_PROTECT_NONE;
 

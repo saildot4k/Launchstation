@@ -385,7 +385,8 @@ static int reloadUdpfsModules(void) {
 #define DPRINTF(...) ((void)0)
 static void loadUsbModules(void) { usb_loaded=1; }
 static int prepareUsbRootBrowse(void) { return usb_mask?0:-1; }
-static int filerShowHddUnit(int p) { (void)p; return 1; }
+static int hide_hdd0;
+static int filerShowHddUnit(int p) { return p || !hide_hdd0; }
 static int filerShowAtaUnit(int p) { (void)p; return 1; }
 static int device_sounds[32], device_sound_count, device_view_updates;
 static void dashSoundPlay(int i) {
@@ -613,6 +614,14 @@ int main(void) {
     absent_hdd_units=absent_ata_units=0;resident=0;reset_generation++;
     dashDevicesStartForPath("hdd1:/APPS/");assert(!strcmp(last_open,"hdd1:"));
     dashDevicesStartForPath("ata1:/APPS/");assert(!strcmp(last_open,"ata1:/"));
+    /* PSX exposes the PS2-side APA root separately from the recorder. */
+    console_is_PSX=1;boot_show_all_devices=0;resident=0;reset_generation++;media=S_HDD;
+    assert(state("hdd0:")==DASH_DEV_PROBE && state("dvr_hdd0:")==DASH_DEV_PROBE);
+    assert(state("xfrom0:")==DASH_DEV_PROBE && state("hdd1:")==-1 && state("ata0:")==-1);
+    probe("hdd0:");assert(result && !strcmp(last_open,"hdd0:") && dashDevicePathReady("hdd0:/"));
+    hide_hdd0=1;assert(state("hdd0:")==-1 && state("dvr_hdd0:")==DASH_DEV_PROBE);
+    hide_hdd0=console_is_PSX=0;
+    assert(state("xfrom0:")==-1 && state("dvr_hdd0:")==-1);
     /* Host starts on the UI thread, including a change from another network mode. */
     resident=S_UDPFS;media=S_HOST;reset_on_type=S_HOST;
     unsigned int host_gen=reset_generation;

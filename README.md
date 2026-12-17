@@ -87,10 +87,10 @@ Interface sound effects remain embedded. See
 | __usb:/__ | Fat/exFAT (BDM) USB | Always |
 | __mmce:/__[^1] | Multi Purpose Memory Card Emulator IE SD2PSX, PSxMemCard Gen2 or MemCard Pro 2. | Always |
 | __mx4sio:/__[^1] | SD card interface over memory card port. | Always |
-| __hdd:/__[^2] | APA formatted internal HDD | Hidden on deckard |
+| __hdd:/__[^2] | APA formatted internal HDD, including the PS2 side of a PSX at `hdd0:/` | Hidden on Deckard and subject to the HDD visibility setting |
 | __ata:/__[^2] | BDM hard drive, exFAT for now till more are supported | Hiddon on deckard |
 | __cf:/__[^3] | PC CARD CompactFlash (early PS2 models) | Early retail JP models (SCPH-10000/15000/18000) or when show-all enabled |
-| __xfrom:/__ | PSX DESR-XXXX flash storage | Hidden on non-PSX |
+| __xfrom0:/__ | PSX DESR-XXXX flash storage (also accessible as `xfrom:/`) | Hidden on non-PSX |
 | __dvr_hdd0:/__ | PSX DESR-XXXX digital video recorder hdd partition/side | Hidden on non-PSX |
 | __cdfs:/__ | CD/DVD File System | Always |
 | __udpfs:/__ | Network interface used with [PCM720s UDPFSD Server](https://github.com/pcm720/udpfsd) | Always |
