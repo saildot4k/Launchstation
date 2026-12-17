@@ -43,12 +43,6 @@ assert "isDev9BackedPath" in device_c
 assert "transferUsesPcCardCfAndDev9" in device_c
 assert "loadPcCardCfModules() && isPcCardCfOnline()" in device_c
 
-# Check filer_copy.c buffer sizing and flush check
-assert "isPcCardCfPath(out)" in copy_c
-assert "isPcCardCfPath(in)" in copy_c
-assert "buffSize = 131072;" in copy_c
-assert "buffSize = 524288;" in copy_c
-
 # Check filer_actions.c 64-bit size and online check in Rename
 assert "((u64)stat.hisize << 32) | (u64)stat.size" in actions_c
 assert "genRenameNoReplace(from, to)" in actions_c
@@ -195,6 +189,10 @@ static int transferUsesPcCardCfAndDev9(const char *src_path, const char *dst_pat
             (isDev9BackedPath(src_path) && isPcCardCfPath(dst_path)));
 }
 
+'''
+c_harness += next(line for line in copy_c.splitlines() if line.startswith('#define COPY_BUFFER_FAST_DEFAULT ')) + '\n'
+c_harness += extract_function(copy_c, 'int filerTransferBufferSize(')
+c_harness += r'''
 int main(void) {
     char buf[MAX_PATH];
 
@@ -255,13 +253,20 @@ int main(void) {
     assert(!transferUsesPcCardCfAndDev9("mmce0:/SLOT1.MCD", "cf0:/MMCE_BACKUPS/SLOT1.MCD"));
     assert(!transferUsesPcCardCfAndDev9("mx4sio:/GAME.ISO", "cf0:/GAME.ISO"));
 
+    // Exercise the production buffer selector with a file larger than either limit.
+    const u64 large = 2 * 1024 * 1024;
+    assert(filerTransferBufferSize("cf0:/A", "mmce0:/B", large) == 512 * 1024);
+    assert(filerTransferBufferSize("mmce0:/A", "cf0:/B", large) == 128 * 1024);
+    assert(filerTransferBufferSize("cf:/A", "usb0:/B", large) == 128 * 1024);
+    assert(filerTransferBufferSize("usb0:/A", "cf:/B", large) == 128 * 1024);
+
     // 64-bit size calculation verification (>4 GiB)
     u32 hisize = 1; // 4 GiB
     u32 size = 0x100000; // + 1 MiB
     u64 full_size = ((u64)hisize << 32) | (u64)size;
     assert(full_size == 0x100100000ULL);
 
-    puts("PASS: PCCF filesystem canonicalization, online validation, DEV9 transfer gating, and 64-bit size calculation");
+    puts("PASS: PCCF filesystem canonicalization, online validation, DEV9 transfer gating, copy buffers and 64-bit size calculation");
     return 0;
 }
 '''
