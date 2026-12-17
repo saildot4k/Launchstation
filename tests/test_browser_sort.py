@@ -111,9 +111,8 @@ int main(void) {
             assert((ab<0)==(ba>0) && (ab==0)==(ba==0));
         }
     }
-    const char *text[]={"TXT","CHT","CFG","INI","CNF","PBT","JS","LUA","XML","TOML","YAML","YML","ARG"};
-    for(unsigned i=0;i<sizeof(text)/sizeof(text[0]);i++) {
-        char name[32];snprintf(name,sizeof(name),"settings.%s",text[i]);
+    for(const char *const *ext=textEditorFileExtensions();*ext;ext++) {
+        char name[32];snprintf(name,sizeof(name),"settings.%s",*ext);
         FILEINFO f=entry(name,0);assert(fbFileType(&f)==FB_TYPE_TEXT);
     }
     /* Keep the established Name and extension sort behavior, including

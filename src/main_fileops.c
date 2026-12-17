@@ -55,9 +55,10 @@ int uLE_related(char *pathout, const char *pathin)
 
 const char *const *textEditorFileExtensions(void)
 {
+	/* Tools displays the File Browser's extensions in this order. */
 	static const char *const extensions[] = {
-		"TXT", "LOG", "CHT", "CFG", "INI", "CNF", "PBT",
-		"JS", "LUA", "XML", "TOML", "YAML", "YML", "ARG", NULL
+		"ARG", "CFG", "CHT", "CNF", "INI", "JS", "LOG",
+		"LUA", "PBT", "TOML", "TXT", "XML", "YAML", "YML", NULL
 	};
 	return extensions;
 }

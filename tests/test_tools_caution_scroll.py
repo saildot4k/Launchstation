@@ -169,7 +169,7 @@ int main(void) {
             compact(row,rendered[i].text);strcat(list,row);
             assert(rendered[i].y+dashTextLineH(DASH_FS_CAPTION)<=390);
         }
-        assert(!strcmp(list,".TXT,.LOG,.CHT,.CFG,.INI,.CNF,.PBT,.JS,.LUA,.XML,.TOML,.YAML,.YML,.ARG"));
+        assert(!strcmp(list,".ARG,.CFG,.CHT,.CNF,.INI,.JS,.LOG,.LUA,.PBT,.TOML,.TXT,.XML,.YAML,.YML"));
         checkCycle("Short warning",166,36);
         checkCycle("First line\nSecond line\nThird line\nFinal line",166,36);
         char word[401];memset(word,'W',400);word[400]=0;checkCycle(word,40,36);

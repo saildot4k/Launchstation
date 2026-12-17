@@ -217,11 +217,10 @@ int main(void){
  }
  /* Native Options hide the row for directories, unsupported files, no cursor
   * target and the device root. All supported text suffixes work in any case. */
- const char *text_suffixes[]={"txt","cht","cfg","ini","cnf","pbt","js","lua","xml","toml","yaml","yml","arg"};
  strcpy(fb.dir,"usb0:/");fb.n=1;fb.sel=0;
- for(unsigned ext=0;ext<sizeof(text_suffixes)/sizeof(text_suffixes[0]);ext++)for(int upper=0;upper<2;upper++){
-  snprintf(fb.files[0].name,sizeof(fb.files[0].name),"config.%s",text_suffixes[ext]);
-  for(char *c=fb.files[0].name;upper&&*c;c++)if(*c>='a'&&*c<='z')*c-='a'-'A';
+ for(const char *const *ext=textEditorFileExtensions();*ext;ext++)for(int lower=0;lower<2;lower++){
+  snprintf(fb.files[0].name,sizeof(fb.files[0].name),"config.%s",*ext);
+  for(char *c=fb.files[0].name;lower&&*c;c++)*c=wle_ascii_tolower(*c);
   assert(argsActionVisible()==1);
  }
  const char *not_text[]={"app.elf","card.bin","game.iso","file","..",""};
