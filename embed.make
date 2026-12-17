@@ -45,9 +45,7 @@ ifeq ($(XFROM),1)
   ifneq ($(wildcard $(PS2SDK)/iop/irx/extflash.irx),)
     EXTFLASH_SOURCE = $(PS2SDK)/iop/irx/extflash.irx
   endif
-  ifneq ($(wildcard $(PS2SDK)/iop/irx/xfromman.irx),)
-    XFROMMAN_SOURCE = $(PS2SDK)/iop/irx/xfromman.irx
-  endif
+  # Keep the bundled XFROMMAN with the extended exports used by XFROMSERV.
   ifeq ($(wildcard $(XFORMSERV_SOURCE)),)
     $(error Missing xfromserv.irx. Update PS2SDK/toolchain container for XFROM support)
   endif

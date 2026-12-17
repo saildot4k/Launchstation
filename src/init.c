@@ -171,6 +171,7 @@ static u8 have_Flash_modules = 0;
 static u8 extflash_loaded = 0;
 static u8 xfromman_loaded = 0;
 static u8 xfromserv_loaded = 0;
+static char flash_start_error[64];
 #endif
 static u8 have_secrsif = 0;
 static u8 have_exploit_signer_iop = 0;
@@ -813,37 +814,53 @@ int prepareExploitSignerIop(void)
 IMPORT_BIN2C(extflash_irx);
 IMPORT_BIN2C(xfromman_irx);
 IMPORT_BIN2C(xfromserv_irx);
+const char *flashStartupError(void)
+{
+	if (!console_is_PSX)
+		return "PSX flash requires a DESR console";
+	if (!ps2dev9_loaded)
+		return "PSX flash could not start DEV9";
+	return flash_start_error[0] ? flash_start_error : "PSX flash unavailable";
+}
+
+static int startFlashDriver(const char *name, void *image, int size)
+{
+	int ret = -1;
+	int id = SifExecModuleBuffer(image, size, 0, NULL, &ret);
+	DPRINTF(" [%s]: ID=%d, ret=%d\n", name, id, ret);
+	if (id >= 0 && ret == 0)
+		return 1;
+	snprintf(flash_start_error, sizeof(flash_start_error), "PSX flash %s failed (%d)", name, id < 0 ? id : ret);
+	return 0;
+}
+
 static int load_pflash(void)
 {
-	int ID, ret = -1;
+	int ret;
 
 	/* Retry only the failed stage. Earlier modules stay resident until IOP reset. */
-	if (!extflash_loaded) {
-		ID = SifExecModuleBuffer(extflash_irx, size_extflash_irx, 0, NULL, &ret);
-		DPRINTF(" [PFLASH]: ID=%d, ret=%d\n", ID, ret);
-		if (ID < 0 || ret != 0)
-			return 0;
-		extflash_loaded = 1;
-	}
-	if (!xfromman_loaded) {
-		ID = SifExecModuleBuffer(xfromman_irx, size_xfromman_irx, 0, NULL, &ret);
-		DPRINTF(" [XFROMMAN]: ID=%d, ret=%d\n", ID, ret);
-		if (ID < 0 || ret != 0)
-			return 0;
-		xfromman_loaded = 1;
-	}
-	if (!xfromserv_loaded) {
-		ID = SifExecModuleBuffer(xfromserv_irx, size_xfromserv_irx, 0, NULL, &ret);
-		DPRINTF(" [XFROMSERV]: ID=%d, ret=%d\n", ID, ret);
-		if (ID < 0 || ret != 0)
-			return 0;
-		xfromserv_loaded = 1;
-	}
+	if (!extflash_loaded)
+		extflash_loaded = startFlashDriver("EXTFLASH", extflash_irx, size_extflash_irx);
+	if (!extflash_loaded)
+		return 0;
+	if (!xfromman_loaded)
+		xfromman_loaded = startFlashDriver("XFROMMAN", xfromman_irx, size_xfromman_irx);
+	if (!xfromman_loaded)
+		return 0;
+	if (!xfromserv_loaded)
+		xfromserv_loaded = startFlashDriver("XFROMSERV", xfromserv_irx, size_xfromserv_irx);
+	if (!xfromserv_loaded)
+		return 0;
 
 	xfromReset();
 	ret = xfromInit(MC_TYPE_MC);
 	DPRINTF(" [XFROM RPC]: initialization result=%d\n", ret);
-	return ret >= 0;
+	if (ret < 0) {
+		snprintf(flash_start_error, sizeof(flash_start_error), "PSX flash xfromInit failed (%d)", ret);
+		return 0;
+	}
+	flash_start_error[0] = '\0';
+	return 1;
 }
 //------------------------------
 //endfunc load_pflash
@@ -2744,6 +2761,7 @@ static void clearIopModuleState(void)
 	extflash_loaded = 0;
 	xfromman_loaded = 0;
 	xfromserv_loaded = 0;
+	flash_start_error[0] = '\0';
 #endif
 	have_secrsif = 0;
 	have_exploit_signer_iop = 0;

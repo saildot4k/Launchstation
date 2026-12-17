@@ -48,6 +48,9 @@ int loadSecrSifModule(void);
 int prepareExploitSignerIop(void);
 int isPathDeviceStackLoaded(const char *path);
 int isUsbMassStackLoaded(void);
+#ifdef XFROM
+const char *flashStartupError(void);
+#endif
 
 /* PC CARD CompactFlash (cf: / cf0:) ownership and status queries. */
 int isPcCardCfEligible(void);

@@ -604,7 +604,12 @@ static void activate(void)
 				return;
 			if (!dashDevicePathReady(path)) {
 				openDir("", path); /* the list shows the new state */
-				dashToast(DASH_TOAST_WARN, "Device not found");
+#ifdef XFROM
+				if (!strncmp(path, "xfrom", 5))
+					dashToast(DASH_TOAST_WARN, flashStartupError());
+				else
+#endif
+					dashToast(DASH_TOAST_WARN, "Device not found");
 				return;
 			}
 			/* The USB probe has already discovered the units. Open its first

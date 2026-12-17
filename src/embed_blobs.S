@@ -66,6 +66,12 @@ EMBED_FILE(exploit_chn_sys, "exploits/CHN.sys")
 EMBED_FILE(exploit_list_icn, "exploits/list.icn")
 EMBED_FILE(exploit_ioprp_img, "exploits/IOPRP_LTS.IMG")
 
+/* XFROMSERV calls the extended card API, including McGetModuleInfo (42).
+ * Some SDK xfromman packages export only stubs for those calls. */
+#ifdef XFROM
+EMBED_FILE(xfromman_irx, "iop/__precompiled/xfromman.irx")
+#endif
+
 /* UDPFS SMAP is source-built by ps2.yaml. The unchanged ministack/ioman
  * prebuilt modules retain the existing export-table ABI. */
 EMBED_FILE(udpfs_ministack_irx, "iop/__precompiled/udpfs_ministack.irx")

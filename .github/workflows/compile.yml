@@ -314,6 +314,9 @@ jobs:
             build/obj/wLaunchELF/wLaunchELF.unstripped.elf \
             build-ds34/obj/wLaunchELF/wLaunchELF.unstripped.elf
 
+      - name: Verify PSX flash driver exports in both release ELFs
+        run: python3 scripts/check_xfrom.py build/bin/wLaunchELF.elf build-ds34/bin/wLaunchELF.elf
+
       - name: Verify source-built UDPFS SMAP and bundled peer ABI
         run: python3 scripts/check_udpfs_smap.py build build-ds34
 

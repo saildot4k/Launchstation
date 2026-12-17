@@ -496,7 +496,7 @@ targets:
       - hdd_format
       - allowdvdv
       - secrsif
-      - xfromman
+      # embed_blobs.S supplies the extended XFROMMAN required by XFROMSERV.
       - xfromserv
       - extflash
       - atad:ps2atad
