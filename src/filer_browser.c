@@ -613,8 +613,9 @@ int filerFreeSpace(const char *path, u64 *out)
     }
 #ifdef XFROM
 	if (!strncmp(path, "xfrom", 5)) {
-		xfromGetInfo(0, 0, &type, &free_units, NULL);
-		xfromSync(0, NULL, &ret);
+		if (xfromGetInfo(0, 0, &type, &free_units, NULL) != 0 ||
+		    xfromSync(0, NULL, &ret) <= 0 || ret != sceMcResSucceed || free_units < 0)
+			return 0;
 		*out = (u64)free_units * ((type == 1) ? 8192 : 1024);
 		return 1;
 	}

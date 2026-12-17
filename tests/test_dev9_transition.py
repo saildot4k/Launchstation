@@ -93,7 +93,12 @@ static u8 udpfs_smap_irx[1], udpfs_ministack_irx[1], udpfs_ioman_irx[1];
 static int size_udpfs_smap_irx=1, size_udpfs_ministack_irx=1, size_udpfs_ioman_irx=1;
 static char ip[]="192.168.1.10";
 #endif
-static int console_is_PSX, have_Flash_modules, xfromserv_loaded, power_calls, flash_calls;
+static int console_is_PSX, have_Flash_modules, extflash_loaded, xfromman_loaded, xfromserv_loaded;
+static int power_calls, flash_calls, bind_calls, bind_result, binding_reset;
+static char flash_start_error[64];
+static u8 extflash_irx[1], xfromman_irx[1], xfromserv_irx[1];
+static int size_extflash_irx=1, size_xfromman_irx=1, size_xfromserv_irx=1;
+#define MC_TYPE_MC 0
 static int hide_hdd_ata_devices=-1;
 static char ROMVER_data[16]="0190AC20030623";
 static void uLE_InitializeRegion(void) {}
@@ -130,7 +135,11 @@ static int loadAtaModules(void) {
 #endif
 static void filerRootMcPollIdle(void) { mc_poll_pending=0;mc_drain_calls++; }
 static void setupPowerOff(void) { power_calls++; }
-static void load_pflash(void) { flash_calls++; xfromserv_loaded=1; }
+static int xfromReset(void) { binding_reset=1;return 0; }
+static int xfromInit(int type) {
+    assert(type==MC_TYPE_MC && xfromserv_loaded && binding_reset);
+    binding_reset=0;bind_calls++;return bind_result;
+}
 static void getIpConfig(void) {}
 static int ps2ip_init(void) {
     /* Binding without this IOP RPC server can wait forever on hardware. */
@@ -175,6 +184,12 @@ static int SifExecModuleBuffer(const void *module, int size, int len, const void
 #endif
     if (module==ata_bd_irx) { assert(ps2dev9_loaded && have_ps2dev9); ata_calls++; if (!bdm_live) return -1; }
     else if (module==ps2dev9_irx) dev9_calls++;
+    else if (module==extflash_irx || module==xfromman_irx || module==xfromserv_irx) {
+        assert(ps2dev9_loaded && !have_Flash_modules);
+        assert(module==(!extflash_loaded?extflash_irx:!xfromman_loaded?xfromman_irx:xfromserv_irx));
+        assert(!xfromserv_loaded);
+        flash_calls++;
+    }
     else {
         if(module==ps2ips_irx) {
             assert(have_ps2ip && have_ps2smap);
@@ -218,7 +233,7 @@ startup = (root / "src/main_startup.c").read_text()
 code += function("getRomverPrefixNumber", startup)
 code += function("shouldHideHddAtaDevices", startup)
 for name in ("load_ps2dev9", "loadAtaBlockDriver", "load_ps2ip", "load_ps2host",
-             "load_ps2ftpd", "loadNetModules", "isFtpServerRunning", "isFtpNetworkReady", "configureDashboardDns", "dashboardIpNetworkError", "ensureDashboardIpNetworkReady", "loadFlashModules"):
+             "load_ps2ftpd", "loadNetModules", "isFtpServerRunning", "isFtpNetworkReady", "configureDashboardDns", "dashboardIpNetworkError", "ensureDashboardIpNetworkReady", "flashStartupError", "startFlashDriver", "load_pflash", "loadFlashModules"):
     code += function(name)
 code += "#ifdef UDPFS\n"
 for name in ("load_udpfs_stack", "load_udpfs", "reloadUdpfsModules"):
@@ -255,7 +270,8 @@ static void reset(void) {
     dashboard_ip_error=NULL;core_ready=usb_live=hdd_prepared=storage_calls=mc_drain_calls=0;mc_poll_pending=1;
     memset(dns_servers,0,sizeof(dns_servers));
     strcpy(gw,"192.168.1.1");
-    console_is_PSX=have_Flash_modules=xfromserv_loaded=power_calls=flash_calls=0;
+    console_is_PSX=have_Flash_modules=extflash_loaded=xfromman_loaded=xfromserv_loaded=0;
+    power_calls=flash_calls=bind_calls=bind_result=binding_reset=0;
     strcpy(ROMVER_data,"0190AC20030623");hide_hdd_ata_devices=-1;
 }
 static int startNetworkMode(int mode) {
@@ -421,8 +437,24 @@ int main(void) {
     /* XFROM boot registers power-off even if DEV9 rejects initialization. */
     reset(); console_is_PSX=1; module_id=-1;
     assert(!loadFlashModules() && power_calls==1 && !flash_calls);
-    reset(); console_is_PSX=1;
-    assert(loadFlashModules() && power_calls==1 && flash_calls==1);
+    assert(strstr(flashStartupError(),"DEV9"));
+    reset();assert(!loadFlashModules() && !flash_calls && !dev9_calls);
+    u8 *drivers[]={extflash_irx,xfromman_irx,xfromserv_irx};
+    const char *stages[]={"EXTFLASH","XFROMMAN","XFROMSERV"};
+    for(int i=0;i<3;i++) {
+        reset();console_is_PSX=1;failed_module=drivers[i];
+        if(i==1){failed_id=5;failed_result=1;} /* non-resident */
+        assert(!loadFlashModules() && !have_Flash_modules && !bind_calls && flash_calls==i+1);
+        assert(strstr(flashStartupError(),stages[i]) && strstr(flashStartupError(),i==1?"(1)":"(-1)"));
+        failed_module=NULL;
+        assert(loadFlashModules() && have_Flash_modules && flash_calls==4 && bind_calls==1);
+    }
+    reset();console_is_PSX=1;bind_result=-120;
+    assert(!loadFlashModules() && !have_Flash_modules && power_calls==1 && flash_calls==3);
+    assert(strstr(flashStartupError(),"xfromInit") && strstr(flashStartupError(),"-120"));
+    bind_result=0;
+    assert(loadFlashModules() && loadFlashModules() && have_Flash_modules);
+    assert(flash_calls==3 && bind_calls==2 && dev9_calls==1);
     puts("PASS: lazy socket-server startup, DNS, module failures, retries, IOP resets, shared DEV9, BDM ordering, dependent services, XFROM power-off and CF ownership");
 }
 '''

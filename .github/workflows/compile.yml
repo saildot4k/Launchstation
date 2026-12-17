@@ -52,6 +52,7 @@ jobs:
           python3 tests/test_ps1_memory_cards.py
           python3 tests/test_ps1_card_rediscovery.py
           python3 tests/test_ps1_card_open.py
+          python3 tests/test_xfrom_directory.py
           python3 tests/test_file_stat_errors.py
           python3 tests/test_filer_tree.py
           python3 tests/test_folder_size_cache.py
@@ -312,6 +313,9 @@ jobs:
             "$HOME/.local/share/ps2build/toolchain/ee/bin/mips64r5900el-ps2-elf-nm" \
             build/obj/wLaunchELF/wLaunchELF.unstripped.elf \
             build-ds34/obj/wLaunchELF/wLaunchELF.unstripped.elf
+
+      - name: Verify PSX flash driver exports in both release ELFs
+        run: python3 scripts/check_xfrom.py build/bin/wLaunchELF.elf build-ds34/bin/wLaunchELF.elf
 
       - name: Verify source-built UDPFS SMAP and bundled peer ABI
         run: python3 scripts/check_udpfs_smap.py build build-ds34

@@ -1126,7 +1126,12 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 				pickOpen(pk.start_dir);
 				sel = 0;
 			} else {
-				dashToast(DASH_TOAST_WARN, "Device not found");
+#ifdef XFROM
+				if (!strncmp(pk.start_dir, "xfrom", 5))
+					dashToast(DASH_TOAST_WARN, flashStartupError());
+				else
+#endif
+					dashToast(DASH_TOAST_WARN, "Device not found");
 				pickOpen("");
 			}
 		}

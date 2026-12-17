@@ -396,7 +396,7 @@ int dashDevicesList(DashDevice *out, int max)
 	addStorage(out, &n, max, DI_MICROSD, "MX4SIO SD Card Slot 2", "mx4sio:", "mx4sio:/", "Ready (slot 2)", "No MX4SIO storage found");
 #endif
 
-	if (filerShowHddUnit(0) && !console_is_PSX) {
+	if (filerShowHddUnit(0)) {
 		addStorage(out, &n, max, DI_HDD, "Internal HDD (APA)", "hdd0:", "hdd0:/", "APA partitions", "No browsable APA storage found");
 	}
 	if (filerShowHddUnit(1) && !console_is_PSX) {

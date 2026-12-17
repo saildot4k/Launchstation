@@ -340,6 +340,7 @@ static int ensurePathDeviceStackReady(const char *path) {
     return load(S_HOST) && (media & S_HOST);
 }
 static int loadFlashModules(void) { return 1; }
+static const char *flashStartupError(void) { return "PSX flash xfromInit failed (-121)"; }
 static int loadDVRPHddModules(void) { return 1; }
 #define MMCE_CMD_PING 1
 static int fileXioDevctl(const char *p,int cmd,void *arg,int len,void *out,int size) {
@@ -385,7 +386,8 @@ static int reloadUdpfsModules(void) {
 #define DPRINTF(...) ((void)0)
 static void loadUsbModules(void) { usb_loaded=1; }
 static int prepareUsbRootBrowse(void) { return usb_mask?0:-1; }
-static int filerShowHddUnit(int p) { (void)p; return 1; }
+static int hide_hdd0;
+static int filerShowHddUnit(int p) { return p || !hide_hdd0; }
 static int filerShowAtaUnit(int p) { (void)p; return 1; }
 static int device_sounds[32], device_sound_count, device_view_updates;
 static void dashSoundPlay(int i) {
@@ -441,7 +443,11 @@ static void dashModalMessage(int icon,const char *title,const char *body,const c
     (void)icon;(void)title;(void)body;(void)detail;insert_prompts++;
 }
 static int browserStartDevice(const DashDevice *device) { (void)device;driver_starts++;return 0; }
-static void dashToast(int kind,const char *msg) { (void)kind;(void)msg;insert_prompts++; }
+static char last_warning[96];
+static void dashToast(int kind,const char *msg) {
+    if(kind==DASH_TOAST_WARN) snprintf(last_warning,sizeof(last_warning),"%s",msg);
+    insert_prompts++;
+}
 static void openDir(const char *path,const char *select) {
     (void)select;root_opens++;snprintf(opened_card,sizeof(opened_card),"%s",path);
 }
@@ -613,6 +619,18 @@ int main(void) {
     absent_hdd_units=absent_ata_units=0;resident=0;reset_generation++;
     dashDevicesStartForPath("hdd1:/APPS/");assert(!strcmp(last_open,"hdd1:"));
     dashDevicesStartForPath("ata1:/APPS/");assert(!strcmp(last_open,"ata1:/"));
+    /* PSX exposes the PS2-side APA root separately from the recorder. */
+    console_is_PSX=1;boot_show_all_devices=0;resident=0;reset_generation++;media=S_HDD;
+    assert(state("hdd0:")==DASH_DEV_PROBE && state("dvr_hdd0:")==DASH_DEV_PROBE);
+    assert(state("xfrom0:")==DASH_DEV_PROBE && state("hdd1:")==-1 && state("ata0:")==-1);
+    probe("hdd0:");assert(result && !strcmp(last_open,"hdd0:") && dashDevicePathReady("hdd0:/"));
+    hide_hdd0=1;assert(state("hdd0:")==-1 && state("dvr_hdd0:")==DASH_DEV_PROBE);
+    openRoot("xfrom0:/");
+    assert(!strcmp(fb.devs[fb.sel].browse,"xfrom0:/"));
+    activateRoot(); /* The mock driver remains unavailable. */
+    assert(!strcmp(last_warning,flashStartupError()) && !opened_card[0]);
+    hide_hdd0=console_is_PSX=0;
+    assert(state("xfrom0:")==-1 && state("dvr_hdd0:")==-1);
     /* Host starts on the UI thread, including a change from another network mode. */
     resident=S_UDPFS;media=S_HOST;reset_on_type=S_HOST;
     unsigned int host_gen=reset_generation;

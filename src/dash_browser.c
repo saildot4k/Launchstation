@@ -347,13 +347,18 @@ static void listDone(void *arg)
 
 	if (!j->abandoned && j->gen == fb.gen && fb.files != NULL) {
 		if (j->n < 0 && (!strncmp(j->path, "mc0:", 4) || !strncmp(j->path, "mc1:", 4) ||
-		                  !strncmp(j->path, "mmce0:", 6) || !strncmp(j->path, "mmce1:", 6))) {
-			char card[8], message[96];
-			if (!strncmp(j->path, "mmce", 4))
+		                  !strncmp(j->path, "mmce0:", 6) || !strncmp(j->path, "mmce1:", 6) ||
+		                  !strncmp(j->path, "xfrom", 5))) {
+			char card[9], message[96];
+			int flash = !strncmp(j->path, "xfrom", 5);
+			if (flash)
+				strcpy(card, "xfrom0:/");
+			else if (!strncmp(j->path, "mmce", 4))
 				snprintf(card, sizeof(card), "mmce%c:/", j->path[4]);
 			else
 				snprintf(card, sizeof(card), "mc%c:/", j->path[2]);
-			snprintf(message, sizeof(message), "Memory card could not be read (error %d). Try opening it again.", j->n);
+			snprintf(message, sizeof(message), "%s could not be read (error %d). Try opening it again.",
+			         flash ? "PSX flash" : "Memory card", j->n);
 			free(j->files);
 			free(j);
 			openDir("", card);
@@ -599,7 +604,12 @@ static void activate(void)
 				return;
 			if (!dashDevicePathReady(path)) {
 				openDir("", path); /* the list shows the new state */
-				dashToast(DASH_TOAST_WARN, "Device not found");
+#ifdef XFROM
+				if (!strncmp(path, "xfrom", 5))
+					dashToast(DASH_TOAST_WARN, flashStartupError());
+				else
+#endif
+					dashToast(DASH_TOAST_WARN, "Device not found");
 				return;
 			}
 			/* The USB probe has already discovered the units. Open its first
@@ -813,6 +823,7 @@ static void opRename(void)
 {
 	FILEINFO *f;
 	char name[MAX_NAME];
+	int ret;
 
 	if (fb.sel >= fb.n)
 		return;
@@ -826,7 +837,12 @@ static void opRename(void)
 		return;
 	if (!prepareOp())
 		return;
-	if (Rename(fb.dir, f, name) < 0)
+	ret = Rename(fb.dir, f, name);
+	if (ret < 0 && !strncmp(fb.dir, "xfrom", 5)) {
+		char message[64];
+		snprintf(message, sizeof(message), "PSX flash rename failed (error %d).", ret);
+		dashModalMessage(DI_WARNING, "Rename failed", message, name);
+	} else if (ret < 0)
 		dashModalMessage(DI_WARNING, "Rename failed", "The name may be in use or not allowed on this device.", name);
 	else {
 		dashStrCopy(fb.want_sel, name, sizeof(fb.want_sel));
@@ -851,7 +867,11 @@ static void opNewFolder(void)
 	opDone();
 	if (ret == -17)
 		dashModalMessage(DI_WARNING, "Folder exists", "A folder with that name already exists.", name);
-	else if (ret < 0)
+	else if (ret < 0 && !strncmp(fb.dir, "xfrom", 5)) {
+		char message[64];
+		snprintf(message, sizeof(message), "PSX flash folder creation failed (error %d).", ret);
+		dashModalMessage(DI_WARNING, "Folder not created", message, name);
+	} else if (ret < 0)
 		dashModalMessage(DI_WARNING, "Folder not created", "The device may be read-only or full.", name);
 	else
 		openDir(fb.dir, name);

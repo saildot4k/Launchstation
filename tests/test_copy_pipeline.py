@@ -711,16 +711,21 @@ int main(void){
  const int boundaries[]={0,1,2,3,63,64,65,127,128,129,1459,1460,1461,
   16383,16384,16385,65535,65536,65537,131071,131072,131073,262143,262144,262145,
   393215,393216,393217,524287,524288,524289,1048575,1048576,1048577};
- const char *tail_dest[]={"mc0:/","mc1:/","usb0:/","mmce0:/","mx4sio:/","vmc0:/","pfs0:/","ata0:/","cf0:/"};
+ const struct {const char *src,*dst;} tails[]={
+  {"udpfs:/","mc0:/"},{"udpfs:/","mc1:/"},{"udpfs:/","usb0:/"},{"udpfs:/","mmce0:/"},
+  {"udpfs:/","mx4sio:/"},{"udpfs:/","vmc0:/"},{"udpfs:/","pfs0:/"},{"udpfs:/","ata0:/"},
+  {"usb0:/","cf0:/"},{"usb0:/","xfrom0:/"},{"xfrom0:/","usb1:/"},
+  {"xfrom0:/","pfs0:/"},{"usb0:/","pfs0:/"}
+ };
  int boundary_ops=0;
- for(unsigned d=0;d<sizeof(tail_dest)/sizeof(tail_dest[0]);d++)
+ for(unsigned d=0;d<sizeof(tails)/sizeof(tails[0]);d++)
  for(unsigned b=0;b<sizeof(boundaries)/sizeof(boundaries[0]);b++)for(int attempt=0;attempt<2;attempt++) {
   reset();dash_active=attempt;read_cap=8191;write_cap=4093;
-  if(!strncmp(tail_dest[d],"cf",2))strcpy(clipPath,"usb0:/");
+  strcpy(clipPath,tails[d].src);
   strcpy(clipFiles[0].name,"TAIL.BIN");clipFiles[0].stats.FileSizeByte=boundaries[b];
   char from[MAX_PATH];snprintf(from,sizeof(from),"%sTAIL.BIN",clipPath);putPattern(from,boundaries[b]);
-  snprintf(target,sizeof(target),"%sTAIL.BIN",tail_dest[d]);if(!attempt)unlink(target);
-  message[0]=0;pasteClipboard(message,(char*)tail_dest[d]);
+  snprintf(target,sizeof(target),"%sTAIL.BIN",tails[d].dst);if(!attempt)unlink(target);
+  message[0]=0;pasteClipboard(message,(char*)tails[d].dst);
   assert(!message[0]&&!handles&&matchesPsu(target,boundaries[b]));boundary_ops++;
  }
  /* Premature EOF or a stalled write on byte 257 must retain a Cut source.
