@@ -110,11 +110,19 @@ code += r'''
 int main(void) {
  const struct {const char *from,*to;int bytes;} routes[]={
   {"udpfs:/A","pfs0:/B",1048576},{"udpfs:/A","mmce0:/B",1048576},
-  {"udpfs:/A","usb0:/B",1048576},{"pfs0:/A","ata0:/B",1048576},
+  {"pfs0:/A","ata0:/B",1048576},
+  {"udpfs:/A","usb0:/B",131072},{"usb0:/A","pfs0:/B",524288},
+  {"pfs0:/A","usb1:/B",131072},{"usb1:/A","pfs0:/B",524288},
+  {"pfs0:/A","usb:/B",131072},{"usb:/A","pfs0:/B",524288},
+  {"pfs0:/A","xfrom0:/B",131072},{"xfrom0:/A","pfs0:/B",524288},
+  {"pfs0:/A","xfrom:/B",131072},{"xfrom:/A","pfs0:/B",524288},
+  {"usb0:/A","xfrom0:/B",131072},{"xfrom0:/A","usb1:/B",131072},
+  {"mass:/A","xfrom0:/B",131072},{"xfrom0:/A","mass:/B",131072},
+  {"xfrom0:/A","host:/B",393216},{"mc0:/A","xfrom0:/B",131072},
   {"udpfs:/A","mc0:/B",131072},{"udpfs:/A","mc1:/B",131072},
   {"udpfs:/A","vmc0:/B",131072},{"pfs0:/A","mass0:/B",131072},
   {"udpfs:/A","mx4sio:/B",131072},{"udpfs:/A","cf0:/B",131072},
-  {"mc0:/A","usb0:/B",262144},{"mc0:/A","udpfs:/B",262144},
+  {"mc0:/A","usb0:/B",131072},{"mc0:/A","udpfs:/B",262144},
   {"mc0:/A","mc1:/B",131072},{"udpfs:/A","host:/B",393216},
   {"host:/A","pfs0:/B",524288},{"mass0:/A","pfs0:/B",524288},
   {"mx4sio:/A","pfs0:/B",524288},{"cf0:/A","pfs0:/B",524288}
@@ -132,7 +140,7 @@ int main(void) {
  assert(!b.result&&b.size==1048576&&b.count==1&&alloc_calls==2&&!closed&&!removed);
  fail_alloc=1;b=buffers_for("udpfs:/A","mc0:/B",3145728);
  assert(b.result==-ENOMEM&&alloc_calls==1&&closed==1&&removed==1);
- puts("PASS: R3Z per-device buffers, 64-byte alignment, UDPFS double-buffer threshold and single-buffer allocation fallback");
+ puts("PASS: per-device buffers including USB and PSX flash, 64-byte alignment, UDPFS double-buffer threshold and single-buffer allocation fallback");
  for(int failed=0;failed<3;failed++) {
   tune_calls=0;tune_fail_mask=(1<<failed)-1;rw_available=1;
   have_filexio_ready=have_mc_rpc_ready=fxio_inits=mc_inits=0;
