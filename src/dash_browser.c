@@ -823,6 +823,7 @@ static void opRename(void)
 {
 	FILEINFO *f;
 	char name[MAX_NAME];
+	int ret;
 
 	if (fb.sel >= fb.n)
 		return;
@@ -836,7 +837,12 @@ static void opRename(void)
 		return;
 	if (!prepareOp())
 		return;
-	if (Rename(fb.dir, f, name) < 0)
+	ret = Rename(fb.dir, f, name);
+	if (ret < 0 && !strncmp(fb.dir, "xfrom", 5)) {
+		char message[64];
+		snprintf(message, sizeof(message), "PSX flash rename failed (error %d).", ret);
+		dashModalMessage(DI_WARNING, "Rename failed", message, name);
+	} else if (ret < 0)
 		dashModalMessage(DI_WARNING, "Rename failed", "The name may be in use or not allowed on this device.", name);
 	else {
 		dashStrCopy(fb.want_sel, name, sizeof(fb.want_sel));
@@ -861,7 +867,11 @@ static void opNewFolder(void)
 	opDone();
 	if (ret == -17)
 		dashModalMessage(DI_WARNING, "Folder exists", "A folder with that name already exists.", name);
-	else if (ret < 0)
+	else if (ret < 0 && !strncmp(fb.dir, "xfrom", 5)) {
+		char message[64];
+		snprintf(message, sizeof(message), "PSX flash folder creation failed (error %d).", ret);
+		dashModalMessage(DI_WARNING, "Folder not created", message, name);
+	} else if (ret < 0)
 		dashModalMessage(DI_WARNING, "Folder not created", "The device may be read-only or full.", name);
 	else
 		openDir(fb.dir, name);

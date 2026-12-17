@@ -67,7 +67,8 @@ EMBED_FILE(exploit_list_icn, "exploits/list.icn")
 EMBED_FILE(exploit_ioprp_img, "exploits/IOPRP_LTS.IMG")
 
 /* XFROMSERV calls the extended card API, including McGetModuleInfo (42).
- * Some SDK xfromman packages export only stubs for those calls. */
+ * Use the R3Z build with real exports and a working block erase result.
+ * scripts/check_xfrom.py verifies the exact driver in the linked ELF. */
 #ifdef XFROM
 EMBED_FILE(xfromman_irx, "iop/__precompiled/xfromman.irx")
 #endif

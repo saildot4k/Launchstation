@@ -1,4 +1,4 @@
-"""Exercise the PSX flash directory reader against scripted XFROMSERV replies."""
+"""Exercise PSX flash listings and folder changes against scripted XFROMSERV replies."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,6 +19,8 @@ code = r'''
 #include <stdio.h>
 #include <string.h>
 #define MAX_PATH 128
+#define MAX_NAME 64
+#define XFROM 1
 #define MAX_ENTRY 16
 #define MC_BROWSER_RETRY_COUNT 4
 #define MC_BROWSER_RETRY_DELAY_US 100000
@@ -68,9 +70,40 @@ static int xfromSync(int mode,int *cmd,int *result) {
     if(stage==2 && dir_result==-1) dir_result=5;
     return 1;
 }
+static int changes, change_start, invalidations;
+static int change(int port,int slot,const char *path,int stage) {
+    assert(!port && !slot && !pending && !strcmp(path,pattern));
+    changes++;
+    if(!change_start) pending=stage;
+    return change_start;
+}
+static int xfromMkDir(int p,int s,const char *path) { return change(p,s,path,3); }
+static int xfromDelete(int p,int s,const char *path) { return change(p,s,path,4); }
+#define ensurePathDeviceStackReady(path) loaded
+#define filerSizeCacheInvalidate(path) invalidations++
+#define DashFileDeleteProgress(name) ((void)0)
+#define genLimObjName(path,reserve) ((void)0)
+static int getHddParty(const char *p,const FILEINFO *f,char *party,char *out) {
+    (void)p; (void)f; (void)party; (void)out;
+    assert(0); return -1;
+}
+#define mountParty(party) (assert(0),-1)
+#define fileXioRmdir(path) (assert(0),-1)
+#define fileXioRemove(path) (assert(0),-1)
+#define fileXioMkdir(path,mode) (assert(0),-1)
+#define filerMkdirNoOverwrite(path) (assert(0),-1)
+#define genRmdir(path) (assert(0),-1)
+#define genRemove(path) (assert(0),-1)
+#define ensureMemoryCardPortAccessible(port) assert(0)
+#define mcSync(mode,cmd,out) assert(0)
+#define mcMkDir(p,s,path) assert(0)
+#define mcDelete(p,s,path) assert(0)
 '''
 code += function('filer_fileops.c', 'const char *filerXfromRelativePath(')
 code += function('filer.c', 'int readXFROM(')
+code += function('filer_actions.c', 'static int finishXfromChange(')
+code += function('filer_actions.c', 'static int deleteTreeEntry(')
+code += function('filer_actions.c', 'int newdir(')
 code += r'''
 int main(void) {
     FILEINFO files[MAX_ENTRY]={0};
@@ -104,6 +137,28 @@ int main(void) {
     dir_start=0;dir_result=-4;
     assert(readXFROM(root,files,MAX_ENTRY)==-4 && delays==3 && !pending);
     puts("PASS: PSX flash aliases, rooted listings, metadata, bounded detection retries and RPC errors");
+    worker=0;dir_result=0;pattern="TEST";
+    assert(newdir(root,"TEST")==0);
+    pattern="TEST/SUB";
+    assert(newdir("xfrom:/TEST/","SUB")==0);
+    FILEINFO entry={.name="SUB"};
+    assert(deleteTreeEntry("xfrom0:/TEST/",&entry,NULL)==0);
+    pattern="TEST/SUB/";
+    entry.stats.AttrFile=sceMcFileAttrSubdir;
+    assert(deleteTreeEntry("xfrom:/TEST/",&entry,NULL)==0);
+    assert(changes==4 && invalidations==4);
+    change_start=-7;
+    assert(deleteTreeEntry("xfrom0:/TEST/",&entry,NULL)==-7);
+    pattern="TEST";
+    assert(newdir(root,"TEST")==-7);
+    change_start=0;failed_sync=3;
+    assert(newdir(root,"TEST")==-EIO);
+    failed_sync=0;dir_result=-52;
+    assert(newdir(root,"TEST")==-52);
+    dir_result=-4;
+    assert(newdir(root,"TEST")==-EEXIST);
+    assert(!pending && changes==9 && invalidations==4);
+    puts("PASS: XFROM create/delete paths and rejected, missing or failed write completions");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='xfrom-directory-') as folder:
