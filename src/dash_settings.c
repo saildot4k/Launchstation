@@ -279,7 +279,7 @@ static const SetItem loader_items[] = {
 
 static const SetItem device_items[] = {
     {ST_CHOICE, S_HIDE_HDD, "Internal HDD / ATA units", "Which HDD and exFAT units appear in the File Browser."},
-    {ST_CHOICE, S_HIDE_MC, "Hide empty memory card slots", "Also hides unused MMCE entries in the File Browser."},
+    {ST_CHOICE, S_HIDE_MC, "Hide empty memory card slots", "Also hides the MMCE entry for each empty slot."},
 };
 
 static const SetItem net_items[] = {

@@ -83,6 +83,10 @@ with tempfile.TemporaryDirectory(prefix="launchstation-ftp-network-") as tmp:
         lines = []
         first.retrlines("LIST", lines.append)
         assert sum(line.endswith(" folder") for line in lines) == 1
+        assert set(first.nlst("-al", "/")) == set(names)
+        flagged = []
+        first.retrlines("LIST -a", flagged.append)
+        assert flagged == lines
         first.cwd("folder")
         first.cwd(".")
         assert first.pwd() == "/folder/"

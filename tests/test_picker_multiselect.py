@@ -41,7 +41,7 @@ enum {DASH_SND_CURSOR,DASH_SND_CONFIRM,DASH_SND_CANCEL,DASH_TOAST_ERROR,DASH_TOA
       DASH_FS_LABEL,DASH_FS_CAPTION,DASH_FS_SMALL,DASH_C_TEXT,DASH_C_TEXT2,DASH_C_TEXT3,DASH_C_ACCENT,DASH_C_OK,
       DASH_BLEND_ADD,DASH_BLEND_NORMAL,DASH_DEV_READY,DASH_DEV_PROBE,DASH_DEV_ABSENT};
 typedef struct {char name[MAX_NAME];u8 dir;} PickEntry;
-static struct {int active,gen,loading,mode,n,ndevs,starting,start_done,start_ok,selected_count;
+static struct {int active,gen,loading,mode,n,ndevs,hidden_slots,starting,start_done,start_ok,selected_count;
     char dir[MAX_PATH],start_dir[24];const char *ext;int (*folder_filter)(const char *);PickEntry *entries;DashDevice devs[2];char **selected;} pk;
 static const unsigned *buttons;static unsigned input_index,draws;
 static void dashStrCopy(char*out,const char*in,int n){snprintf(out,n,"%s",in);}
@@ -49,6 +49,8 @@ static void dashToast(int kind,const char*s){(void)kind;assert(s);}
 static void dashInputFlush(void){}
 static void dashInputPoll(DashInput*in){assert(input_index<100);in->pressed=buttons[input_index++];}
 static int dashDevicePathReady(const char*p){assert(p);return 1;}
+static int insert_card;
+static int dashDevicesCardLayoutChanged(int hidden,int modal){assert(modal);return hidden && insert_card;}
 static void dashDevicesRefreshMemoryCards(DashDevice*d,int n){(void)d;(void)n;}
 static void dashSoundPlay(int id){(void)id;}
 static int listPageIndex(int s,int n,int rows,int direction){s+=rows*direction;return s<0?0:s>=n?n-1:s;}
@@ -64,7 +66,12 @@ static void pickStartDone(const char*p,int ok,void*arg){(void)p;(void)ok;(void)a
 static int dashDevicesStart(DashDevice*d,void(*fn)(const char*,int,void*),void*arg){(void)d;(void)fn;(void)arg;return -1;}
 static void pickOpen(const char*p){
     snprintf(pk.dir,sizeof(pk.dir),"%s",p);pk.n=0;pk.loading=0;
-    if(!*p){pk.ndevs=1;pk.devs[0].state=DASH_DEV_READY;strcpy(pk.devs[0].browse,"mass:/A/");return;}
+    if(!*p){
+        int usb=insert_card && input_index;
+        pk.hidden_slots=!usb;pk.ndevs=1+usb;
+        if(usb){pk.devs[0].state=DASH_DEV_READY;strcpy(pk.devs[0].browse,"mc0:/");}
+        pk.devs[usb].state=DASH_DEV_READY;strcpy(pk.devs[usb].browse,"mass:/A/");return;
+    }
     if(!strcmp(p,"mass:/A/")){
         strcpy(pk.entries[0].name,"sub");pk.entries[0].dir=1;
         strcpy(pk.entries[1].name,"A.psu");pk.entries[1].dir=0;
@@ -120,7 +127,10 @@ int main(void){
     assert(dashPickPath("One","mass:/A/",DASH_PICK_FILE,"PSU",out,sizeof(out))==1&&!strcmp(out,"mass:/A/A.psu"));
     unsigned relative[]={DASH_IN_DOWN,DASH_IN_DOWN,DASH_IN_R3};buttons=relative;input_index=0;
     assert(dashPickPath("One","mass:/A/",DASH_PICK_FILE,"PSU",out,sizeof(out))==1&&!strcmp(out,"uLE:/A.psu"));
-    assert(draws>10);
+    unsigned hotplug[]={0,DASH_IN_OK,DASH_IN_DOWN,DASH_IN_DOWN,DASH_IN_OK};
+    buttons=hotplug;input_index=0;insert_card=1;
+    assert(dashPickPath("One","",DASH_PICK_FILE,"PSU",out,sizeof(out))==1&&!strcmp(out,"mass:/A/A.psu"));
+    assert(pk.ndevs==2 && draws>10);
     puts("PASS: production picker selects/toggles multiple PSUs across folders, preserves order, starts a focused single file, cancels/frees selections and retains single-file/R3 behavior");
 }
 '''

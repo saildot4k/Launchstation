@@ -43,7 +43,7 @@ static struct
 	float sel_anim, top_anim;
 	char want_sel[MAX_NAME]; /* select this name once the listing arrives */
 	DashDevice devs[DASH_MAX_DEVICES];
-	int ndevs;
+	int ndevs, hidden_slots;
 	char msg[MAX_PATH]; /* result text from classic operations */
 	char startup_status[64]; /* driver-start title in the path bar */
 	u64 free_bytes;     /* free space of this folder's device */
@@ -446,6 +446,7 @@ static void openDirInternal(const char *dir, const char *select)
 	dashStrCopy(fb.dir, dir, sizeof(fb.dir));
 	if (dir[0] == '\0') {
 		fb.ndevs = dashDevicesList(fb.devs, DASH_MAX_DEVICES);
+		fb.hidden_slots = dashDevicesHiddenSlots();
 		fb.loading = 0;
 		if (select != NULL) {
 			int i;
@@ -1979,13 +1980,26 @@ static void browserCloseState(void)
 	/* Never reset global pending-USB reads or the PAD flush on tab close. */
 }
 
+static void browserRefreshDevices(int modal)
+{
+	if (fb.dir[0])
+		return;
+	if (dashDevicesCardLayoutChanged(fb.hidden_slots, modal)) {
+		char keep[sizeof(fb.devs[0].browse)] = "";
+
+		if (fb.sel >= 0 && fb.sel < fb.ndevs)
+			dashStrCopy(keep, fb.devs[fb.sel].browse, sizeof(keep));
+		openDir("", keep);
+	} else {
+		dashDevicesRefreshMemoryCards(fb.devs, fb.ndevs);
+	}
+}
+
 static void browserProcessInput(const DashInput *in, int *running)
 {
 	int total, prev;
 	if (fb.files == NULL)
 		return;
-	if (!fb.dir[0])
-		dashDevicesRefreshMemoryCards(fb.devs, fb.ndevs);
 	total = fb.dir[0] ? fb.n : fb.ndevs;
 	prev = fb.sel;
 	if (!fb.loading) {
@@ -2070,6 +2084,7 @@ static void browserTabUpdate(float dt)
 {
 	if (!fb_tab_active)
 		return;
+	browserRefreshDevices(0);
 	fb.sel_anim = dashApproach(fb.sel_anim, (float)fb.sel, 14.0f * dashAnimSpeed(), dt);
 }
 
@@ -2154,6 +2169,8 @@ void dashFileBrowser(const char *start_dir)
 		else
 			dashInputPoll(&in);
 		browserProcessInput(&in, &running);
+		if (running && !in.pressed)
+			browserRefreshDevices(1);
 		fb.sel_anim = dashApproach(fb.sel_anim, (float)fb.sel, 14.0f * dashAnimSpeed(), dashVisualUpdate());
 		dashRenderScene();
 		dashGfxPresent();

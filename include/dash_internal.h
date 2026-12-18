@@ -703,6 +703,8 @@ const char *dashDeviceDisplayMount(const DashDevice *d, char *buf, int size);
 /* Browser device rows: mount and description in two left-aligned columns. */
 void dashDrawDeviceRow(const DashDevice *d, float x, float y, float w, int selected);
 int dashDevicesList(DashDevice *out, int max);
+int dashDevicesHiddenSlots(void);
+int dashDevicesCardLayoutChanged(int hidden_slots, int modal);
 /* Refresh physical card rows from cached detection, without device I/O. */
 void dashDevicesRefreshMemoryCards(DashDevice *devices, int count);
 /* Starts a device's drivers (UI thread, loading overlay); `cb` is called

@@ -61,7 +61,7 @@ typedef unsigned char u8;
 typedef struct {char name[MAX_NAME];struct {int AttrFile;}stats;} FILEINFO;
 typedef struct {char name[MAX_NAME];unsigned char dir;} PickEntry;
 typedef struct {int gen,n;char path[MAX_PATH];FILEINFO *files;} PickListJob;
-static struct { int loading,active,gen,n,mode;const char *ext;PickEntry *entries; } pk;
+static struct { int loading,active,gen,n,mode;const char *ext;int (*folder_filter)(const char *);PickEntry *entries; } pk;
 static int genCmpFileExt(const char *name,const char *extension) {(void)name;(void)extension;return 1;}
 static int pickCmp(const void *a,const void *b) {return strcmp(((const PickEntry*)a)->name,((const PickEntry*)b)->name);}
 static void filerRootMcPollIdle(void) { drains++; }
@@ -131,6 +131,7 @@ start = widgets.index("\t\t\t\tif (d->state == DASH_DEV_READY")
 end = widgets.index("\t\t\t\telse if (d->state", start)
 code += 'typedef struct {int state,icon;const char *browse;} DashDevice;\n'
 code += 'static void choosePickerDevice(const DashDevice *d) {\n' + widgets[start:end] + '}\n'
+code += function(widgets, 'static int pickMatchesExtension(')
 code += function(widgets, 'static void pickListDone(')
 code += r'''
 static void reset_case(int mode,int running) {

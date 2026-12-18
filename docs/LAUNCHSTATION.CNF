@@ -220,9 +220,9 @@ VirtualKeyboardLayout = qwerty
 # ----------------------------------------------------------------------
 Hide_Hdd = 5
 # ----------------------------------------------------------------------
-# Hide_MCMMCE controls whether FileBrowser hides mc0/mc1 and mmce0/mmce1
-# when their matching memory card slot is not detected. This is a
-# config-only option and is not exposed in the UI.
+# "Hide empty memory card slots" applies to Files and the file picker.
+# Slots waiting for detection or a retry stay visible. Holding SELECT
+# at startup shows all devices regardless of this setting.
 # 0 => always show mc0/mc1/mmce0/mmce1 (default if omitted)
 # 1 => hide mc0/mmce0 or mc1/mmce1 when the matching card is absent
 # ----------------------------------------------------------------------

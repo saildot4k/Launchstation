@@ -214,6 +214,19 @@ void FtpClient_OnCmdList(struct FtpClient *pClient, const char *pPath, int iName
 {
 	assert(pClient);
 
+	/* Some clients request Unix listing flags even at the virtual root.
+	 * Leave unknown switches and names containing spaces intact. */
+	while (*pPath == '-') {
+		const char *end = pPath + 1;
+		while (*end == 'a' || *end == 'l' || *end == 'A')
+			end++;
+		if (end == pPath + 1 || (*end && *end != ' '))
+			break;
+		while (*end == ' ')
+			end++;
+		pPath = end;
+	}
+
 	if (iNamesOnly)
 		pClient->m_eDataAction = DATAACTION_NLST;
 	else

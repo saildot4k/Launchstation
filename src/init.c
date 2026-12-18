@@ -1066,16 +1066,26 @@ int get_vmcman_last_error(void)
 static void load_ps2ftpd(void)
 {
 	int ret, ID __attribute__((unused));
-	int arglen;
-	char *arg_p;
+	char args[sizeof("-anonymous\0-no-hdd\0-xfrom\0-dvr")] = "-anonymous";
+	int arglen = sizeof("-anonymous");
 
-	arg_p = "-anonymous";
-	arglen = strlen(arg_p);
-	/* Share the file browser's hardware gate, independently of Hide HDD settings. */
+	/* Only authorize PSX roots whose drivers started in this IOP session. */
 	if (shouldHideHddAtaDevices()) {
-		arg_p = "-anonymous\0-no-hdd";
-		arglen = sizeof("-anonymous\0-no-hdd");
+		memcpy(args + arglen, "-no-hdd", sizeof("-no-hdd"));
+		arglen += sizeof("-no-hdd");
 	}
+#ifdef DVRP
+	else if (console_is_PSX && have_DVRP_HDD_modules) {
+		memcpy(args + arglen, "-dvr", sizeof("-dvr"));
+		arglen += sizeof("-dvr");
+	}
+#endif
+#ifdef XFROM
+	if (console_is_PSX && have_Flash_modules) {
+		memcpy(args + arglen, "-xfrom", sizeof("-xfrom"));
+		arglen += sizeof("-xfrom");
+	}
+#endif
 
 	if (pcCardCfOwnsBus() || !switchNetworkStack(NETWORK_STACK_FTP))
 		return;
@@ -1085,7 +1095,7 @@ static void load_ps2ftpd(void)
 		/* FTP's filesystem calls share MCMAN's caches/SIO2 buffers with
 		 * MCSERV. Finish the dashboard's RPC before starting the IOP thread. */
 		filerRootMcPollIdle();
-		ID = SifExecModuleBuffer(ps2ftpd_irx, size_ps2ftpd_irx, arglen, arg_p, &ret);
+		ID = SifExecModuleBuffer(ps2ftpd_irx, size_ps2ftpd_irx, arglen, args, &ret);
 		DPRINTF(" [PS2FTPD]: ID=%d, ret=%d\n", ID, ret);
 		have_ps2ftpd = (ID >= 0 && ret >= 0);
 	}
@@ -2558,8 +2568,16 @@ void loadNetModules(void)
 			loadAtaModules();
 #endif
 			loadHddModules();
+#ifdef DVRP
+			if (console_is_PSX)
+				loadDVRPHddModules();
+#endif
 		}
 		loadUsbModules();
+#ifdef XFROM
+		if (console_is_PSX)
+			loadFlashModules();
+#endif
 	}
 	if (!load_ps2ip())
 		return;

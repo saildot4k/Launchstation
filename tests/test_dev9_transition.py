@@ -94,6 +94,7 @@ static int size_udpfs_smap_irx=1, size_udpfs_ministack_irx=1, size_udpfs_ioman_i
 static char ip[]="192.168.1.10";
 #endif
 static int console_is_PSX, have_Flash_modules, extflash_loaded, xfromman_loaded, xfromserv_loaded;
+int loadFlashModules(void);
 static int power_calls, flash_calls, bind_calls, bind_result, binding_reset;
 static char flash_start_error[64];
 static u8 extflash_irx[1], xfromman_irx[1], xfromserv_irx[1];
@@ -113,6 +114,13 @@ static unsigned int getIopResetGeneration(void) { return generation; }
 #endif
 static void showLoadingModulesMsg(const char *name) { (void)name; }
 static int core_ready, usb_live, hdd_prepared, storage_calls, mc_poll_pending, mc_drain_calls;
+#ifdef DVRP
+static int have_DVRP_HDD_modules;
+static int loadDVRPHddModules(void) {
+    assert(console_is_PSX && hdd_prepared && !have_ps2ftpd);
+    return have_DVRP_HDD_modules=1;
+}
+#endif
 static void ensureCoreIoStackReady(void) { core_ready=1; }
 static void loadUsbModules(void) {
     assert(core_ready && network_stack_mode==NETWORK_STACK_FTP && !have_ps2ftpd);
@@ -202,10 +210,24 @@ static int SifExecModuleBuffer(const void *module, int size, int len, const void
         assert(core_ready && usb_live && !!hdd_prepared==!unsupported && !mc_poll_pending);
         assert(mc_drain_calls>0);
         assert(args && !strcmp(args,"-anonymous"));
+        int offset=strlen(args)+1;
         if(unsupported) {
-            int first=strlen(args)+1;
-            assert(len>first && !strcmp((const char *)args+first,"-no-hdd"));
-        } else assert(len==(int)strlen(args));
+            assert(len>offset && !strcmp((const char *)args+offset,"-no-hdd"));
+            offset+=sizeof("-no-hdd");
+        }
+#ifdef DVRP
+        if(console_is_PSX && !unsupported) {
+            assert(have_DVRP_HDD_modules && len>offset && !strcmp((const char *)args+offset,"-dvr"));
+            offset+=sizeof("-dvr");
+        }
+#endif
+#ifdef XFROM
+        if(console_is_PSX && have_Flash_modules) {
+            assert(len>offset && !strcmp((const char *)args+offset,"-xfrom"));
+            offset+=sizeof("-xfrom");
+        }
+#endif
+        assert(len==offset);
     }
     if(module==failed_module) { *ret=failed_result;return failed_id; }
     *ret=module_result; return module_id;
@@ -434,6 +456,14 @@ int main(void) {
     assert(reloadUdpfsModules() && generation==1);assertOnlyMode(NETWORK_STACK_UDPFS);
     reset();cf_owned=1;assert(!reloadUdpfsModules() && !resets && !network_calls);
 #endif
+#if defined(XFROM) && defined(DVRP)
+    reset();console_is_PSX=1;have_DVRP_HDD_modules=0;
+    assert(startNetworkMode(NETWORK_STACK_FTP) && have_DVRP_HDD_modules && have_Flash_modules);
+    reset();console_is_PSX=1;have_DVRP_HDD_modules=0;failed_module=xfromserv_irx;
+    assert(startNetworkMode(NETWORK_STACK_FTP) && have_DVRP_HDD_modules && !have_Flash_modules);
+    reset();console_is_PSX=1;have_DVRP_HDD_modules=0;hide_hdd_ata_devices=1;
+    assert(startNetworkMode(NETWORK_STACK_FTP) && !have_DVRP_HDD_modules && have_Flash_modules);
+#endif
     /* XFROM boot registers power-off even if DEV9 rejects initialization. */
     reset(); console_is_PSX=1; module_id=-1;
     assert(!loadFlashModules() && power_calls==1 && !flash_calls);
@@ -465,7 +495,8 @@ with tempfile.TemporaryDirectory(prefix="dev9-transition-") as folder:
     cc = shutil.which("gcc") or shutil.which("clang")
     assert cc, "Host C compiler required"
     for flags in ([], ["-DWLE_NETMAN_IP"], ["-DTEST_ETH_ONLY"],
-                  ["-DTEST_ETH_ONLY", "-DWLE_NETMAN_IP"], ["-DUDPTTY"], ["-DEXFAT", "-DWLE_NETMAN_IP"]):
+                  ["-DTEST_ETH_ONLY", "-DWLE_NETMAN_IP"], ["-DUDPTTY"], ["-DEXFAT", "-DWLE_NETMAN_IP"],
+                  ["-DEXFAT", "-DXFROM", "-DDVRP"]):
         subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *flags,
                         str(path / "test.c"), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True, timeout=10)

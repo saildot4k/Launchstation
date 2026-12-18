@@ -358,7 +358,10 @@ static int fileXioDopen(const char *p) {
 }
 static void fileXioDclose(int dd) { assert(dd==0); closes++; }
 static void DelayThread(int us) { now_ms+=us/1000; }
-static void pollRootMemoryCardDevices(void) {}
+static int mc_polls, io_busy, parked;
+static int dashWorkerIoBusy(void) { return io_busy; }
+static int dashIopParked(void) { return parked; }
+static void pollRootMemoryCardDevices(void) { mc_polls++; }
 static void filerRootMcPollIdle(void) {}
 static int filerRootMcPresent(int p,int *t,int *f) {
     if(t)*t=mc_types[p]; if(f)*f=mc_free[p]; return mc_present[p];
@@ -404,6 +407,7 @@ static void dashLoadingStatus(const char *t,int d,int n) { (void)t;(void)d;(void
 static void (*drawMsgOverride)(const char *msg);
 static void dashLoadingEnd(void) {}
 static void dashInputFlush(void) {}
+static struct { int Hide_MCMMCE; } config, *setting=&config;
 static int boot_show_all_devices = 0;
 static int boot_safe_mode = 0;
 static int isPcCardCfPath(const char *p) { return p && !strncmp(p, "cf", 2); }
@@ -424,7 +428,7 @@ b = browser.index('\n\t/* drivers and the HDD partition list', a)
 root_body = browser[a:b].rstrip()
 assert root_body.endswith('}')
 devcode += r"""
-static struct { DashDevice devs[DASH_MAX_DEVICES];char dir[1];int n,ndevs,loading,sel,top;float sel_anim; } fb;
+static struct { DashDevice devs[DASH_MAX_DEVICES];char dir[1];int n,ndevs,hidden_slots,loading,sel,top;float sel_anim; } fb;
 """
 devcode += "static float dashGfxViewportHeight(void) { return 448.0f; }\n"
 for macro in ("DASH_FOOTER_INSET", "DASH_FOOTER_Y", "DASH_PANE_B", "DASH_PANE_STATUS_H", "DASH_LIST_ROW_H"):
@@ -449,9 +453,11 @@ static void dashToast(int kind,const char *msg) {
     insert_prompts++;
 }
 static void openDir(const char *path,const char *select) {
-    (void)select;root_opens++;snprintf(opened_card,sizeof(opened_card),"%s",path);
+    if(!path[0]) { opened_card[0]=0;fb.sel=0;openRoot(select);return; }
+    root_opens++;snprintf(opened_card,sizeof(opened_card),"%s",path);
 }
 """
+devcode += function(browser, "static void browserRefreshDevices(")
 activation = function(browser, "static void activate(void)")
 a = activation.index("\tif (fb.dir[0] == '\\0') {")
 b = activation.index("\tif (fb.loading ||", a)
@@ -598,6 +604,30 @@ int main(void) {
     reset_generation++; resident=media=usb_loaded=usb_mask=0;
     mc_present[0]=mc_present[1]=0;
     before=opens; int before_loads=loads;
+    openRoot("hdd0:/");
+    int all=fb.ndevs, polls=mc_polls;
+    config.Hide_MCMMCE=1;
+    browserRefreshDevices(0);
+    assert(fb.ndevs==all-4 && !strcmp(fb.devs[fb.sel].browse,"hdd0:/") && mc_polls==polls);
+    assert(state("mc0:")==-1 && state("mmce0:")==-1 && state("mc1:")==-1 && state("mmce1:")==-1);
+    assert(state("mx4sio:")==DASH_DEV_PROBE);
+    vmcMounted[0]=1;assert(state("vmc0:")==DASH_DEV_READY);vmcMounted[0]=0;
+    mc_present[0]=1;
+    io_busy=1;browserRefreshDevices(1);io_busy=0;
+    parked=1;browserRefreshDevices(1);parked=0;
+    assert(fb.ndevs==all-4 && mc_polls==polls);
+    browserRefreshDevices(1);
+    assert(fb.ndevs==all-2 && mc_polls==polls+1 && !strcmp(fb.devs[fb.sel].browse,"hdd0:/"));
+    assert(state("mc0:")==DASH_DEV_READY && state("mmce0:")==DASH_DEV_PROBE && state("mc1:")==-1);
+    mc_present[0]=0;mc_present[1]=1;browserRefreshDevices(0);
+    assert(!strcmp(fb.devs[0].browse,"mc1:/") && !strcmp(fb.devs[fb.sel].browse,"hdd0:/"));
+    assert(state("mc0:")==-1 && state("mmce0:")==-1 && state("mmce1:")==DASH_DEV_PROBE);
+    mc_present[0]=-1;mc_present[1]=-2;browserRefreshDevices(0);
+    assert(fb.ndevs==all && state("mc0:")==DASH_DEV_BUSY && state("mc1:")==DASH_DEV_BUSY);
+    mc_present[0]=mc_present[1]=0;boot_show_all_devices=1;browserRefreshDevices(1);
+    assert(fb.ndevs==all && state("mc1:")==DASH_DEV_ABSENT && state("mmce0:")==DASH_DEV_PROBE);
+    boot_show_all_devices=0;browserRefreshDevices(0);assert(fb.ndevs==all-4);
+    config.Hide_MCMMCE=0;browserRefreshDevices(0);assert(fb.ndevs==all);
     assert(state("usb:")==DASH_DEV_PROBE);
     assert(state("hdd0:")==DASH_DEV_PROBE);
     assert(state("mmce0:")==DASH_DEV_PROBE);

@@ -72,9 +72,20 @@ no transfer is declared successful by the stop path.
 | `/usb0/`, `/usb1/` | Typed USB filesystem units 0 and 1. |
 | `/hdd0/<partition>/` | Browsable PFS partitions on HDD0. |
 | `/ata0/` | ATA0 FAT/exFAT filesystem. |
+| `/xfrom0/` | PSX internal flash. |
+| `/dvr_hdd0/<volume>/` | PSX recorder volumes. |
 
-The root directly lists available `mc0`, `mc1`, `usb0`, `usb1`, `hdd0` and `ata0`
-devices, probing only those supported units and omitting unavailable media.
+On PSX (DESR) the EE passes `-xfrom` and `-dvr` independently after the
+corresponding driver stack starts. The HDD compatibility gate also applies to
+DVR. The recorder exposes only the two volumes managed by DVRFILE, with
+`__xcontents` on `dvr_pfs0` and `__xdata` on `dvr_pfs1`. FTP never mounts
+or unmounts them. Both recorder volumes and XFROM permit anonymous reads
+and writes. Use a trusted network and back up files before making changes.
+
+The root lists only available devices. On the first listing, each memory card
+or USB unit gets up to three attempts, 50 ms apart, to allow for initial
+detection. Refreshing the listing checks each unit again without those delays.
+LIST and NLST accept common Unix listing flags such as `-a` and `-al`.
 There are no intermediate family/unit directories or legacy path aliases.
 Path classification applies the same limits to every operation, including
 absolute paths supplied without CWD.

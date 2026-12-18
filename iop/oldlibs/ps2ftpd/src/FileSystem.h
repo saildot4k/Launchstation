@@ -30,6 +30,7 @@ typedef uint16_t u16;
 typedef enum {
 	FS_INVALID,
 	FS_DEVLIST,
+	FS_DVRLIST,
 	FS_IODEVICE,  // ioman or iomanX
 } FSType;
 
@@ -154,6 +155,8 @@ int FileSystem_Rename(FSContext *pContext, const FSRename *rename, const char *n
 #ifndef LINUX
 /* Set once from the module arguments, before the FTP thread starts. */
 void FileSystem_SetHddEnabled(int enabled);
+void FileSystem_SetXfromEnabled(int enabled);
+void FileSystem_SetDvrEnabled(int enabled);
 void FileSystem_ResetMounts(void);
 void FileSystem_UnmountAll(void);
 

@@ -851,7 +851,7 @@ static struct
 	int (*folder_filter)(const char *);
 	/* device list */
 	DashDevice devs[DASH_MAX_DEVICES];
-	int ndevs;
+	int ndevs, hidden_slots;
 	/* a device being started for the picker */
 	int starting;
 	int start_ok;
@@ -958,6 +958,7 @@ static void pickOpen(const char *dir)
 	if (dir[0] == '\0') {
 		/* device list: no IO, straight from the device model */
 		pk.ndevs = dashDevicesList(pk.devs, DASH_MAX_DEVICES - 1);
+		pk.hidden_slots = dashDevicesHiddenSlots();
         if (pk.folder_filter) {
             int count = 0;
             for (int i = 0; i < pk.ndevs; i++)
@@ -1137,6 +1138,19 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 		}
 		/* rows: [Use this folder] [Up] entries... ; device list: devices */
 		if (pk.dir[0] == '\0') {
+			if (!pk.starting && !in.pressed && dashDevicesCardLayoutChanged(pk.hidden_slots, 1)) {
+				char keep[sizeof(pk.devs[0].browse)] = "";
+
+				if (sel >= 0 && sel < pk.ndevs)
+					dashStrCopy(keep, pk.devs[sel].browse, sizeof(keep));
+				pickOpen("");
+				sel = 0;
+				for (int i = 0; i < pk.ndevs; i++)
+					if (!strcmp(pk.devs[i].browse, keep))
+						sel = i;
+				sel_anim = (float)sel;
+				top_anim = -1.0f;
+			}
 			dashDevicesRefreshMemoryCards(pk.devs, pk.ndevs);
 			n_rows = pk.ndevs;
 			first_entry = 0;
