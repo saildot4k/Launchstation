@@ -28,6 +28,7 @@ startup = function(main, "static void firstInit(")
 assert startup.index("dashConsoleIdentityInit();") < startup.index("dashWorkerInit();")
 sheet = function(info, "void dashShowSystemInfo(")
 assert "dashWorkerAwaitAll(" in sheet and "job = cached_console_info;" in sheet
+assert 'sheetAdd(&s, SL_TEXT, "DVD player: %s", job.dvd);' in sheet
 for forbidden in ("GetConsoleModelName(", "GetConsoleDvdVersion(", "getROMVersion("):
     assert forbidden not in sheet
 for source in ("src/dash_home.c",):
@@ -82,11 +83,15 @@ int main(void) {
     strcpy(ROMVER_data,"0200HC20040614");dashConsoleSummaryText(text,sizeof(text));
     assert(strstr(text,"Asia (NTSC-J) | ROM: 2.00H"));
     const char *inputs[]={"0120E","1.20E","0304J\r\n","3.04J\n","custom"};
-    const char *expected[]={"DVD: 1.20E","DVD: 1.20E","DVD: 3.04J","DVD: 3.04J","DVD: custom"};
+    const char *expected[]={"1.20E","1.20E","3.04J","3.04J","custom"};
     for(unsigned i=0;i<sizeof(inputs)/sizeof(inputs[0]);i++) {
         dvd_data=inputs[i];GetConsoleDvdVersion(text,sizeof(text));assert(!strcmp(text,expected[i]));
     }
-    dvd_missing=1;GetConsoleDvdVersion(text,sizeof(text));assert(!strcmp(text,"DVD: <unavailable>"));
+    dvd_missing=1;
+    GetConsoleDvdVersion(cached_console_info.dvd,sizeof(cached_console_info.dvd));
+    assert(!strcmp(cached_console_info.dvd,"<unavailable>"));
+    dashConsoleSummaryText(text,sizeof(text));
+    assert(strstr(text," | DVD: <unavailable>"));
     puts("PASS: startup-only hardware identity reads, cached Home subtitle, real regions, compact ROM/DVD versions and missing-data handling");
 }
 '''

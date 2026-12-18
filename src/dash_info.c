@@ -348,8 +348,8 @@ void dashConsoleSummaryText(char *out, size_t out_size)
 		snprintf(rom, sizeof(rom), "ROM: %c.%c%c%c", ROMVER_data[1], ROMVER_data[2], ROMVER_data[3], ROMVER_data[4]);
 	else
 		snprintf(rom, sizeof(rom), "ROM: unavailable");
-	snprintf(out, out_size, "%s | %s | %s | %s", identity, region, rom,
-	         cached_console_info.dvd[0] ? cached_console_info.dvd : "DVD: unavailable");
+	snprintf(out, out_size, "%s | %s | %s | DVD: %s", identity, region, rom,
+	         cached_console_info.dvd[0] ? cached_console_info.dvd : "unavailable");
 }
 
 void dashShowSystemInfo(void)
