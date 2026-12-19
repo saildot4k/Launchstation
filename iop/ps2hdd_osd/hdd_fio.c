@@ -48,7 +48,9 @@ extern apa_device_t hddDevices[];
  * https://www.psdevwiki.com/ps2/Hard_Drive#Partitions. Keep the same
  * encoding for freshly allocated headers and existing blank pairs. */
 static const struct {
-    char id[APA_IDMAX], rpwd[APA_PASSMAX], fpwd[APA_PASSMAX];
+    char id[APA_IDMAX];
+    /* Only these source strings need a terminator. APA fields stay eight bytes. */
+    char rpwd[APA_PASSMAX + 1], fpwd[APA_PASSMAX + 1];
 } formatPartList[] = {
     [HDD_PW_NET]    = {"__net", "iBJ9F9Yq", "Qfk5j1EZ"},
     [HDD_PW_SYSTEM] = {"__system", "k0StM1aI", "U1tHk8Yn"},
