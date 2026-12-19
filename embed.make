@@ -5,6 +5,7 @@ PADMAN_SOURCE = $(PS2SDK)/iop/irx/padman.irx
 MCSERV_SOURCE = $(PS2SDK)/iop/irx/mcserv.irx
 SIO2MAN_SOURCE = $(PS2SDK)/iop/irx/sio2man.irx
 DVRDRV_SOURCE = $(PS2SDK)/iop/irx/dvrdrv.irx
+DVRMISC_SOURCE = $(PS2SDK)/iop/irx/dvrmisc.irx
 DVRFILE_SOURCE = $(PS2SDK)/iop/irx/dvrfile.irx
 
 ifeq ($(wildcard $(MCSERV_SOURCE)),)
@@ -794,6 +795,9 @@ $(EE_ASM_DIR)ps2atad_irx.s: $(PS2SDK)/iop/irx/ps2atad.irx | $(EE_ASM_DIR)
 
 $(EE_ASM_DIR)dvrdrv_irx.s: $(DVRDRV_SOURCE) | $(EE_ASM_DIR)
 	$(BIN2S) $< $@ dvrdrv_irx
+
+$(EE_ASM_DIR)dvrmisc_irx.s: $(DVRMISC_SOURCE) | $(EE_ASM_DIR)
+	$(BIN2S) $< $@ dvrmisc_irx
 
 $(EE_ASM_DIR)dvrfile_irx.s: $(DVRFILE_SOURCE) | $(EE_ASM_DIR)
 	$(BIN2S) $< $@ dvrfile_irx

@@ -45,10 +45,10 @@ enum {DASH_FS_SMALL=1,DASH_FS_LABEL,DASH_FS_CAPTION,DASH_FS_TITLE,DASH_C_TEXT,DA
 static struct {int glow;} dashTheme;
 static struct {int icon_backing;} dashCfg;
 static float glyph_w,panel_x,panel_y,panel_w,panel_h,body_bottom,detail_bottom,footer_y,hint_y,hint_end;
-static int frame,reserve_mode,cancelled,body_rows,buttons,rendered;
+static int frame,reserve_mode,cancelled,body_rows,buttons,rendered,first_press;
 static u64 Timer(void){return 0;}
 static void dashInputFlush(void){}
-static void dashInputPoll(DashInput*in){in->pressed=frame++?cancelled?DASH_IN_BACK:DASH_IN_OK:0;}
+static void dashInputPoll(DashInput*in){in->pressed=frame++?cancelled?DASH_IN_BACK:DASH_IN_OK:first_press;}
 static void dashSoundPlay(int n){(void)n;}
 static float dashVisualUpdate(void){return 1;}
 static float dashAnimSpeed(void){return 1;}
@@ -116,6 +116,7 @@ static void dashGfxPresent(void){
 code += function(font, 'static int textWrap(') + function(font, 'int dashTextWrapLines(') + function(font, 'int dashTextWrap(')
 code += function(ui, 'static void modalHintRow(') + function(ui, 'void dashModalHintRow(')
 code += function(ui, 'static int modalButtons(') + function(ui, 'int dashModalConfirm(')
+code += re.search(r"enum \{ SIZE_RESERVE, .*?\};", hdd)[0] + "\n"
 code += function(hdd, 'static int pickSizeMenu(')
 code += '\nstatic const char install_body[] = ' + json.dumps(body) + ';\n'
 code += r'''
@@ -134,6 +135,14 @@ int main(void){
             reserve_mode=1;dashCfg.icon_backing=backing;reset();
             assert(pickSizeMenu("Choice 5 of 6: Reserved APA space for future use",0,65536,8192,0)==(cancelled?-1:8192));
             assert(rendered==1&&buttons==8);
+            const int presses[]={DASH_IN_LEFT,DASH_IN_RIGHT,DASH_IN_UP,DASH_IN_DOWN,DASH_IN_L2,DASH_IN_R2};
+            const int values[]={39,41,30,50,2,135};
+            for(int i=0;i<6;i++){
+                reset();first_press=presses[i];
+                assert(pickSizeMenu("PS2 area size",2,135,40,SIZE_PSX_GB)==(cancelled?-1:values[i]));
+                assert(rendered==1&&buttons==8);
+            }
+            first_press=0;
         }
     }
     assert(underestimate>0);

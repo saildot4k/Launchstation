@@ -1,6 +1,6 @@
 # HDD formatting
 
-HDD Manager offers three destructive whole-drive formats. All formats erase
+On a standard PS2, HDD Manager offers three destructive whole-drive formats. All formats erase
 existing partitions and require the existing two confirmations, after the
 format and its capacity summary have been selected.
 
@@ -22,7 +22,46 @@ The formatter uses the ATA driver's existing 32-bit sector capacity. It rejects
 the driver's saturated-capacity sentinel for larger drives; this is not a
 formatter for disks beyond the current 2 TiB addressing limit. Disks whose
 capacity cannot be distinguished from a driver error are also refused.
-PSX/DESR internal-drive formatting remains unavailable.
+
+## PSX / DESR
+
+On a PSX, **HDD Manager → Options → Format HDD** offers two ways to
+prepare the PS2 area. This requires DVR support and IOP resets.
+
+- **Keep default partitions** is selected by default on compatible APA
+  drives. It keeps `__mbr`, `__net`, `__system`, `__sysconf` and `__common`
+  with their contents intact. It removes user partitions after `__common`.
+  The size picker excludes sizes that would cut into retained partitions.
+- **Erase entire HDD and create default partitions** rebuilds `__mbr`,
+  `__net`, `__system`, `__sysconf` and `__common` from scratch. This
+  erases **all HDD data**, including any XMB system files. The new
+  filesystems are empty. You may need to reinstall the XMB.
+
+For drives without a recognized APA format or with an incompatible layout,
+the menu defaults to **Cancel** and offers the full rebuild. A failed
+partition scan stops the operation. Launchstation never switches from
+preservation to a full rebuild automatically.
+
+**Back up both areas first.** Both options erase all DVR recordings and
+other DVR data. After the size selection, review and final confirmation,
+Launchstation changes the PS2/DVR boundary and reloads the storage drivers.
+Before creating an APA partition table it checks that the PS2 driver sees
+the selected size. It verifies all five new partitions before formatting the
+DVR area, including `__xcontents` and `__xdata`. For XMB 2.x, Launchstation
+writes `BIEXEC-SYSTEM/bootflag.txt` to internal flash to request restoration
+of DVR system files. It then returns to the PSX menu. Interrupting the
+operation can leave the disk partially formatted.
+
+The picker starts at 40 GB. Left/right change the selection by 1 GB,
+up/down or L1/R1 by 10 GB, and L2/R2 by 100 GB. The review shows the
+actual allocation in MiB. As in pcm720's psxrepart, ordinary steps use
+decimal GB, the minimum allocates 2 GiB, and the largest choice uses
+the entire available sector range after reserving 2 GiB for the DVR.
+
+The DVRP capacity request (`dvr_misc:` command `0x5691`) enables the
+LBA48 range when supported. The fallback uses the LBA28 ceiling of
+`0x0fffffff` sectors. After the reserve, that gives a maximum choice
+of 135 GB. Firmware names and XMB versions do not control the size picker.
 
 ## Driver lifetime
 

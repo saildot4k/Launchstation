@@ -77,6 +77,7 @@ IMPORT_BIN2C(ds34bt_irx);
 #ifdef DVRP
 IMPORT_BIN2C(ps2atad_irx);
 IMPORT_BIN2C(dvrdrv_irx);
+IMPORT_BIN2C(dvrmisc_irx);
 IMPORT_BIN2C(dvrfile_irx);
 #endif
 
@@ -673,6 +674,12 @@ static int load_ps2hdd_stack(int with_ata_bd)
 //endfunc load_ps2hdd_stack
 //---------------------------------------------------------------------------
 #ifdef DVRP
+static int psxModuleResident(int status)
+{
+	/* 0 = resident, 2 = removable. 1 means the module did not stay loaded. */
+	return status == 0 || status == 2;
+}
+
 static int __attribute__((unused)) load_ps2atad_stack(void)
 {
 	int ret, ID __attribute__((unused));
@@ -703,7 +710,7 @@ static int __attribute__((unused)) load_ps2atad_stack(void)
 	if (!have_ps2atad) {
 		ID = SifExecModuleBuffer(ps2atad_irx, size_ps2atad_irx, 0, NULL, &ret);
 		DPRINTF(" [PS2ATAD]: ID=%d, ret=%d\n", ID, ret);
-		have_ps2atad = (ID >= 0 && ret >= 0);
+		have_ps2atad = (ID >= 0 && psxModuleResident(ret));
 	}
 	if (!have_ps2atad)
 		return 0;
@@ -711,12 +718,12 @@ static int __attribute__((unused)) load_ps2atad_stack(void)
 	if (!have_ps2hdd) {
 		ID = SifExecModuleBuffer(ps2hdd_irx, size_ps2hdd_irx, sizeof(hddarg), hddarg, &ret);
 		DPRINTF(" [PS2HDD]: ID=%d, ret=%d\n", ID, ret);
-		have_ps2hdd = (ID >= 0 && ret >= 0);
+		have_ps2hdd = (ID >= 0 && psxModuleResident(ret));
 	}
 	if (have_ps2hdd && !have_ps2fs) {
 		ID = SifExecModuleBuffer(ps2fs_irx, size_ps2fs_irx, sizeof(pfsarg), pfsarg, &ret);
 		DPRINTF(" [PS2FS]: ID=%d, ret=%d\n", ID, ret);
-		have_ps2fs = (ID >= 0 && ret >= 0);
+		have_ps2fs = (ID >= 0 && psxModuleResident(ret));
 	}
 	if (have_ps2hdd && have_ps2fs)
 		prepareDev9Poweroff();
@@ -2021,14 +2028,14 @@ int reloadInstallerCoreAfterReset(void)
 
 int (*iopResetBlocked)(void) = NULL;
 
-static void resetRuntimeDeviceState(int show_status)
+static int suspendRuntimeDevices(int show_status)
 {
 	/* A stack switch that needs an IOP reboot is refused where it is not
 	 * safe (the dashboard's background worker): the device access that
 	 * wanted it fails instead of hanging the console. */
 	if (iopResetBlocked != NULL && iopResetBlocked()) {
 		DPRINTF("IOP reset refused on this thread\n");
-		return;
+		return 0;
 	}
 	/* A dashboard root-card presence poll uses asynchronous libmc RPC on
 	 * the same SIO2/PADMAN IOP session. Drain it before closing PAD ports
@@ -2058,18 +2065,98 @@ static void resetRuntimeDeviceState(int show_status)
 	if (show_status)
 		showRebootingIopMsg();
 	unmountAll();
-	Reset();
+	return 1;
+}
+
+static int resumeRuntimeDevices(int keyboard)
+{
 #ifdef DS34
 	loadDs34InputModules();
 #endif
-	if (!setupPad())
+	int ready = setupPad();
+	if (!ready)
 		DPRINTF("PAD setup failed after IOP reset\n");
 	clearPadPressState();
-	DPRINTF("Starting keyboard\n");
-	startKbd();
+	if (keyboard) startKbd();
 	if (iopResetNotify != NULL)
 		iopResetNotify(1);
+	return ready;
 }
+
+static void resetRuntimeDeviceState(int show_status)
+{
+	if (!suspendRuntimeDevices(show_status)) return;
+	Reset();
+	resumeRuntimeDevices(TRUE);
+}
+
+#if defined(DVRP) && !defined(NO_IOP_RESET)
+/* pcm720's psxrepart uses OSDCNF's PSX-specific RPC 0x2f. The SDK's
+ * sceCdNoticeGameStart uses a different request and reply layout. */
+static int enterPsxMode(void)
+{
+	extern int _CdCheckSCmd(int cmd), sCmdSemaId;
+	extern SifRpcClientData_t clientSCmd;
+	extern u8 sCmdSendBuff[], sCmdRecvBuff[];
+	int result = -ETIMEDOUT;
+
+	SifInitRpc(0);
+	while (!SifIopReset("rom0:UDNL rom0:OSDCNF", 0)) {}
+	while (!SifIopSync()) {}
+	SifInitRpc(0);
+	sceCdInit(SCECdINoD);
+	for (int retry = 0; retry < 100; retry++) {
+		if (_CdCheckSCmd(0x2f)) {
+			memset(sCmdSendBuff, 0, 4);
+			int rc = SifCallRpc(&clientSCmd, 0x2f, 0, sCmdSendBuff, 4, sCmdRecvBuff, 8, NULL, NULL);
+			volatile u32 *reply = (volatile u32 *)UNCACHED_SEG(sCmdRecvBuff);
+			if (rc >= 0 && reply[0] && !(reply[1] & 0x80)) result = 0;
+			SignalSema(sCmdSemaId);
+			if (!result) break;
+		}
+		DelayThread(100000);
+	}
+	sceCdInit(SCECdEXIT);
+	return result;
+}
+
+/* Use ATAD alone for both sides of the boundary change. Never issue
+ * DEV9OFF or IDLE against the old disk geometry after SETMAXLBA28. */
+int resetPsxFormatIop(int reload)
+{
+	int result = 0, status;
+	if (!console_is_PSX || !suspendRuntimeDevices(FALSE)) return -EBUSY;
+	if (!reload) idleDev9StorageBeforeReset();
+	if (have_cdvd) sceCdInit(SCECdEXIT);
+	fileXioExit();
+	SifLoadFileExit();
+	clearIopModuleState();
+	if (!reload) {
+		resetUsbHostControllerBeforeIopReset();
+		result = enterPsxMode();
+	}
+	Reset();
+	/* An external keyboard map can load another storage stack or mount
+	 * a partition. Keep the format session on ATAD exclusively. */
+	int ready = resumeRuntimeDevices(FALSE);
+	if (result < 0) return result;
+	if (!ready && !reload) return -EIO;
+	if (!load_ps2atad_stack()) return -EIO;
+	have_HDD_modules = 1;
+	block_storage_stack_mode |= BLOCK_STACK_HDD;
+	if (SifExecModuleBuffer(dvrdrv_irx, size_dvrdrv_irx, 0, NULL, &status) < 0 || !psxModuleResident(status))
+		return -EIO;
+	have_dvrdrv = 1;
+	if (SifExecModuleBuffer(dvrmisc_irx, size_dvrmisc_irx, 0, NULL, &status) < 0 || !psxModuleResident(status) ||
+	    SifExecModuleBuffer(dvrfile_irx, size_dvrfile_irx, 0, NULL, &status) < 0 || !psxModuleResident(status))
+		return -EIO;
+	have_dvrfile = have_DVRP_HDD_modules = 1;
+	if (reload && (SifLoadModule("rom0:PFLASH", 0, NULL) < 0 ||
+	               SifLoadModule("rom0:PXFROMMAN", 0, NULL) < 0))
+		return -EIO;
+	return 0;
+}
+#endif
 
 void rebootIopAndReloadCoreStack(void)
 {

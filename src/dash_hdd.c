@@ -21,6 +21,7 @@
 #include "hdd_partition_dates.h"
 #include "hdd_app.h"
 #include "hdd_format.h"
+#include "hdd_format_psx.h"
 #include "hdd_partition_size.h"
 #include "hdd_install.h"
 #include "hdd_install_recovery.h"
@@ -386,6 +387,19 @@ static void partitionDatesRun(HddJob *j)
 	}
 }
 
+static int unmountForFormat(void)
+{
+	int ret;
+	for (int i = 0; i < 2; i++) {
+		if (vmcMounted[i] && (ret = filerUnmountVmc(i)) < 0) return ret;
+	}
+	for (int i = 0; i < MOUNT_LIMIT; i++) {
+		unmountParty(i);
+		if (mountedParty[i][0]) return -EBUSY;
+	}
+	return 0;
+}
+
 static void hddJobRun(void *arg)
 {
 	HddJob *j = (HddJob *)arg;
@@ -423,19 +437,9 @@ static void hddJobRun(void *arg)
 			partitionDatesRun(j);
 			break;
 		case HOP_FORMAT:
-			{
-				int i;
-				for (i = 0; i < 2; i++) {
-					if (vmcMounted[i] && (j->ret = filerUnmountVmc(i)) < 0)
-						return;
-				}
-				/* Refuse a failed PFS unmount before any raw disk writes. */
-				for (i = 0; i < MOUNT_LIMIT; i++) {
-					unmountParty(i);
-					if (mountedParty[i][0]) { j->ret = -EBUSY; return; }
-				}
+			j->ret = unmountForFormat();
+			if (j->ret >= 0)
 				j->ret = hddFormatDisk(&j->format_plan, &j->format_started);
-			}
 			break;
 		case HOP_INJECT:
 			releaseMounts();
@@ -858,19 +862,22 @@ static void loadPfsInfo(int i)
 //--------------------------------------------------------------
 // Size picker
 //--------------------------------------------------------------
-static int pickSizeMenu(const char *title, int min_mb, int max_mb, int start_mb, int partition)
+enum { SIZE_RESERVE, SIZE_PARTITION, SIZE_PSX_GB };
+
+static int pickSizeMenu(const char *title, int minimum, int maximum, int initial, int mode)
 {
-	int size = start_mb;
+	int size = initial;
+	const int psx = mode == SIZE_PSX_GB;
 	const float w = 600.0f, h = 244.0f;
 	const float x = (DASH_VW - w) * 0.5f, y = (DASH_VH - h) * 0.5f;
 	float open = 0.0f;
 	DashInput in;
 
-	if (max_mb < min_mb)
+	if (maximum < minimum)
 		return -1;
-	if (partition) {
-		max_mb = hddPartitionSizeStep(max_mb, 0, min_mb, max_mb);
-		size = hddPartitionSizeStep(start_mb, 0, min_mb, max_mb);
+	if (mode == SIZE_PARTITION) {
+		maximum = hddPartitionSizeStep(maximum, 0, minimum, maximum);
+		size = hddPartitionSizeStep(initial, 0, minimum, maximum);
 		if (size < 0) return -1;
 	}
 	dashInputFlush();
@@ -879,25 +886,27 @@ static int pickSizeMenu(const char *title, int min_mb, int max_mb, int start_mb,
 
 		dashInputPoll(&in);
 		if (in.pressed & DASH_IN_RIGHT)
-			step = 128;
+			step = psx ? 1 : 128;
 		if (in.pressed & DASH_IN_LEFT)
-			step = -128;
+			step = psx ? -1 : -128;
 		if (in.pressed & DASH_IN_R1)
-			step = 1024;
+			step = psx ? 10 : 1024;
 		if (in.pressed & DASH_IN_L1)
-			step = -1024;
+			step = psx ? -10 : -1024;
 		if (in.pressed & DASH_IN_R2)
-			step = 10240;
+			step = psx ? 100 : 10240;
 		if (in.pressed & DASH_IN_L2)
-			step = -10240;
+			step = psx ? -100 : -10240;
+		if (psx && (in.pressed & DASH_IN_UP)) step = -10;
+		if (psx && (in.pressed & DASH_IN_DOWN)) step = 10;
 		if (step) {
-			if (partition) size = hddPartitionSizeStep(size, step, min_mb, max_mb);
+			if (mode == SIZE_PARTITION) size = hddPartitionSizeStep(size, step, minimum, maximum);
 			else {
 				size += step;
-				if (size < min_mb) size = min_mb;
-				if (size > max_mb) size = max_mb;
-				size -= size % 128;
-				if (size < min_mb) size = min_mb;
+				if (size < minimum) size = minimum;
+				if (size > maximum) size = maximum;
+				if (!psx) size -= size % 128;
+				if (size < minimum) size = minimum;
 			}
 			dashSoundPlay(DASH_SND_CURSOR);
 		}
@@ -915,25 +924,29 @@ static int pickSizeMenu(const char *title, int min_mb, int max_mb, int start_mb,
 		{
 			char num[32], lo[24], hi[24];
 			float bx = x + 30, bw = w - 60, by = y + 116;
-			float k = (max_mb > min_mb) ? (float)(size - min_mb) / (float)(max_mb - min_mb) : 1.0f;
+			float k = (maximum > minimum) ? (float)(size - minimum) / (float)(maximum - minimum) : 1.0f;
 
 			dashRenderScene();
 			dashModalBackdrop(dashEaseOutCubic(open));
 			dashModalPanel(x, y, w, h, 1.0f);
 			dashIcon(DI_HDD, x + 24, y + 18, 22, DASH_C_ACCENT);
 			dashTextFit(x + 56, y + 18, w - 80, title, DASH_FS_LABEL, DASH_C_TEXT);
-			if (size >= 1024)
+			if (psx)
+				snprintf(num, sizeof(num), "%d GB", size);
+			else if (size >= 1024)
 				snprintf(num, sizeof(num), "%.1f GB  (%d MB)", size / 1024.0f, size);
 			else
 				snprintf(num, sizeof(num), "%d MB", size);
 			dashTextCenter(x + w * 0.5f, y + 64, num, DASH_FS_TITLE, DASH_C_ACCENT);
 			dashPanel(bx, by, bw, 8, 4, dashColorA(DASH_C_TEXT3, 0.3f));
 			dashPanel(bx, by, bw * k + 8, 8, 4, DASH_C_ACCENT);
-			snprintf(lo, sizeof(lo), "%d MB", min_mb);
-			if (max_mb >= 1024)
-				snprintf(hi, sizeof(hi), "%.1f GB", max_mb / 1024.0f);
+			snprintf(lo, sizeof(lo), psx ? "%d GB" : "%d MB", minimum);
+			if (psx)
+				snprintf(hi, sizeof(hi), "%d GB", maximum);
+			else if (maximum >= 1024)
+				snprintf(hi, sizeof(hi), "%.1f GB", maximum / 1024.0f);
 			else
-				snprintf(hi, sizeof(hi), "%d MB", max_mb);
+				snprintf(hi, sizeof(hi), "%d MB", maximum);
 			dashText(bx, by + 14, lo, DASH_FS_CAPTION, DASH_C_TEXT3);
 			dashTextRight(bx + bw, by + 14, hi, DASH_FS_CAPTION, DASH_C_TEXT3);
 			{
@@ -941,13 +954,13 @@ static int pickSizeMenu(const char *title, int min_mb, int max_mb, int start_mb,
 				/* Tighten the chevrons without overlapping button backings. */
 				hx += dashDrawButton(hx, hy, DI_BTN_LEFT, NULL) + (dashCfg.icon_backing ? 0 : -6);
 				hx += dashDrawButton(hx, hy, DI_BTN_RIGHT, NULL) + 4;
-				hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), "128 MB", DASH_FS_SMALL, DASH_C_TEXT2) + 10;
+				hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), psx ? "1 GB" : "128 MB", DASH_FS_SMALL, DASH_C_TEXT2) + 10;
 				hx += dashDrawButton(hx, hy, -1, "L1") + 2;
 				hx += dashDrawButton(hx, hy, -1, "R1") + 4;
-				hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), "1 GB", DASH_FS_SMALL, DASH_C_TEXT2) + 10;
+				hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), psx ? "10 GB" : "1 GB", DASH_FS_SMALL, DASH_C_TEXT2) + 10;
 				hx += dashDrawButton(hx, hy, -1, "L2") + 2;
 				hx += dashDrawButton(hx, hy, -1, "R2") + 4;
-				hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), "10 GB", DASH_FS_SMALL, DASH_C_TEXT2) + 16;
+				hx = dashTextS(hx, dashButtonTextY(hy, DASH_FS_SMALL), psx ? "100 GB" : "10 GB", DASH_FS_SMALL, DASH_C_TEXT2) + 16;
 				dashModalHintRow(hx, hy, dashOkIcon(), "OK", dashBackIcon(), "Cancel");
 			}
 			dashGfxPresent();
@@ -971,7 +984,7 @@ static void afterChange(void)
 
 static int pickSize(const char *title, int min_mb, int max_mb, int start_mb)
 {
-	return pickSizeMenu(title, min_mb, max_mb, start_mb, 0);
+	return pickSizeMenu(title, min_mb, max_mb, start_mb, SIZE_RESERVE);
 }
 
 static void actCreate(void)
@@ -991,7 +1004,7 @@ static void actCreate(void)
 		dashModalMessage(DI_WARNING, "HDD full", "There is not enough free space for a new partition (8 MB minimum).", NULL);
 		return;
 	}
-	size = pickSizeMenu("Partition size", 8, max_mb, 8, 1);
+	size = pickSizeMenu("Partition size", 8, max_mb, 8, SIZE_PARTITION);
 	if (size <= 0)
 		return;
 	uniqueName(name, unique, sizeof(unique), -1);
@@ -1146,6 +1159,100 @@ static int runInstallerJob(HddInstall *install, const HddFormatPlan *plan, int o
 }
 #endif
 
+#if defined(DVRP) && !defined(NO_IOP_RESET)
+static void actFormatPsx(void)
+{
+	PsxFormatLimits limits;
+	char size[48], message[192];
+	const char *stage = "Starting PSX storage drivers";
+	int gb, ret, started = 0;
+
+	if ((hm.status != 0 && hm.status != 1) || hm.scan_error || hm.filesystem_error == -EIO) {
+		dashModalMessage(DI_WARNING, "PSX HDD unavailable",
+		                 "Check that the drive is unlocked and readable, then refresh HDD Manager.", NULL);
+		return;
+	}
+	if (!dashWorkerAwaitAll("Preparing PSX HDD")) return;
+	dashSoundShutdown();
+	if (unmountForFormat() < 0) {
+		dashModalMessage(DI_WARNING, "HDD busy", "A memory card image or partition could not be unmounted.", NULL);
+		dashSoundMaintain();
+		dashBgmStart();
+		return;
+	}
+
+	/* The two IOP resets and their controller handoffs must run on the UI
+	 * thread. Cooperative RPC waits keep the loading screen responsive. */
+	dashLoadingBegin("Checking PSX HDD");
+	ret = resetPsxFormatIop(0);
+	if (ret >= 0) {
+		stage = "Checking PSX drive and partitions";
+		ret = psxFormatProbe(&limits);
+		if (ret == 0 && (limits.layout == PSX_LAYOUT_UNFORMATTED) != (hm.status == 1))
+			ret = -EIO;
+	}
+	dashLoadingEnd();
+	if (ret < 0) goto restore;
+	int can_keep = limits.layout == PSX_LAYOUT_PRESERVABLE;
+	const char *subtitle = can_keep ? "Both erase user partitions after __common and all DVR recordings." :
+	    limits.layout == PSX_LAYOUT_UNFORMATTED ? "No APA format detected. Creating partitions erases the HDD." :
+	    "The existing layout cannot be preserved. Rebuilding erases the HDD.";
+	DashMenuItem options[] = {
+	    {can_keep ? DI_HDD : DI_CLOSE, can_keep ? "Keep default partitions" : "Cancel", NULL, 0},
+	    {DI_WARNING, "Erase entire HDD and create default partitions", NULL, 0}
+	};
+	int choice = dashModalMenu("PSX default partitions", subtitle, options, 2, 0);
+	if (choice != 1 && !(can_keep && choice == 0)) goto restore;
+	PsxFormatMode mode = choice == 1 ? PSX_REBUILD : PSX_KEEP_SYSTEM;
+	int minimum = mode == PSX_REBUILD ? 2 : limits.min_keep_gb;
+	int initial = limits.max_gb < 40 ? limits.max_gb : 40;
+	gb = pickSizeMenu(limits.lba48 ? "PS2 area size (DVRP LBA48)" : "PS2 area size (LBA28 limit)",
+	                  minimum, limits.max_gb, initial < minimum ? minimum : initial, SIZE_PSX_GB);
+	if (gb < 0) goto restore;
+	snprintf(size, sizeof(size), "%d GB (%u MiB)", gb, (unsigned)(psxFormatTarget(&limits, gb) / 2048));
+	DashTableRow rows[] = {
+	    {"PS2 area", size},
+	    {"DVRP capacity", limits.lba48 ? "LBA48 detected" : "LBA28 limit"},
+	    {"Default partitions", mode == PSX_REBUILD ? "Erase and recreate all" : "Keep all, including __common"},
+	    {"PS2 user partitions", mode == PSX_REBUILD ? "Erase all" : "Erase those after __common"},
+	    {"DVR area", "Erase all recordings and data"},
+	    {"XMB 2.x", "Write restore flag to internal flash"},
+	    {"After format", "Return to the PSX system menu"}
+	};
+	const char *warning = mode == PSX_REBUILD ?
+	    "All HDD data will be lost, including XMB system files and DVR recordings. You may need to reinstall the XMB. Do not turn off the PSX." :
+	    "This keeps the default partitions but erases user partitions after __common and all DVR recordings. Do not turn off the PSX.";
+	if (!dashModalConfirmTable("Review PSX HDD format", rows, sizeof(rows) / sizeof(rows[0]), "Continue", 1) ||
+	    !dashModalConfirm(mode == PSX_REBUILD ? "Erase entire PSX HDD?" : "Format PSX HDD?",
+	                      warning, mode == PSX_REBUILD ? "Erase all" : "Format", 1)) goto restore;
+
+	dashLoadingBegin("Formatting PSX HDD");
+	ret = psxFormatExecute(&limits, gb, mode, &started, &stage);
+	dashLoadingEnd();
+	if (started) {
+		if (ret < 0) {
+			snprintf(message, sizeof(message), "%s failed (%d). The HDD may be partially formatted.", stage, ret);
+			dashModalMessage(DI_WARNING, "PSX format incomplete", message, "Returning to the PSX system menu.");
+		} else {
+			dashModalMessage(DI_INFO, "PSX HDD formatted", "Returning to the PSX system menu.", NULL);
+		}
+		CleanUpForExec();
+		ExecOSD(0, NULL);
+		Exit(1);
+	}
+restore:
+	rebootIopAndReloadCoreStackSilent();
+	loadHddModules();
+	dashSoundMaintain();
+	dashBgmStart();
+	if (ret < 0) {
+		snprintf(message, sizeof(message), "%s failed (%d). The HDD was not formatted.", stage, ret);
+		dashModalMessage(DI_WARNING, "PSX format unavailable", message,
+		                 ret == -ENOSPC ? "The PS2 area must fit the existing system partitions." : NULL);
+	}
+}
+#endif
+
 static void actFormat(void)
 {
 #ifndef NO_IOP_RESET
@@ -1157,10 +1264,6 @@ static void actFormat(void)
 	int kind, reserve = 0, total, ret, began, format_ok;
 #endif
 
-	if (console_is_PSX) {
-		dashModalMessage(DI_WARNING, "Not available", "The PSX internal HDD cannot be formatted from Launchstation.", NULL);
-		return;
-	}
 #ifdef NO_IOP_RESET
 	dashModalMessage(DI_WARNING, "Not available", "Formatting requires a build with IOP reset support.", NULL);
 #else
@@ -1170,6 +1273,14 @@ static void actFormat(void)
 		return;
 	}
 #endif
+	if (console_is_PSX) {
+#ifdef DVRP
+		actFormatPsx();
+#else
+		dashModalMessage(DI_WARNING, "Not available", "PSX formatting requires a build with DVR support.", NULL);
+#endif
+		return;
+	}
 	total = fileXioDevctl("hdd0:", HDIOC_TOTALSECTOR, NULL, 0, NULL, 0);
 	if ((total >= -4095 && total <= 0) || (u32)total == UINT32_MAX) {
 		dashModalMessage(DI_WARNING, "Not available", "The drive capacity could not be determined within the supported 2 TiB range.", NULL);
@@ -1537,7 +1648,7 @@ static void injectMatching(const char *src, int create_missing)
 				stopped = 1;
 				break;
 			}
-			size = pickSizeMenu("Partition size", 8, hm.free_mb < MAX_PART_MB ? (int)hm.free_mb : MAX_PART_MB, 8, 1);
+			size = pickSizeMenu("Partition size", 8, hm.free_mb < MAX_PART_MB ? (int)hm.free_mb : MAX_PART_MB, 8, SIZE_PARTITION);
 			if (size <= 0) {
 				stopped = 1;
 				break;
@@ -2153,6 +2264,10 @@ static void partitionMenu(void)
 	ADD(DI_REFRESH, "Refresh", NULL, 0, A_REFRESH);
 	if (!console_is_PSX && hm.present)
 		ADD(DI_WARNING, "Format HDD...", NULL, 0, A_FORMAT);
+#if defined(DVRP) && !defined(NO_IOP_RESET)
+	if (console_is_PSX && hm.present)
+		ADD(DI_WARNING, "Format HDD...", "PSX / DVR", 0, A_FORMAT);
+#endif
 	if (!console_is_PSX && p && p->type == HP_SYSTEM && !strcmp(p->name, "__mbr")) {
 		int ret;
 		int enabled = runBootFlagJob(HOP_READ_BOOT_FLAG, &ret) && ret > 0;

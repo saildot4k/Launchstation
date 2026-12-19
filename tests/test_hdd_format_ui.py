@@ -210,7 +210,8 @@ library = (root / "ee_libs/hdd/libhdd.c").read_text()
 assert library.count("hddCheckAllocation((u32)partSize * 2048)") == 3
 assert "libhdd.o" in (root / "Makefile").read_text()
 assert "ee_libs/hdd/libhdd.c" in (root / "ps2.yaml").read_text()
-assert source.index("filerUnmountVmc(i)", source.index("case HOP_FORMAT:")) < source.index("hddFormatDisk(&j->format_plan")
+assert source.index("filerUnmountVmc(i)", source.index("static int unmountForFormat(")) < source.index("case HOP_FORMAT:")
+assert source.index("unmountForFormat()", source.index("case HOP_FORMAT:")) < source.index("hddFormatDisk(&j->format_plan")
 print("PASS: shared create/expand guards in both builds; VMC unmount precedes formatting")
 
 # Exercise the Tools action with a read-only disk probe and simulated installer work.

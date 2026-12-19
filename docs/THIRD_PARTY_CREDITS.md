@@ -10,6 +10,10 @@
 - **[techwritescode](https://github.com/techwritescode)** — development collaboration; **TnA** — insight and support; **oMrRexD** — remote/FTP PC-side ecosystem reference and collaboration; **zackcage6 and FitthFox** — dashboard and file browser testing and UX feedback.
 - **[ps2dev community](https://github.com/ps2dev)** — historical driver, graphics and filesystem foundations. Additional contributors retain credit through original source comments, Git history, and upstream notices.
 
+## PSX HDD formatting
+
+- **psxrepart** by pcm720, [Academic Free License 3.0](licenses/psxrepart-LICENSE.txt). Launchstation adapts the supplied source snapshot's PSX mode switch, DVRP capacity query, partitioning sequence and XMB restore flag in `src/init.c` and `src/hdd_format_psx.c`. The dashboard adds its own size picker, confirmations and checks before changing the disk.
+
 ## Build SDK
 
 Launchstation is built and validated with the **PS2BUILD SDK by [TechWritesCode](https://github.com/techwritescode)**. It provides our EE/IOP toolchains, SDK packages and `ps2.yaml` build workflow, locally and in CI. Start with the [official PS2BUILD installation and guide](https://ps2.techwritescode.dev/guide/getting-started).

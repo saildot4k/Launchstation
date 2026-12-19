@@ -352,6 +352,7 @@ targets:
       - src/hdd_format_recovery.c
       - src/hdd_format_upcase.c
       - src/hdd_format_ps2.c
+      - src/hdd_format_psx.c
       - src/hdd_install_plan.c
       - src/hdd_install_log.c
       - src/hdd_install_recovery.c
@@ -501,6 +502,7 @@ targets:
       - extflash
       - atad:ps2atad
       - pvrdrv:dvrdrv
+      - dvrmisc
       - dvrfile
       - mmceman
       - mx4sio_bd
