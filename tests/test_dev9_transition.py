@@ -39,7 +39,7 @@ code = r'''
 #ifndef TEST_ETH_ONLY
 #define UDPFS 1
 #endif
-/* NETWORK_MODE_DECLARATIONS */
+#define IPCONF_MAX_LEN (3*16)
 #define TRUE 1
 #define DPRINTF(...) ((void)0)
 typedef unsigned char u8;
@@ -67,7 +67,9 @@ static const char *dashboard_ip_error;
 static int dns_writes, client_result, socket_calls;
 static const void *failed_module;
 static int failed_id, failed_result;
-static char gw[32] = "192.168.1.1";
+static char ip[16], netmask[16], gw[16], netConfig[IPCONF_MAX_LEN+64];
+static int ip_config_cached;
+#define LNG(x) "Network"
 #ifdef WLE_NETMAN_IP
 static int have_netman;
 static u8 netman_irx[1];
@@ -91,7 +93,7 @@ static unsigned int generation;
 static int have_udpfs_smap, have_udpfs_ministack, have_udpfs_ioman;
 static u8 udpfs_smap_irx[1], udpfs_ministack_irx[1], udpfs_ioman_irx[1];
 static int size_udpfs_smap_irx=1, size_udpfs_ministack_irx=1, size_udpfs_ioman_irx=1;
-static char ip[]="192.168.1.10";
+static char ministack_ip[32];
 #endif
 static int console_is_PSX, have_Flash_modules, extflash_loaded, xfromman_loaded, xfromserv_loaded;
 int loadFlashModules(void);
@@ -104,7 +106,9 @@ static int hide_hdd_ata_devices=-1;
 static char ROMVER_data[16]="0190AC20030623";
 static void uLE_InitializeRegion(void) {}
 int shouldHideHddAtaDevices(void);
-static char if_conf[1];
+static char if_conf[IPCONF_MAX_LEN];
+/* NETWORK_MODE_DECLARATIONS */
+/* RUNTIME_IP_CONFIGURATION */
 static int ps2dev9_loaded, have_ps2dev9, have_ata_bd;
 static int cf_owned, allow_reset, resets, bdm_live, bdm_ok, bdm_calls, ata_calls, dev9_calls, settle_calls;
 static int module_id=1, module_result;
@@ -148,7 +152,7 @@ static int xfromInit(int type) {
     assert(type==MC_TYPE_MC && xfromserv_loaded && binding_reset);
     binding_reset=0;bind_calls++;return bind_result;
 }
-static void getIpConfig(void) {}
+static void getIpConfig(void) { assert(ip_config_cached);refreshIpConfigRuntimeState(); }
 static int ps2ip_init(void) {
     /* Binding without this IOP RPC server can wait forever on hardware. */
     assert(have_ps2ip && have_ps2smap && have_ps2ips);
@@ -173,6 +177,12 @@ static void resetRuntimeDeviceState(int show) {
 static int loadBdmCoreModules(void) { bdm_calls++; bdm_live=bdm_ok; return bdm_live; }
 static int SifExecModuleBuffer(const void *module, int size, int len, const void *args, int *ret) {
     assert(size==1);
+#ifdef UDPFS
+    if(module==udpfs_ministack_irx) {
+        assert(len==(int)strlen(args)+1 && len<=(int)sizeof(ministack_ip));
+        memcpy(ministack_ip,args,len);
+    }
+#endif
     if(module==ps2ip_irx) {
 #ifdef WLE_NETMAN_IP
         assert(have_netman && have_ps2smap && len==if_conf_len && args==if_conf);
@@ -252,6 +262,8 @@ switch_pos = source.index(switch_source.rstrip())
 switch_guard = source[source.rfind("#if", 0, switch_pos):switch_pos].strip()
 code += switch_guard + "\n" + switch_source + "#endif\n"
 startup = (root / "src/main_startup.c").read_text()
+code = code.replace("/* RUNTIME_IP_CONFIGURATION */",
+                    function("refreshIpConfigRuntimeState", startup) + function("updateIpConfigRuntimeState", startup))
 code += function("getRomverPrefixNumber", startup)
 code += function("shouldHideHddAtaDevices", startup)
 for name in ("load_ps2dev9", "loadAtaBlockDriver", "load_ps2ip", "load_ps2host",
@@ -284,14 +296,14 @@ static void reset(void) {
     have_udpfs_smap=have_udpfs_ministack=have_udpfs_ioman=0;
 #endif
     client_result=socket_calls=dns_writes=query_calls=clock_writes=0;
-    if_conf_len=1;
+    strcpy(ip,"192.168.1.10");strcpy(netmask,"255.255.255.0");
 #ifdef WLE_NETMAN_IP
     have_netman=0;
 #endif
     failed_module=NULL;failed_id=-1;failed_result=0;
     dashboard_ip_error=NULL;core_ready=usb_live=hdd_prepared=storage_calls=mc_drain_calls=0;mc_poll_pending=1;
     memset(dns_servers,0,sizeof(dns_servers));
-    strcpy(gw,"192.168.1.1");
+    strcpy(gw,"192.168.1.1");updateIpConfigRuntimeState();
     console_is_PSX=have_Flash_modules=extflash_loaded=xfromman_loaded=xfromserv_loaded=0;
     power_calls=flash_calls=bind_calls=bind_result=binding_reset=0;
     strcpy(ROMVER_data,"0190AC20030623");hide_hdd_ata_devices=-1;
@@ -299,7 +311,7 @@ static void reset(void) {
 static int startNetworkMode(int mode) {
     switch(mode) {
         case NETWORK_STACK_FTP: loadNetModules();return isFtpNetworkReady();
-        case NETWORK_STACK_HOST: load_ps2host();return have_ps2host;
+        case NETWORK_STACK_HOST: load_ps2host();return have_ps2host && networkConfigCurrent();
 #ifdef UDPFS
         case NETWORK_STACK_UDPFS: return load_udpfs();
 #endif
@@ -428,7 +440,36 @@ int main(void) {
         NETWORK_STACK_UDPFS,
 #endif
     };
+    /* Edit and discard through the real runtime configuration refresh. */
+    char *fields[]={ip,netmask,gw};
+    const char *changed[]={"192.168.1.2","255.255.0.0","192.168.1.254"};
     for(unsigned from=0;from<sizeof(modes)/sizeof(modes[0]);from++) {
+        int mode=modes[from];
+        for(unsigned field=0;field<3;field++) {
+            reset();assert(startNetworkMode(mode));
+            char original[16];strcpy(original,fields[field]);
+            strcpy(fields[field],changed[field]);updateIpConfigRuntimeState();
+            assert(!networkConfigCurrent() && !resets);
+            strcpy(fields[field],original);updateIpConfigRuntimeState();
+            assert(networkConfigCurrent() && startNetworkMode(mode) && !resets);
+            strcpy(fields[field],changed[field]);updateIpConfigRuntimeState();
+            int before=network_calls;
+            allow_reset=0;assert(!startNetworkMode(mode));
+            assert(!networkConfigCurrent() && !generation && network_calls==before);
+            allow_reset=1;assert(startNetworkMode(mode));assertOnlyMode(mode);
+            assert(networkConfigCurrent() && generation==1 && network_calls>before);
+            if(mode==NETWORK_STACK_CLIENT && field==2)
+                assert(!memcmp(&dns_servers[0].addr,"\xc0\xa8\x01\xfe",4));
+#ifdef UDPFS
+            if(mode==NETWORK_STACK_UDPFS && field==0)
+                assert(!strcmp(ministack_ip,"ip=192.168.1.2"));
+#endif
+            before=network_calls;
+            assert(startNetworkMode(mode) && generation==1 && network_calls==before);
+            /* Discard after using a changed value reapplies the original. */
+            strcpy(fields[field],original);updateIpConfigRuntimeState();
+            assert(startNetworkMode(mode) && generation==2 && networkConfigCurrent());
+        }
         for(unsigned to=0;to<sizeof(modes)/sizeof(modes[0]);to++) {
             reset();assert(startNetworkMode(modes[from]));assertOnlyMode(modes[from]);
             assert(!resets);int modules_before=network_calls,dev9_before=dev9_calls;

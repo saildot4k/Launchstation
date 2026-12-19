@@ -333,7 +333,8 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 		goto ELFchecked;
 	} else if (!strncmp(path, "host:", 5)) {
 #ifdef ETH
-		initHOST();
+		if (!initHOST())
+			goto ELFnotFound;
 		party[0] = 0;
 		strcpy(fullpath, "host:");
 		if (path[5] == '/')
@@ -347,7 +348,8 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 #endif
 	} else if (!strncmp(path, "udpfs:", 6)) {
 #ifdef UDPFS
-		load_udpfs();
+		if (!load_udpfs())
+			goto ELFnotFound;
 		party[0] = 0;
 		snprintf(fullpath, sizeof(fullpath), "%s", path);
 		goto CheckELF_fullpath;

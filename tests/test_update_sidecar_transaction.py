@@ -41,7 +41,6 @@ typedef uint64_t u64;
 #define MAX_PATH 256
 #define MAX_NAME 128
 #define UPDATE_MAX_ELF (16*1024*1024)
-#define UPDATE_ASSET_COUNT 8
 #define FIO_S_ISREG(mode) ((mode)==1)
 #define FIO_S_ISDIR(mode) ((mode)==2)
 #define sceMcFileAttrFile 0x10
@@ -160,7 +159,9 @@ int selfUpdateExtractPsuSidecar(const char *pkg,const char *asset,
                                        const char *stage,int size) {
     assert(has(pkg) && size==8192);
     sidecar_calls++;
-    if(legacy==1 || (legacy==2 && strcmp(asset,"WLE-UPDATE-CA.PEM") && strcmp(asset,"BGM.ADP")))return 0;
+    assert(!strstr(asset,".PEM"));
+    if(legacy==1 || (legacy==2 && strcmp(asset,"BGM.ADP")))return 0;
+    if(legacy==3 && strcmp(asset,"list.icn") && strcmp(asset,"APPINFO.PBT"))return 0;
     if(fail_bgm_stage && !strcmp(asset,"BGM.ADP"))return -1;
     assert(!has(stage));put(stage);set_value(stage,2);extraction_progress(asset,128,128);return 128;
 }
@@ -246,6 +247,7 @@ for sig in [
 ]:
     program+=function(sig)
 program+=function("static int reserve_update_space(")
+program+=source[source.index("static const char *const update_assets[]"):source.index("static const char *update_asset_name(")]
 for sig in ("static void updateCopyProgress(", "static const char *update_asset_name(",
             "static int update_is_asset_name(", "static int update_asset_paths(",
             "static int publish_update_file("):
@@ -271,7 +273,7 @@ static void reset(void) {
 }
 static int install(char *msg) {
     mutations=0;
-    int ret=selfUpdateInstall("settings/legacy-ca.pem","sha256:mock",msg,512);
+    int ret=selfUpdateInstall("","sha256:mock",msg,512);
     assert(captures==1 && !extraction_progress);
     assert(restores==(capture_result>0));
     if(restores)assert(restored_at==mutations);
@@ -282,21 +284,28 @@ int main(void) {
     const char *tmp="mc0:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF.UPDATE";
     const char *pkg="mc0:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF.PACKAGE";
     const char *reserve="mc0:/APP_LAUNCHSTATION/WLE-UPDATE.SPACE";
-    const char *ca="mc0:/APP_LAUNCHSTATION/WLE-UPDATE-CA.PEM";
+    const char *ca="mc0:/APP_LAUNCHSTATION/LAUNCHSTATION-CA.PEM";
     const char *bgm="mc0:/APP_LAUNCHSTATION/BGM.ADP";
     char msg[512];
     reset();put(title);assert(install(msg)==0);
-    assert(value(boot)==2 && value(title)==2 && has(ca) && has(bgm));
+    assert(value(boot)==2 && value(title)==2 && !has(ca) && has(bgm));
     assert(!has(tmp) && !has(pkg) && !has(reserve) && progress_count>=4);
     for(int i=0;i<count;i++)assert(!strstr(files[i],".BAK"));
     reset();put(ca);put(bgm);put(title);assert(install(msg)==0);
-    assert(value(ca)==2 && value(bgm)==2 && sidecar_calls==7 && value(title)==2);
-    assert(install_progress==18 && last_progress==9 && total_progress==9 && copy_progress>=2);
+    assert(value(ca)==1 && value(bgm)==2 && sidecar_calls==6 && value(title)==2);
+    assert(install_progress==16 && last_progress==8 && total_progress==8 && copy_progress>=2);
     const char *extras[]={"icon.sys","list.icn","copy.icn","del.icn","APPINFO.PBT"};
     for(int i=0;i<5;i++) { char path[MAX_PATH];snprintf(path,sizeof(path),"%s%s",parent,extras[i]);assert(value(path)==2); }
     reset();legacy=1;assert(install(msg)==0 && !has(ca) && !has(bgm) && total_progress==2);
     reset();legacy=2;put(ca);put(bgm);assert(install(msg)==0);
-    assert(value(ca)==2 && value(bgm)==2 && total_progress==4);
+    assert(value(ca)==1 && value(bgm)==2 && total_progress==3);
+    /* Four files can be ELF + title + two optional assets in any combination. */
+    reset();legacy=3;put(ca);put(bgm);put("mc0:/APP_LAUNCHSTATION/icon.sys");
+    assert(install(msg)==0 && value(boot)==2 && value(title)==2);
+    assert(total_progress==4 && last_progress==4 && install_progress==8);
+    assert(value(ca)==1 && value(bgm)==1 && value("mc0:/APP_LAUNCHSTATION/icon.sys")==1);
+    assert(value("mc0:/APP_LAUNCHSTATION/list.icn")==2 && value("mc0:/APP_LAUNCHSTATION/APPINFO.PBT")==2);
+    assert(!has("mc0:/APP_LAUNCHSTATION/del.icn"));
     reset();space_known=0;assert(install(msg)==0 && !has(reserve));
     reset();available=8192;assert(install(msg)==0); /* exact contents upper bound */
     reset();available=8191;assert(install(msg)<0 && value(boot)==1);
@@ -318,7 +327,7 @@ int main(void) {
     reset();bad_header=1;assert(install(msg)<0 && value(boot)==1 && !has(tmp));
     reset();title_stage_fail=1;assert(install(msg)<0 && value(boot)==1 && !has(tmp));
     reset();fail_bgm_stage=1;assert(install(msg)<0 && value(boot)==1 && !has(ca));
-    reset();fail_bgm_rename=1;assert(install(msg)<0 && value(boot)==1 && has(ca));
+    reset();fail_bgm_rename=1;assert(install(msg)<0 && value(boot)==1 && !has(ca));
     reset();delete_boot_fail=1;assert(install(msg)<0 && value(boot)==1 && has(tmp));
     reset();fail_elf_rename=1;assert(install(msg)<0 && !has(boot) && has(tmp));
     assert(strstr(msg,"No backup") && !has(reserve));

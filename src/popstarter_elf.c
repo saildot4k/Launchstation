@@ -159,7 +159,8 @@ int preparePopstarterElfLaunch(const char *path, char *fullpath, size_t fullpath
 #if defined(ETH) || defined(UDPFS)
 	if (!strncmp(path, "host:", 5)) {
 #ifdef ETH
-		initHOST();
+		if (!initHOST())
+			return POPSTARTER_ERR_INVALID_POPSTARTER;
 		if (!checkExecutablePath(path, exec_kind))
 			return POPSTARTER_ERR_INVALID_POPSTARTER;
 		snprintf(fullpath, fullpath_size, "host:%s", (path[5] == '/') ? path + 6 : path + 5);
@@ -172,7 +173,8 @@ int preparePopstarterElfLaunch(const char *path, char *fullpath, size_t fullpath
 
 	if (!strncmp(path, "udpfs:", 6)) {
 #ifdef UDPFS
-		load_udpfs();
+		if (!load_udpfs())
+			return POPSTARTER_ERR_INVALID_POPSTARTER;
 		if (!checkExecutablePath(path, exec_kind))
 			return POPSTARTER_ERR_INVALID_POPSTARTER;
 		snprintf(fullpath, fullpath_size, "%s", path);

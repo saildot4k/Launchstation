@@ -23,6 +23,27 @@ the driver's saturated-capacity sentinel for larger drives; this is not a
 formatter for disks beyond the current 2 TiB addressing limit. Disks whose
 capacity cannot be distinguished from a driver error are also refused.
 
+## APA system passwords on PS2 and PSX
+
+New APA and APA-Jail formats and PSX full rebuilds set the read and full
+access passwords for `__net` and `__system` in their APA headers. These are
+the [documented defaults](https://www.psdevwiki.com/ps2/Hard_Drive#Partitions)
+used by official software. `__sysconf` and `__common` remain password-free.
+Launchstation's own access rules stay the same.
+
+On an existing drive, open **HDD Manager → Options → Repair APA passwords**.
+This also works after choosing **Keep default partitions** on PSX. The
+check reports whether the expected passwords are already present. Review
+the proposed changes and select **Repair** to fill blank password pairs.
+Stop FTP and close any VMCs on these partitions first.
+
+Both partitions must be present. If either has a different or partially set
+password pair, the repair leaves both alone. Launchstation checks the
+headers again before writing, commits the changes together through the APA
+journal and reads them back. Repair preserves files and does not format
+the drive, change the PSX area size or touch DVR recordings. It does not
+install system files or configure a drive's ATA security settings.
+
 ## PSX / DESR
 
 On a PSX, **HDD Manager → Options → Format HDD** offers two ways to
@@ -269,7 +290,7 @@ reload. No test opens a physical disk. PS2 hardware validation is still needed.
 Native HTTPS builds offer software installation as part of formatting. All
 application binaries, icons and system resources are downloaded; none are
 bundled in Launchstation. A working network connection is required. Launchstation
-uses its embedded HTTPS CA bundle unless `WLE-UPDATE-CA.PEM` is beside the ELF.
+uses its embedded HTTPS CA bundle unless `LAUNCHSTATION-CA.PEM` is beside the ELF.
 After the two erase confirmations, the installer formats the HDD. APA-Jail
 downloads installer files to `ata0:/tmp` automatically.
 Pure APA downloads to `hdd0:__common:pfs:/PSBBN_DP_TEMP`, mounted on `pfs2:`.
@@ -282,10 +303,10 @@ available space. The `__contents` extraction target uses `pfs3:`, which keeps
 the cache mounted on `pfs2:` when resuming an older APA-Jail install staged in
 `__common`. Installed APA-Jail apps and launcher runtimes go to their configured
 `ata0:` destinations.
-No USB or MMCE download folder is needed. The CA bundle is held in EE memory
-before erasing and written to the new temporary folder, so it also works when
-the original CA file was on the formatted HDD. Use the matching release CA
-bundle; it includes the Go Daddy G2 root required by Archive.org.
+No USB or MMCE download folder is needed. The installer saves the active CA
+bundle in EE memory before erasing the drive, then writes `INSTALL_CA.PEM`
+in the temporary folder so an interrupted install can resume. The embedded
+bundle includes the Go Daddy G2 root for Archive.org.
 
 Installer file downloads make up to three attempts for transient TCP/TLS
 transport failures, interrupted responses, and HTTP 408/502/503/504. Delays are

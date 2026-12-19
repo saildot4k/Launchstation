@@ -271,6 +271,21 @@ enum network_stack_mode {
 	NETWORK_STACK_CLIENT,
 };
 static int network_stack_mode = NETWORK_STACK_NONE;
+
+/* The IP drivers consume their arguments once, when the IOP loads them.
+ * if_conf contains all three NUL-terminated fields with zeroed padding.
+ * Compare the actual values so reverting an edit needs no reset. */
+static char resident_ip_config[IPCONF_MAX_LEN];
+
+static int networkConfigCurrent(void)
+{
+#ifdef UDPFS
+	if (have_udpfs_ministack)
+		return !memcmp(resident_ip_config, if_conf, sizeof(resident_ip_config));
+#endif
+	return !have_ps2ip || !memcmp(resident_ip_config, if_conf, sizeof(resident_ip_config));
+}
+
 #ifdef UDPTTY
 /* Do not reload the debug IP stack into a session reserved for another mode. */
 static int network_stack_switching = 0;
@@ -584,6 +599,7 @@ static int load_ps2ip(void)
 		ip_args_len = if_conf_len;
 		ip_args = &if_conf[0];
 #endif
+		memcpy(resident_ip_config, if_conf, sizeof(resident_ip_config));
 		ID = SifExecModuleBuffer(ps2ip_irx, size_ps2ip_irx, ip_args_len, ip_args, &ret);
 		DPRINTF(" [PS2IP]: ID=%d, ret=%d\n", ID, ret);
 		have_ps2ip = (ID >= 0 && ret == 0);
@@ -932,6 +948,7 @@ static void load_udpfs_stack(void)
 	}
 
 	if (!have_udpfs_ministack) {
+		memcpy(resident_ip_config, if_conf, sizeof(resident_ip_config));
 		snprintf(ministack_arg, sizeof(ministack_arg), "ip=%s", ip);
 		ID = SifExecModuleBuffer(udpfs_ministack_irx, size_udpfs_ministack_irx,
 		                         (int)strlen(ministack_arg) + 1, ministack_arg, &ret);
@@ -951,7 +968,7 @@ static void load_udpfs_stack(void)
 int load_udpfs(void)
 {
 	load_udpfs_stack();
-	return have_udpfs_ioman;
+	return have_udpfs_ioman && networkConfigCurrent();
 }
 //------------------------------
 //endfunc load_udpfs
@@ -967,7 +984,7 @@ int reloadUdpfsModules(void)
 	if (getIopResetGeneration() == generation)
 		return 0;
 	load_udpfs_stack();
-	return have_udpfs_ioman;
+	return have_udpfs_ioman && networkConfigCurrent();
 #endif
 }
 //------------------------------
@@ -2238,7 +2255,9 @@ static void switchBlockStorageStack(int target_mode)
 #if defined(ETH) || defined(UDPFS)
 static int switchNetworkStack(int target_mode)
 {
-	if (network_stack_mode == target_mode)
+	/* Reconfigure at the next network operation, never inside an editor
+	 * or a background settings write. Reuse the normal guarded reset. */
+	if (network_stack_mode == target_mode && networkConfigCurrent())
 		return 1;
 
 	if (network_stack_mode != NETWORK_STACK_NONE) {
@@ -2683,7 +2702,7 @@ int isFtpServerRunning(void)
 
 int isFtpNetworkReady(void)
 {
-	return network_stack_mode == NETWORK_STACK_FTP && have_NetModules &&
+	return network_stack_mode == NETWORK_STACK_FTP && networkConfigCurrent() && have_NetModules &&
 	       have_ps2ftpd && have_ps2ip && have_ps2smap && ps2dev9_loaded;
 }
 
@@ -2954,7 +2973,7 @@ int isPathDeviceStackLoaded(const char *path)
 		return have_HDD_modules && (block_storage_stack_mode & BLOCK_STACK_HDD);
 #ifdef ETH
 	if (!strncmp(path, "host:", 5))
-		return have_ps2host && have_ps2ip && have_ps2smap && ps2dev9_loaded;
+		return have_ps2host && have_ps2ip && have_ps2smap && ps2dev9_loaded && networkConfigCurrent();
 #endif
 #ifdef XFROM
 	if (!strncmp(path, "xfrom", 5))
@@ -2980,7 +2999,7 @@ int isPathDeviceStackLoaded(const char *path)
 #endif
 #ifdef UDPFS
 	if (!strncmp(path, "udpfs", 5))
-		return have_udpfs_ioman;
+		return have_udpfs_ioman && networkConfigCurrent();
 #endif
 	if (!strncmp(path, "cdfs", 4) || !strncmp(path, "cdrom", 5))
 		return have_cdvd;

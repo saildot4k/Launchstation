@@ -30,8 +30,12 @@ code = r'''
 #include "libapa.h"
 #include "hdd_blkio.h"
 #include "hdd_partition_dates.h"
-typedef struct iomanX_iop_file iomanX_iop_file_t;
+#include "hdd_system_passwords.h"
+typedef struct iomanX_iop_file { unsigned unit; } iomanX_iop_file_t;
 #include "hdd.h"
+#define APA_TYPE_PFS 0x100
+static int apaMaxOpen = 1;
+static hdd_file_slot_t hddFileSlots[1];
 #define MB 2048u
 #define MINI (8*MB)
 #define BLOCKS 8192
@@ -39,7 +43,7 @@ static apa_header_t disk[BLOCKS];
 static unsigned char reserved[264*512] __attribute__((aligned(64)));
 static apa_device_t hddDevices[1];
 const char apaMBRMagic[]="Sony Computer Entertainment Inc.";
-static u32 fail_lba;
+static u32 fail_lba, drop_write_lba;
 static int failures, fail_read;
 static unsigned writes;
 void *apaAllocMem(int n){return malloc(n);}
@@ -49,6 +53,9 @@ int blkIoFlushCache(int device){assert(!device);return 0;}
 int blkIoDmaTransfer(int device,void*data,u32 lba,u32 count,int writing){
     assert(!device&&count&&count<=2);
     if(lba==fail_lba && failures && writing!=fail_read){failures--;return -EIO;}
+    if(writing && drop_write_lba && lba==drop_write_lba){drop_write_lba=0;return 0;}
+    /* hddFormat clears the old PFS superblocks outside the APA headers. */
+    if(lba % (128*MB) == 8192 && writing && count==2) return 0;
     void *p;
     if(lba<264 && lba>=2){assert(lba+count<=264);p=reserved+lba*512;}
     else {assert(!(lba%MINI)&&count==2&&lba/MINI<BLOCKS);p=&disk[lba/MINI];}
@@ -62,6 +69,9 @@ for sig in ('int apaCheckSum(', 'void apaSaveError(', 'int apaReadHeader(', 'int
             'apa_cache_t *apaGetNextHeader(', 'apa_cache_t *apaFindPartition('):
     code += function(apa, sig)
 code += function(hdd, 'apa_cache_t *hddAddPartitionHere(')
+code += fio[fio.index('static const struct {\n    char id[APA_IDMAX]'):fio.index('#ifndef APA_8MB_PARTITION_SIZE')]
+code += function(fio, 'int hddFormat(')
+code += function(fio, 'static int devctlSystemPasswords(')
 code += function(fio, 'static int devctlSetPartitionDates(')
 # Exercise the production HIOCGETSIZE handler with the argument layout
 # used by PFS on mount and by the EE HDLoader installer.
@@ -156,7 +166,89 @@ static void checkPartitionDates(void)
     assert(first->created.sec == 3 && last->created.sec == 4);
     assert(!apaCacheDeinit());
 }
+static void clearPasswords(apa_header_t *h)
+{
+    memset(h->rpwd,0,8);memset(h->fpwd,0,8);
+    h->checksum=apaCheckSum(h,1);
+}
+static void checkSystemPasswords(void)
+{
+    /* Documented on-disk RPWD, FPWD pairs from the PS2 Developer Wiki. */
+    static const unsigned char pairs[2][16] = {
+        {0xa7,0x40,0x9d,0x38,0xad,0xa7,0xd8,0x9e,0xfc,0x69,0x2d,0xc5,0x4d,0x75,0xcf,0xfb},
+        {0x74,0x67,0xfc,0x34,0x40,0xd7,0xe5,0x17,0x2d,0x83,0x53,0x4a,0xd4,0x88,0xd9,0xbe}
+    };
+    const char *ids[]={"__mbr","__net","__system","__sysconf","__common"};
+    const unsigned blocks[]={0,16,32,64,128};
+    apa_header_t original[5], *net=&disk[16], *system=&disk[32];
+    HddSystemPasswords req={{128*MB,256*MB},0};
+    iomanX_iop_file_t fd={0};
+    memset(disk,0,sizeof(disk));
+    hddDevices[0].totalLBA=BLOCKS*MINI;
+    hddDevices[0].partitionMaxSize=1024*MB;
+    assert(!apaCacheInit(3)); /* minimum driver configuration */
+    assert(!hddFormat(&fd,NULL,NULL,NULL,0));
+    for(unsigned i=0;i<5;i++){
+        apa_header_t *p=&disk[blocks[i]];
+        original[i]=*p;
+        assert(!strcmp(p->id,ids[i]) && p->checksum==(u32)apaCheckSum(p,1));
+        if(i==1 || i==2){
+            assert(!memcmp(p->rpwd,pairs[i-1],8) && !memcmp(p->fpwd,pairs[i-1]+8,8));
+            assert(!apaPassCmp(p->rpwd,"no-check")); /* OSD access unchanged */
+        }else if(i==0){
+            const unsigned char mbr[]={0x8b,0xbd,0x61,0x61,0x7b,0x39,0xff,0xa5};
+            assert(!memcmp(p->rpwd,mbr,8) && !memcmp(p->fpwd,mbr,8));
+        }else{
+            static const char blank[8];
+            assert(!memcmp(p->rpwd,blank,8)&&!memcmp(p->fpwd,blank,8));
+        }
+    }
+    unsigned before=writes;
+    assert(!devctlSystemPasswords(0,&req,sizeof(req)) && writes==before);
+    assert(devctlSystemPasswords(1,&req,sizeof(req))==-ENODEV);
+    assert(devctlSystemPasswords(0,&req,1)==-EINVAL);
+    system->checksum++;
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==-EIO && writes==before);
+    system->checksum--;
+    clearPasswords(net);
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==-ESTALE); /* disk differs from cache */
+    restart();
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==1 && writes==before);
+    req.repair=3;
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==-ESTALE && writes==before);
+    req.repair=1;
+    hddFileSlots[0].f=&fd;strcpy(hddFileSlots[0].id,"__net");
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==-EBUSY && writes==before);
+    hddFileSlots[0].f=NULL;
+    assert(!devctlSystemPasswords(0,&req,sizeof(req)) && !memcmp(net,&original[1],sizeof(*net)));
+    clearPasswords(net);clearPasswords(system);
+    system->fpwd[0]=1;system->checksum=apaCheckSum(system,1);
+    restart();before=writes;req.repair=3;
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==-EEXIST && writes==before);
+    clearPasswords(system);
+    system->flags=APA_FLAG_SUB;system->checksum=apaCheckSum(system,1);restart();
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==-ESTALE && writes==before);
+    system->flags=0;system->checksum=apaCheckSum(system,1);restart();
+    req.repair=0;
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==3 && writes==before);
+    req.repair=3;
+    assert(!devctlSystemPasswords(0,&req,sizeof(req)));
+    for(unsigned i=0;i<5;i++) assert(!memcmp(&original[i],&disk[blocks[i]],sizeof(apa_header_t)));
+    /* A drive reporting a successful write without storing it must fail readback. */
+    clearPasswords(system);restart();req.repair=2;drop_write_lba=req.sector[1];
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==-EIO && !drop_write_lba);
+    clearPasswords(net);restart();req.repair=3;
+    fail_lba=req.sector[1];failures=1;
+    assert(devctlSystemPasswords(0,&req,sizeof(req))==-EINPROGRESS && journal()->num==2);
+    assert(apaCacheFlushAllDirty(0)==-EINPROGRESS);
+    restart();assert(!apaJournalRestore(0) && !journal()->num);
+    req.repair=0;
+    assert(!devctlSystemPasswords(0,&req,sizeof(req)));
+    for(unsigned i=0;i<5;i++) assert(!memcmp(&original[i],&disk[blocks[i]],sizeof(apa_header_t)));
+    assert(!apaCacheDeinit());
+}
 int main(void){
+    checkSystemPasswords();
     checkPartitionSize();
     int err=0;u32 tail=setup();
     fail_lba=tail;failures=1;
@@ -188,7 +280,7 @@ int main(void){
     assert(apaJournalRestore(0)==-EIO&&journal()->num==127&&writes==before);
     assert(!apaCacheDeinit());
     checkPartitionDates();
-    puts("PASS: PFS and HDL sizing, batch ctime writes, protection against stale edits, durable journal replay, eviction protection and lookup error propagation");
+    puts("PASS: APA password creation, repair and journal replay, PFS and HDL sizing, batch ctime writes, protection against stale edits, durable journal replay, eviction protection and lookup error propagation");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='apa-metadata-') as tmp:
@@ -200,7 +292,7 @@ with tempfile.TemporaryDirectory(prefix='apa-metadata-') as tmp:
     # Legacy tracing uses the IOP's 32-bit long ABI; it is not under test.
     subprocess.run(['gcc','-std=c99','-Wall','-Wextra','-Werror','-Wno-format','-fsanitize=address,undefined',
                     '-fno-sanitize-recover=undefined','-DAPA_OSD_VER','-I',str(tmp),'-I',str(root/'iop/ps2hdd_osd'),'-I',str(root/'include'),
-                    str(tmp/'test.c'),str(root/'iop/ps2hdd_osd/cache.c'),str(root/'iop/ps2hdd_osd/journal.c'),
+                    str(tmp/'test.c'),str(root/'iop/ps2hdd_osd/password.c'),str(root/'iop/ps2hdd_osd/cache.c'),str(root/'iop/ps2hdd_osd/journal.c'),
                     '-o',str(tmp/'test')],check=True)
     result = subprocess.run([str(tmp/'test')], capture_output=True, text=True, timeout=30)
     if result.returncode:

@@ -13,6 +13,17 @@ root = Path(__file__).resolve().parents[1]
 icons = (root / "src/dash_icons.c").read_text()
 header = (root / "include/dash_icons.h").read_text()
 ui = (root / "src/dash_ui.c").read_text()
+hdd = (root / "src/dash_hdd.c").read_text()
+
+# Keep the repair action directly below header injection with distinct icons.
+actions = re.findall(r"ADD\([^\n]+, (A_[A-Z_]+)\);", hdd)
+assert actions[actions.index("A_INJECT") + 1] == "A_SYSTEM_PASSWORDS"
+for action, label, icon in (
+    ("A_INJECT", "Inject APA header...", "INJECT_APA_HEADER"),
+    ("A_SYSTEM_PASSWORDS", "Repair APA passwords...", "REPAIR_APA_PASSWORDS"),
+):
+    assert re.search(rf'ADD\(DI_{icon}, "{re.escape(label)}", [^\n]+, {action}\);', hdd)
+    assert f"[DI_{icon}] = {icon.lower()}_alpha," in icons
 
 
 def function(source, signature):

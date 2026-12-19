@@ -222,15 +222,16 @@ static int download_file(const char *url, const char *path, const char *ca_path,
     return size;
 }
 
-#define UPDATE_ASSET_COUNT 8
+/* These are the files the updater can stage, independent of how many the
+ * PSU contains. Only title.cfg is required alongside the executable. */
+static const char *const update_assets[] = {
+    "title.cfg", "BGM.ADP", "icon.sys", "list.icn", "copy.icn", "del.icn", "APPINFO.PBT"
+};
+enum { UPDATE_ASSET_COUNT = sizeof(update_assets) / sizeof(update_assets[0]) };
 
 static const char *update_asset_name(int index)
 {
-    static const char *const names[UPDATE_ASSET_COUNT] = {
-        "title.cfg", "WLE-UPDATE-CA.PEM", "BGM.ADP", "icon.sys",
-        "list.icn", "copy.icn", "del.icn", "APPINFO.PBT"
-    };
-    return names[index];
+    return update_assets[index];
 }
 
 static int update_is_asset_name(const char *name)
@@ -340,11 +341,11 @@ static int install_update_files(const char *parent, const char *leaf,
     DashStorageProbeStatus("Preparing and validating the new executable");
     size = selfUpdateExtractPsu(package, stage, package_size);
     if (size <= 0 || checkELFheader(stage) < 0) {
-        snprintf(result, result_size, "The verified package does not contain a valid app ELF. Installed files were not changed.");
+        snprintf(result, result_size, "The verified PSU has invalid contents or an invalid app ELF. Installed files were not changed.");
         goto discard_package;
     }
-    /* Stage every release asset before replacing anything. Old 2-/4-file
-     * packages return zero for absent assets and leave those files untouched. */
+    /* Stage release files only. An optional CA override belongs to the user
+     * and is never extracted or replaced, including on older packages. */
     for (i = 0; i < UPDATE_ASSET_COUNT; i++) {
         int extracted;
         const char *name = update_asset_name(i);

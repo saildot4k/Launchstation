@@ -19,6 +19,7 @@
 #include "hdd_header_injector.h"
 #include "hdd_filesystem.h"
 #include "hdd_partition_dates.h"
+#include "hdd_system_passwords.h"
 #include "hdd_app.h"
 #include "hdd_format.h"
 #include "hdd_format_psx.h"
@@ -46,6 +47,7 @@ typedef struct
 {
 	char name[MAX_PART_NAME + 1];
 	u32 raw_mb;
+	u32 main_sector;
 	u32 date_sector;
 	HddPartitionDate created;
 	int nsub;      /* extra segments (stat.private_0) */
@@ -94,6 +96,7 @@ enum {
 	HOP_ENABLE_BOOT_FLAG,
 	HOP_READ_BOOT_FLAG,
 	HOP_PARTITION_DATES,
+	HOP_SYSTEM_PASSWORDS,
 	HOP_UPDATE_READ,
 	HOP_UPDATE_DOWNLOAD,
 	HOP_UPDATE_APPLY,
@@ -126,6 +129,7 @@ typedef struct
 	/* header list */
 	HddHeaderSourcePartition *sources;
 	int nsources, invalid;
+	HddSystemPasswords passwords;
 	HddPartitionDateUpdate *date_updates;
 	int dates_written;
 	int abandoned;
@@ -269,6 +273,10 @@ static void scanRun(HddJob *j)
 		HddPart *part = &j->parts[i];
 		if (i == j->n)
 			memset(part, 0, sizeof(*part));
+		if (!(de.stat.attr & APA_FLAG_SUB)) {
+			/* Refuse ambiguous duplicate main IDs during password repair. */
+			part->main_sector = part->main_sector ? UINT32_MAX : de.stat.private_5;
+		}
 		if (!(de.stat.attr & APA_FLAG_SUB) && de.stat.mode != APA_TYPE_MBR &&
 		    !strncmp(de.name, "PP.", 3)) {
 			part->date_sector = de.stat.private_5;
@@ -358,8 +366,8 @@ static void releaseMounts(void)
 	unmountParty(1);
 }
 
-/* Renaming needs only the target volume closed. Retain other mounts and
- * refuse a partition pinned by a VMC rather than disconnecting the card. */
+/* A rename or password update needs only the target volume closed.
+ * Keep other mounts and refuse a partition pinned by a VMC. */
 static int unmountForRename(const char *partition)
 {
 	for (int i = 0; i < MOUNT_LIMIT; i++) {
@@ -432,6 +440,15 @@ static void hddJobRun(void *arg)
 			break;
 		case HOP_RENAME_GAME:
 			j->ret = HdlRenameGame(j->a, j->b);
+			break;
+		case HOP_SYSTEM_PASSWORDS:
+			if (j->passwords.repair) {
+				j->ret = unmountForRename("hdd0:__net");
+				if (j->ret >= 0) j->ret = unmountForRename("hdd0:__system");
+				if (j->ret < 0) break;
+			}
+			j->ret = fileXioDevctl("hdd0:", HDD_DEVCTL_SYSTEM_PASSWORDS, &j->passwords,
+			                       sizeof(j->passwords), NULL, 0);
 			break;
 		case HOP_PARTITION_DATES:
 			partitionDatesRun(j);
@@ -1074,6 +1091,9 @@ static void renamePartition(HddPart *p, const char *name)
 	} else {
 		snprintf(detail, sizeof(detail), "%s (error %d)", target, j->ret);
 		dashModalMessage(DI_WARNING, "Partition not renamed",
+		    j->ret == -EACCES ? (strlen(p->name) < 8 ?
+		        "This password-protected name is shorter than 8 bytes. Any change would invalidate its password." :
+		        "This partition is password-protected. Keep the first 8 bytes of its name unchanged.") :
 		    j->ret == -EBUSY ? "The partition is in use. Unmount its VMC or close other applications/FTP using it." :
 		    j->ret == -EEXIST ? "A partition with that name already exists. Choose a different name." : "The HDD refused the new name.", detail);
 	}
@@ -2086,6 +2106,74 @@ static void actPartitionDates(void)
 	hddJobFree(j);
 }
 
+static int runSystemPasswordJob(const HddSystemPasswords *request)
+{
+	HddJob *j = jobNew(HOP_SYSTEM_PASSWORDS);
+	if (!j) return -ENOMEM;
+	j->passwords = *request;
+	if (!runJob(j, request->repair ? "Repairing APA passwords" : "Checking APA passwords", 0))
+		return -EBUSY;
+	int result = j->ret;
+	hddJobFree(j);
+	return result;
+}
+
+static void actSystemPasswords(void)
+{
+	HddSystemPasswords request = {0};
+	const char *title = "System partition passwords";
+	int result;
+#ifdef ETH
+	if (isFtpServerRunning()) {
+		dashModalMessage(DI_WARNING, "HDD busy", "Stop the FTP server before repairing APA passwords.", NULL);
+		return;
+	}
+#endif
+	if (!hm.formatted || hm.status || hm.scan_error || hm.overflow || hm.filesystem_error == -EIO) {
+		dashModalMessage(DI_WARNING, title, "Refresh the HDD and check that the full APA partition list can be read.", NULL);
+		return;
+	}
+	for (int i = 0; i < hm.n; i++) {
+		const HddPart *part = &hm.parts[i];
+		if (part->type != HP_PFS) continue;
+		if (!strcmp(part->name, "__net")) request.sector[HDD_PW_NET] = part->main_sector;
+		if (!strcmp(part->name, "__system")) request.sector[HDD_PW_SYSTEM] = part->main_sector;
+	}
+	if (!request.sector[HDD_PW_NET] || !request.sector[HDD_PW_SYSTEM] ||
+	    request.sector[HDD_PW_NET] == UINT32_MAX || request.sector[HDD_PW_SYSTEM] == UINT32_MAX) {
+		dashModalMessage(DI_WARNING, title, "Repair requires both __net and __system as PFS partitions.", NULL);
+		return;
+	}
+	if (!dashWorkerAwaitAll("Preparing HDD")) return;
+	result = runSystemPasswordJob(&request);
+	if (result == 0) {
+		dashModalMessage(DI_CHECK, title, "Both __net and __system already have the expected passwords.", NULL);
+		return;
+	}
+	if (result > 0) {
+		request.repair = result;
+		DashTableRow rows[] = {
+			{"__net", result & (1 << HDD_PW_NET) ? "Set missing passwords" : "Already correct"},
+			{"__system", result & (1 << HDD_PW_SYSTEM) ? "Set missing passwords" : "Already correct"},
+			{"Changes", "APA headers only. Files are kept."}
+		};
+		if (!dashModalConfirmTable("Repair APA passwords?", rows, 3, "Repair", 1)) return;
+		result = runSystemPasswordJob(&request);
+		if (!result) {
+			dashModalMessage(DI_CHECK, title, "Repaired and verified the APA passwords. No partitions were formatted.", NULL);
+			return;
+		}
+	}
+	char detail[48];
+	snprintf(detail, sizeof(detail), "HDD error %d", result);
+	dashModalMessage(DI_WARNING, title,
+	    result == -EEXIST ? "A password differs from the expected value. Both partitions were left unchanged." :
+	    result == -EBUSY ? "Close any open files or VMCs on __net and __system, then try again." :
+	    result == -ESTALE ? "The partition headers changed. Refresh the HDD before trying again." :
+	    result == -EINPROGRESS ? "The write failed. Restart the console for APA journal recovery before using the HDD." :
+	    "Could not verify the system partition passwords.", detail);
+}
+
 static int runBootFlagJob(int op, int *result)
 {
 	if (!dashWorkerAwaitAll("Preparing console HDD boot")) return 0;
@@ -2203,8 +2291,8 @@ done:
 static void partitionMenu(void)
 {
 	HddPart *p = (hm.n > 0 && sel < hm.n) ? &hm.parts[sel] : NULL;
-	DashMenuItem items[16];
-	int ids[16], n = 0, r, has_cnf = 0;
+	DashMenuItem items[17];
+	int ids[17], n = 0, r, has_cnf = 0;
 	int system = (p == NULL || p->type == HP_SYSTEM);
 	int reserved = (p != NULL && !strncmp(p->name, "__", 2));
 	int installed = hm.formatted ? installedSystemApps() : 0;
@@ -2224,6 +2312,7 @@ static void partitionMenu(void)
 		A_VISIBILITY,
 		A_ENABLE_BOOT_FLAG,
 		A_PARTITION_DATES,
+		A_SYSTEM_PASSWORDS,
 		A_UPDATE_PSBBN
 	};
 
@@ -2257,9 +2346,11 @@ static void partitionMenu(void)
 		if (p->type == HP_HDL)
 			ADD(DI_DISC, "Rename game...", NULL, 0, A_RENAME_GAME);
 		ADD(DI_INJECT_APA_HEADER, "Inject APA header...", NULL, p->type != HP_PFS, A_INJECT);
-		if (has_cnf)
-			ADD(DI_SETTINGS, "Edit SYSTEM.CNF...", NULL, 0, A_SYSCNF);
 	}
+	if (hm.formatted)
+		ADD(DI_REPAIR_APA_PASSWORDS, "Repair APA passwords...", NULL, 0, A_SYSTEM_PASSWORDS);
+	if (has_cnf)
+		ADD(DI_SETTINGS, "Edit SYSTEM.CNF...", NULL, 0, A_SYSCNF);
 	ADD(DI_INFO, "HDD status", hm.filesystem ? hddFilesystemName(hm.filesystem) : hddStatusShortText(hm.status), 0, A_STATUS);
 	ADD(DI_REFRESH, "Refresh", NULL, 0, A_REFRESH);
 	if (!console_is_PSX && hm.present)
@@ -2313,6 +2404,9 @@ static void partitionMenu(void)
 			actUpdatePsbbn();
 			break;
 #endif
+		case A_SYSTEM_PASSWORDS:
+			actSystemPasswords();
+			break;
 		case A_PARTITION_DATES:
 			actPartitionDates();
 			break;
@@ -2478,7 +2572,7 @@ static void usageBar(float x, float y, float w, u32 used, u32 total, DashColor c
 static void drawDetails(float scroll)
 {
 	float x = DET_X, y = LIST_Y - 6, w = DET_W, h = DASH_PANE_B - y;
-	char a[48], b[48], line[96];
+	char a[48], b[48], line[128];
 	HddPart *p;
 
 	dashDrawCard(x, y, w, h, 16);

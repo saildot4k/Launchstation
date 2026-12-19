@@ -778,7 +778,7 @@ iop/ps2ftpd.irx: iop/oldlibs/ps2ftpd
 
 LOCAL_PS2HDD_OSD_IRX := iop/ps2hdd_osd/ps2hdd-osd.irx
 PS2HDD_OSD_SOURCE ?= $(LOCAL_PS2HDD_OSD_IRX)
-PS2HDD_OSD_DEPS := $(wildcard iop/ps2hdd_osd/*.[ch]) iop/ps2hdd_osd/imports.lst iop/ps2hdd_osd/Makefile
+PS2HDD_OSD_DEPS := include/hdd_system_passwords.h $(wildcard iop/ps2hdd_osd/*.[ch]) iop/ps2hdd_osd/imports.lst iop/ps2hdd_osd/Makefile
 
 $(LOCAL_PS2HDD_OSD_IRX): $(PS2HDD_OSD_DEPS)
 	$(MAKE) -C iop/ps2hdd_osd

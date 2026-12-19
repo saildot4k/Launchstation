@@ -1,4 +1,4 @@
-// Extract the selected ELF from verified 2-, 4- or 9-file app PSUs.
+// Validate and extract files from a verified Launchstation app PSU.
 #include "launchelf.h"
 #include "self_update.h"
 
@@ -32,121 +32,76 @@ static int record_is(const unsigned char *record, unsigned int mode, const char 
            memchr(record + 64, 0, 448) != NULL && !strcmp((const char *)record + 64, name);
 }
 
-int selfUpdateExtractPsu(const char *package, const char *stage, int size)
-{
-    unsigned char directories[1536], entry[512], buffer[4096];
-    int input = -1, output = -1, position = 1536, seen = 0, elf_size = -1, i, entries;
-    char remove_path[MAX_PATH];
+/* Directory counts include "." and "..". Only the variant ELF and
+ * title.cfg are mandatory. The legacy CA is recognized but never installed. */
+enum {
+    PSU_ELF, PSU_TITLE, PSU_LEGACY_CA, PSU_BGM, PSU_APPINFO,
+    PSU_ICON_SYS, PSU_LIST_ICON, PSU_COPY_ICON, PSU_DELETE_ICON, PSU_FILE_COUNT
+};
 
-    if (size < 1536 || size > 16 * 1024 * 1024)
+static const struct {
+    const char *name;
+    unsigned int min_size, max_size;
+} psu_files[PSU_FILE_COUNT] = {
+    [PSU_ELF]         = {SELF_UPDATE_ELF, 52, 16 * 1024 * 1024},
+    [PSU_TITLE]       = {"title.cfg", 1, 4096},
+    [PSU_LEGACY_CA]   = {"WLE-UPDATE-CA.PEM", 1, 32768},
+    [PSU_BGM]         = {"BGM.ADP", 32, 1024 * 1024},
+    [PSU_APPINFO]     = {"APPINFO.PBT", 1, 16384},
+    [PSU_ICON_SYS]    = {"icon.sys", 964, 964},
+    [PSU_LIST_ICON]   = {"list.icn", 1, 1024 * 1024},
+    [PSU_COPY_ICON]   = {"copy.icn", 1, 1024 * 1024},
+    [PSU_DELETE_ICON] = {"del.icn", 1, 1024 * 1024}
+};
+
+/* Validate the entire directory before opening a staging file. Return the
+ * payload length with the input positioned at the requested file, zero for
+ * an omitted optional file, or -1 for an invalid archive or an I/O error. */
+static int locate_psu_file(int fd, int size, int wanted)
+{
+    unsigned char entry[512], seen[PSU_FILE_COUNT] = {0};
+    unsigned int entries, i;
+    int position = 1536, offset = 0, length = 0;
+
+    if (genLseek(fd, 0, SEEK_END) != size || genLseek(fd, 0, SEEK_SET) != 0 ||
+        !read_exact(fd, entry, 512) || !record_is(entry, 0x8027, SELF_UPDATE_FOLDER))
         return -1;
-    input = genOpen(package, FIO_O_RDONLY);
-    if (input < 0 || genLseek(input, 0, SEEK_END) != size ||
-        genLseek(input, 0, SEEK_SET) != 0 || !read_exact(input, directories, 1536))
-        goto done;
-    entries = (int)psu32(directories + 4);
-    /* The root count includes "." and ".." plus 2, 4 or 9 files.
-     * Preserve legacy packages as icons and SAS metadata are added. */
-    if (!record_is(directories, 0x8027, SELF_UPDATE_FOLDER) ||
-        (entries != 4 && entries != 6 && entries != 11) ||
-        !record_is(directories + 512, 0x8027, ".") ||
-        !record_is(directories + 1024, 0x8027, ".."))
-        goto done;
+    entries = psu32(entry + 4);
+    if (entries < 4 || entries - 2 > PSU_FILE_COUNT ||
+        !read_exact(fd, entry, 512) || !record_is(entry, 0x8027, ".") ||
+        !read_exact(fd, entry, 512) || !record_is(entry, 0x8027, ".."))
+        return -1;
 
     for (i = 0; i < entries - 2; i++) {
-        unsigned int length, padded;
-        int is_elf;
-        if (position > size - 512 || genLseek(input, position, SEEK_SET) != position ||
-            !read_exact(input, entry, 512))
-            goto done;
+        unsigned int bytes, padded;
+        int id;
+        if (position > size - 512 || genLseek(fd, position, SEEK_SET) != position ||
+            !read_exact(fd, entry, 512))
+            return -1;
         position += 512;
-        length = psu32(entry + 4);
-        if (length == 0 || length > (unsigned int)(size - position))
-            goto done;
-        padded = (length + 1023) & ~1023u;
+        bytes = psu32(entry + 4);
+        for (id = 0; id < PSU_FILE_COUNT; id++)
+            if (record_is(entry, 0x8017, psu_files[id].name))
+                break;
+        if (id == PSU_FILE_COUNT || seen[id] || bytes < psu_files[id].min_size ||
+            bytes > psu_files[id].max_size || (id == PSU_BGM && (bytes & 15)))
+            return -1;
+        seen[id] = 1;
+        padded = (bytes + 1023u) & ~1023u;
         if (padded > (unsigned int)(size - position))
-            goto done;
-        is_elf = record_is(entry, 0x8017, SELF_UPDATE_ELF);
-        if (is_elf) {
-            unsigned int remaining = length;
-            if ((seen & 1) || length < 52)
-                goto done;
-            output = genOpen(stage, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_TRUNC);
-            if (output < 0)
-                goto done;
-            if (update_progress) update_progress(SELF_UPDATE_ELF, 0, length);
-            while (remaining) {
-                int count = remaining > sizeof(buffer) ? sizeof(buffer) : remaining;
-                int written = 0;
-                if (!read_exact(input, buffer, count))
-                    goto done;
-                while (written < count) {
-                    int n = genWrite(output, buffer + written, count - written);
-                    if (n <= 0 || n > count - written)
-                        goto done;
-                    written += n;
-                }
-                remaining -= count;
-                if (update_progress) update_progress(SELF_UPDATE_ELF, length - remaining, length);
-            }
-            if (genClose(output) < 0) {
-                output = -1;
-                goto done;
-            }
-            output = -1;
-            seen |= 1;
-            elf_size = length;
-        } else if (record_is(entry, 0x8017, "title.cfg") && !(seen & 2) && length <= 4096) {
-            seen |= 2;
-        } else if (entries >= 6 &&
-                   record_is(entry, 0x8017, "WLE-UPDATE-CA.PEM") &&
-                   !(seen & 4) && length <= 32768) {
-            seen |= 4;
-        } else if (entries >= 6 &&
-                   record_is(entry, 0x8017, "BGM.ADP") &&
-                   !(seen & 8) && length >= 32 && length <= 1024 * 1024 &&
-                   !(length & 15)) {
-            seen |= 8;
-        } else if (entries == 11 &&
-                   record_is(entry, 0x8017, "APPINFO.PBT") &&
-                   !(seen & 16) && length <= 16384) {
-            seen |= 16;
-        } else if (entries == 11 &&
-                   record_is(entry, 0x8017, "icon.sys") &&
-                   !(seen & 32) && length == 964) {
-            seen |= 32;
-        } else if (entries == 11) {
-            static const char *const icons[] = {"list.icn", "copy.icn", "del.icn"};
-            int icon;
-            for (icon = 0; icon < 3; icon++) {
-                if (record_is(entry, 0x8017, icons[icon]) &&
-                    !(seen & (64 << icon)) && length <= 1024 * 1024)
-                    break;
-            }
-            if (icon == 3)
-                goto done;
-            seen |= 64 << icon;
-        } else {
-            goto done;
+            return -1;
+        if (id == wanted) {
+            offset = position;
+            length = (int)bytes;
         }
         position += padded;
     }
-    if (seen == (entries == 11 ? 511 : entries == 6 ? 15 : 3) && position == size) {
-        if (genClose(input) < 0)
-            goto remove_stage;
-        return elf_size;
-    }
-done:
-    if (output >= 0)
-        genClose(output);
-    if (input >= 0)
-        genClose(input);
-remove_stage:
-    snprintf(remove_path, sizeof(remove_path), "%s", stage);
-    genRemove(remove_path);
-    return -1;
+    if (!seen[PSU_ELF] || !seen[PSU_TITLE] || position != size)
+        return -1;
+    if (length && genLseek(fd, offset, SEEK_SET) != offset)
+        return -1;
+    return length;
 }
-
 
 /* Update only the packaged boot entry when the installed ELF was renamed.
  * All other release metadata and line endings come from the verified PSU. */
@@ -186,17 +141,6 @@ static int write_title(int fd, const unsigned char *data, int size, const char *
     return lengths[0] + lengths[1] + lengths[2];
 }
 
-
-/* Only release-owned files may be extracted; configuration files are excluded. */
-static int app_asset_limit(const char *name)
-{
-    if (name == NULL) return 0;
-    if (!strcmp(name, "APPINFO.PBT")) return 16384;
-    if (!strcmp(name, "icon.sys")) return 964;
-    if (!strcmp(name, "list.icn") || !strcmp(name, "copy.icn") || !strcmp(name, "del.icn"))
-        return 1024 * 1024;
-    return 0;
-}
 
 static int replace_appinfo_value(char *data, int *size, int capacity,
                                   const char *key, const char *expected, const char *value)
@@ -250,145 +194,94 @@ done:
     return result;
 }
 
-/* Extract one app file from a package already verified with
- * its GitHub SHA-256 and selfUpdateExtractPsu(). Do not call on an unchecked
- * archive or overwrite an existing staging filename. Legacy packages still
- * contain title.cfg, but return 0 for absent runtime sidecars. */
-static int extract_psu_file(const char *package, const char *name,
-                            const char *stage, int size, const char *boot_leaf, const char *folder_leaf)
+/* The caller verifies the package digest and checks for existing stages. */
+static int extract_psu_file(const char *package, int id, const char *stage, int size,
+                            const char *boot_leaf, const char *folder_leaf)
 {
-    unsigned char directories[1536], entry[512], buffer[4096];
-    int input = -1, output = -1, position = 1536, i, entries;
-    int result = -1, created = 0;
-    unsigned int length = 0;
+    unsigned char buffer[4096];
+    const char *name = psu_files[id].name;
+    int input, output = -1, length, result = -1;
     char remove_path[MAX_PATH];
-    int is_ca = name != NULL && !strcmp(name, "WLE-UPDATE-CA.PEM");
-    int is_bgm = name != NULL && !strcmp(name, "BGM.ADP");
-    int is_title = name != NULL && !strcmp(name, "title.cfg");
-    int asset_limit = app_asset_limit(name);
-    int is_appinfo = name != NULL && !strcmp(name, "APPINFO.PBT") && boot_leaf != NULL;
 
-    if ((!is_ca && !is_bgm && !is_title && !asset_limit) || package == NULL || stage == NULL ||
-        size < 1536 || size > 16 * 1024 * 1024)
+    if (package == NULL || stage == NULL || size < 1536 || size > 16 * 1024 * 1024)
         return -1;
-
     input = genOpen(package, FIO_O_RDONLY);
-    if (input < 0 || genLseek(input, 0, SEEK_END) != size ||
-        genLseek(input, 0, SEEK_SET) != 0 ||
-        !read_exact(input, directories, sizeof(directories)))
-        goto done;
-    entries = (int)psu32(directories + 4);
-    if (!record_is(directories, 0x8027, SELF_UPDATE_FOLDER) ||
-        !record_is(directories + 512, 0x8027, ".") ||
-        !record_is(directories + 1024, 0x8027, ".."))
-        goto done;
-    if ((entries == 4 && !is_title) || (entries == 6 && asset_limit)) {
-        result = 0; /* compatible, older package without sidecars */
+    if (input < 0)
+        return -1;
+    length = locate_psu_file(input, size, id);
+    if (length <= 0) {
+        result = length;
         goto done;
     }
-    if (entries != 4 && entries != 6 && entries != 11)
+    output = genOpen(stage, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_TRUNC);
+    if (output < 0)
         goto done;
-
-    for (i = 0; i < entries - 2; i++) {
-        unsigned int padded;
-        if (position > size - 512 ||
-            genLseek(input, position, SEEK_SET) != position ||
-            !read_exact(input, entry, sizeof(entry)))
+    if (update_progress) update_progress(name, 0, length);
+    if (id == PSU_APPINFO && boot_leaf != NULL) {
+        result = write_appinfo(input, output, length, boot_leaf, folder_leaf);
+    } else if (id == PSU_TITLE) {
+        if (length > (int)sizeof(buffer) || !read_exact(input, buffer, length))
             goto done;
-        position += 512;
-        length = psu32(entry + 4);
-        if (length == 0 || length > (unsigned int)(size - position))
-            goto done;
-        padded = (length + 1023u) & ~1023u;
-        if (padded > (unsigned int)(size - position))
-            goto done;
-        if (record_is(entry, 0x8017, name)) {
-            unsigned int remaining = length;
-            if ((is_title && length > sizeof(buffer)) ||
-                (is_ca && (length < sizeof("-----BEGIN CERTIFICATE-----") - 1 ||
-                           length > 32768)) ||
-                (is_bgm && (length < 32 || length > 1024 * 1024 ||
-                            (length & 15))) ||
-                (asset_limit && (length > (unsigned int)asset_limit ||
-                                 (!strcmp(name, "icon.sys") && length != 964))))
+        result = write_title(output, buffer, length, boot_leaf);
+    } else {
+        int remaining = length;
+        while (remaining > 0) {
+            int count = remaining > (int)sizeof(buffer) ? (int)sizeof(buffer) : remaining;
+            int written = 0;
+            if (!read_exact(input, buffer, count))
                 goto done;
-            output = genOpen(stage, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_TRUNC);
-            if (output < 0)
+            if (remaining == length && id == PSU_BGM && memcmp(buffer, "APCM\x01\x01\x01\x00", 8))
                 goto done;
-            created = 1;
-            if (update_progress) update_progress(name, 0, length);
-            if (is_appinfo) {
-                result = write_appinfo(input, output, length, boot_leaf, folder_leaf);
-                if (result < 0) goto done;
-                remaining = 0;
-            } else if (is_title) {
-                if (!read_exact(input, buffer, length))
+            while (written < count) {
+                int n = genWrite(output, buffer + written, count - written);
+                if (n <= 0 || n > count - written)
                     goto done;
-                result = write_title(output, buffer, length, boot_leaf);
-                if (result < 0)
-                    goto done;
-                remaining = 0;
+                written += n;
             }
-            while (remaining > 0) {
-                int count = remaining > sizeof(buffer) ? sizeof(buffer) : remaining;
-                int written = 0;
-                if (!read_exact(input, buffer, count))
-                    goto done;
-                if (remaining == length &&
-                    ((is_ca && memcmp(buffer, "-----BEGIN CERTIFICATE-----", 27)) ||
-                     (is_bgm && memcmp(buffer, "APCM\x01\x01\x01\x00", 8))))
-                    goto done;
-                while (written < count) {
-                    int n = genWrite(output, buffer + written, count - written);
-                    if (n <= 0 || n > count - written)
-                        goto done;
-                    written += n;
-                }
-                remaining -= count;
-                if (update_progress) update_progress(name, length - remaining, length);
-            }
-            if (genClose(output) < 0) {
-                output = -1;
-                result = -1;
-                goto done;
-            }
-            output = -1;
-            if (!is_title && !is_appinfo)
-                result = (int)length;
-            if (update_progress) update_progress(name, length, length);
-            goto done;
+            remaining -= count;
+            if (update_progress && remaining) update_progress(name, length - remaining, length);
         }
-        position += padded;
+        result = length;
     }
 done:
-    if (output >= 0)
-        genClose(output);
-    if (input >= 0 && genClose(input) < 0)
+    if (output >= 0 && genClose(output) < 0)
         result = -1;
-    if (result < 0 && created) {
+    if (genClose(input) < 0)
+        result = -1;
+    if (result < 0 && output >= 0) {
         snprintf(remove_path, sizeof(remove_path), "%s", stage);
         genRemove(remove_path);
     }
+    if (result > 0 && update_progress) update_progress(name, length, length);
     return result;
+}
+
+int selfUpdateExtractPsu(const char *package, const char *stage, int size)
+{
+    return extract_psu_file(package, PSU_ELF, stage, size, NULL, NULL);
 }
 
 int selfUpdateExtractPsuSidecar(const char *package, const char *name,
                                 const char *stage, int size)
 {
-    if (name == NULL || (strcmp(name, "WLE-UPDATE-CA.PEM") && strcmp(name, "BGM.ADP") && !app_asset_limit(name)))
-        return -1;
-    return extract_psu_file(package, name, stage, size, NULL, NULL);
+    int id;
+    if (name == NULL) return -1;
+    for (id = 0; id < PSU_FILE_COUNT; id++)
+        if (id != PSU_ELF && id != PSU_TITLE && id != PSU_LEGACY_CA &&
+            !strcmp(name, psu_files[id].name))
+            return extract_psu_file(package, id, stage, size, NULL, NULL);
+    return -1;
 }
 
 int selfUpdateExtractPsuTitle(const char *package, const char *stage, int size,
                               const char *boot_leaf)
 {
-    return extract_psu_file(package, "title.cfg", stage, size, boot_leaf, NULL);
+    return extract_psu_file(package, PSU_TITLE, stage, size, boot_leaf, NULL);
 }
 
 int selfUpdateExtractPsuAppInfo(const char *package, const char *stage, int size,
                                 const char *boot_leaf, const char *folder_leaf)
 {
     if (boot_leaf == NULL || folder_leaf == NULL) return -1;
-    return extract_psu_file(package, "APPINFO.PBT", stage, size, boot_leaf, folder_leaf);
+    return extract_psu_file(package, PSU_APPINFO, stage, size, boot_leaf, folder_leaf);
 }

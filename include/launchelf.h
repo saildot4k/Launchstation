@@ -532,7 +532,7 @@ extern int vmc_PartyIndex[2];            //PFS index for each VMC, unless -1
 extern int Party_vmcIndex[MOUNT_LIMIT];  //VMC index for each PFS, unless -1
 extern unsigned char *elisaFnt;
 #ifdef ETH
-void initHOST(void);
+int initHOST(void);
 #endif
 #if defined(ETH) || defined(UDPFS)
 char *makeHostPath(char *dp, char *sp);

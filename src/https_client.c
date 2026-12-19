@@ -333,7 +333,7 @@ static void set_error(char *error, int error_size, const char *where, int code)
 /* Keep the PEM as a tracked compiler dependency so bundle changes rebuild
  * the native HTTPS client. The final byte terminates it for Mbed TLS. */
 static const unsigned char embedded_ca[] = {
-#embed "../res/WLE-UPDATE-CA.PEM" suffix(, 0)
+#embed "../res/LAUNCHSTATION-CA.PEM" suffix(, 0)
 };
 _Static_assert(sizeof(embedded_ca) > 1 && sizeof(embedded_ca) <= 256 * 1024 + 1,
                "Invalid embedded HTTPS CA bundle size");
@@ -425,7 +425,7 @@ static void tls_verify_error(HttpsTls *tls, const char *host,
     }
     if (flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
         snprintf(error, error_size,
-                 "TLS certificate is not trusted for %.80s; install the current WLE-UPDATE-CA.PEM beside the ELF", host);
+                 "TLS certificate is not trusted for %.80s. Update Launchstation or check your LAUNCHSTATION-CA.PEM override.", host);
         return;
     }
 #if !defined(MBEDTLS_X509_REMOVE_INFO)

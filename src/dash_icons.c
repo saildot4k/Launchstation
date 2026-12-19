@@ -17,6 +17,13 @@
 
 #include "dash_icon_cdvd_ripper.inc"
 #include "dash_icon_inject_apa_header.inc"
+#include "dash_icon_repair_apa_passwords.inc"
+
+static const u8 (*const baked_alpha[DI_CUT])[ICON_SIZE] = {
+	[DI_CDVD_RIPPER] = cdvd_ripper_alpha,
+	[DI_INJECT_APA_HEADER] = inject_apa_header_alpha,
+	[DI_REPAIR_APA_PASSWORDS] = repair_apa_passwords_alpha,
+};
 
 /* Header shapes and action icons use the narrow right margin. Keep the
  * full-size public icon grid. Extra rows hold the small menu icons. */
@@ -984,8 +991,8 @@ void dashIconsInit(void)
 		int sx = (id % ICON_COLS) * ICON_SLOT + 2;
 		int sy = (id / ICON_COLS) * ICON_SLOT + 2;
 
-		if (id == DI_CDVD_RIPPER || id == DI_INJECT_APA_HEADER) {
-			const u8 (*alpha)[ICON_SIZE] = id == DI_CDVD_RIPPER ? cdvd_ripper_alpha : inject_apa_header_alpha;
+		const u8 (*alpha)[ICON_SIZE] = baked_alpha[id];
+		if (alpha) {
 			for (y = 0; y < ICON_SIZE; y++)
 				memcpy(mem + (sy + y) * ICON_TEX_W + sx, alpha[y], ICON_SIZE);
 			continue;
