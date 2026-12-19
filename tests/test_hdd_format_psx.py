@@ -139,7 +139,7 @@ library = (root / 'ee_libs/hdd/libhdd.c').read_text()
 code += library[library.index('int hddFormat()'):library.index('int hddGetFilesystemList(')]
 code += (root / 'src/hdd_format_psx.c').read_text()
 code += r'''
-enum { DI_WARNING, DI_INFO, DI_HDD, DI_CLOSE, SIZE_PSX_GB };
+enum { DI_WARNING, DI_INFO, DI_HDD, DI_CLOSE, SIZE_PSX_LBA28, SIZE_PSX_LBA48 };
 typedef struct {int icon;const char *label,*detail;int disabled;} DashMenuItem;
 static int dashModalMenu(const char *title,const char *sub,const DashMenuItem *items,int n,int initial){
     assert(title&&sub&&n==2&&!initial);
@@ -161,7 +161,10 @@ static int unmountForFormat(void){return busy?-EBUSY:0;}
 static void dashLoadingBegin(const char *s){assert(s);}
 static void dashLoadingEnd(void){}
 static int pickSizeMenu(const char *title,int min,int max,int start,int mode){
-    assert(title&&min==2&&max==135&&start==40&&mode==SIZE_PSX_GB);return cancel==0?-1:40;
+    assert(title&&min==2&&max==135&&start==40);
+    assert(mode==(custom?SIZE_PSX_LBA48:SIZE_PSX_LBA28));
+    assert(strstr(title,custom?"DVRP LBA48":"LBA28 limit"));
+    return cancel==0?-1:40;
 }
 static int dashModalConfirmTable(const char *title,const DashTableRow *rows,int n,const char *ok,int danger){
     assert(title&&n>=4&&strstr(rows[0].value,"40 GB")&&ok&&danger);
@@ -192,13 +195,18 @@ int main(void) {
     assert(l.layout==PSX_LAYOUT_PRESERVABLE&&l.min_keep_gb==2);
     ui=1;menu_choice=-1;
     actFormatPsx();assert(!step&&restored==1&&menus==1);
-    for(menu_choice=0;menu_choice<=1;menu_choice++) {
-        rebuild=menu_choice;
-        for(cancel=0;cancel<=2;cancel++) {
-            restored=confirmations=0;actFormatPsx();
-            assert(!step&&restored==1&&confirmations==cancel);
+    /* Equal upper bounds exercise the firmware capability check independently of size. */
+    for(custom=0;custom<=1;custom++) {
+        capacity=custom?0x0fffffff:0;
+        for(menu_choice=0;menu_choice<=1;menu_choice++) {
+            rebuild=menu_choice;
+            for(cancel=0;cancel<=2;cancel++) {
+                restored=confirmations=0;actFormatPsx();
+                assert(!step&&restored==1&&confirmations==cancel);
+            }
         }
     }
+    custom=capacity=0;
     restored=confirmations=0;busy=1;actFormatPsx();assert(!restored&&!confirmations&&!step);
     busy=0;menus=0;hm.status=2;actFormatPsx();assert(!menus&&!step);
     hm.status=0;hm.scan_error=-EIO;actFormatPsx();assert(!menus&&!step);hm.scan_error=0;

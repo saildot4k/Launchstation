@@ -45,6 +45,7 @@ enum {DASH_FS_SMALL=1,DASH_FS_LABEL,DASH_FS_CAPTION,DASH_FS_TITLE,DASH_C_TEXT,DA
 static struct {int glow;} dashTheme;
 static struct {int icon_backing;} dashCfg;
 static float glyph_w,panel_x,panel_y,panel_w,panel_h,body_bottom,detail_bottom,footer_y,hint_y,hint_end;
+static int notice_lines;
 static int frame,reserve_mode,cancelled,body_rows,buttons,rendered,first_press;
 static u64 Timer(void){return 0;}
 static void dashInputFlush(void){}
@@ -86,6 +87,15 @@ static void dashTextScrollTimed(float x,float y,float w,const char*s,float scale
 static void dashText(float x,float y,const char*s,float scale,DashColor c){(void)x;(void)y;(void)s;(void)scale;(void)c;}
 static void dashTextRight(float x,float y,const char*s,float scale,DashColor c){(void)x;(void)y;(void)s;(void)scale;(void)c;}
 static void dashTextCenter(float x,float y,const char*s,float scale,DashColor c){(void)x;(void)y;(void)s;(void)scale;(void)c;}
+static void dashTextScrollCenter(float cx,float y,float w,const char *s,float scale,DashColor c){
+    const char *expected[]={"137 GB limit includes 2 GiB","non-Sony PSX HDD","DVRPwned by PCM720",
+                            "https://github.com/pcm720/dvrpwned/releases"};
+    assert(reserve_mode && notice_lines<4 && strstr(s,expected[notice_lines]));
+    assert(cx==panel_x+panel_w/2 && w<=panel_w-48 && strlen(s)*glyph_w<=w);
+    assert(scale==DASH_FS_SMALL && (notice_lines!=3 || c==DASH_C_ACCENT));
+    assert(y>=panel_y+150 && y>=detail_bottom && y+20<panel_y+panel_h-36);
+    detail_bottom=y+20;notice_lines++;
+}
 static float dashButtonTextY(float y,float scale){(void)scale;return y+2;}
 static void dashGfxBlend(int n){(void)n;}
 static DashColor dashColorA(DashColor c,float a){(void)a;return c;}
@@ -120,7 +130,7 @@ code += re.search(r"enum \{ SIZE_RESERVE, .*?\};", hdd)[0] + "\n"
 code += function(hdd, 'static int pickSizeMenu(')
 code += '\nstatic const char install_body[] = ' + json.dumps(body) + ';\n'
 code += r'''
-static void reset(void){frame=body_rows=buttons=rendered=0;body_bottom=detail_bottom=footer_y=hint_y=hint_end=0;}
+static void reset(void){notice_lines=frame=body_rows=buttons=rendered=0;body_bottom=detail_bottom=footer_y=hint_y=hint_end=0;}
 int main(void){
     int underestimate=0;
     for(int height=384;height<=576;height+=32)for(int font=5;font<=12;font++)for(cancelled=0;cancelled<2;cancelled++){
@@ -134,13 +144,17 @@ int main(void){
         for(int backing=0;backing<2;backing++){
             reserve_mode=1;dashCfg.icon_backing=backing;reset();
             assert(pickSizeMenu("Choice 5 of 6: Reserved APA space for future use",0,65536,8192,0)==(cancelled?-1:8192));
-            assert(rendered==1&&buttons==8);
+            assert(rendered==1&&buttons==8&&!notice_lines&&panel_h==244);
             const int presses[]={DASH_IN_LEFT,DASH_IN_RIGHT,DASH_IN_UP,DASH_IN_DOWN,DASH_IN_L2,DASH_IN_R2};
             const int values[]={39,41,30,50,2,135};
             for(int i=0;i<6;i++){
                 reset();first_press=presses[i];
-                assert(pickSizeMenu("PS2 area size",2,135,40,SIZE_PSX_GB)==(cancelled?-1:values[i]));
-                assert(rendered==1&&buttons==8);
+                assert(pickSizeMenu("PS2 area size",2,135,40,SIZE_PSX_LBA28)==(cancelled?-1:values[i]));
+                assert(rendered==1&&buttons==8&&notice_lines==4);
+                /* An LBA48 drive may have the same range. Only the capability matters. */
+                reset();
+                assert(pickSizeMenu("PS2 area size",2,135,40,SIZE_PSX_LBA48)==(cancelled?-1:values[i]));
+                assert(rendered==1&&buttons==8&&!notice_lines&&panel_h==244);
             }
             first_press=0;
         }

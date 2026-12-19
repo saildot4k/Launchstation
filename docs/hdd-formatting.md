@@ -82,7 +82,10 @@ the entire available sector range after reserving 2 GiB for the DVR.
 The DVRP capacity request (`dvr_misc:` command `0x5691`) enables the
 LBA48 range when supported. The fallback uses the LBA28 ceiling of
 `0x0fffffff` sectors. After the reserve, that gives a maximum choice
-of 135 GB. Firmware names and XMB versions do not control the size picker.
+of 135 GB. On this screen Launchstation explains the DVR reserve and links
+to [DVRPwned by PCM720](https://github.com/pcm720/dvrpwned/releases) for
+users who want to go beyond 137 GB or use a non-Sony HDD. The notice follows
+the capacity probe, so a smaller drive with LBA48 support does not trigger it.
 
 ## Driver lifetime
 

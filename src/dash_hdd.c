@@ -879,13 +879,14 @@ static void loadPfsInfo(int i)
 //--------------------------------------------------------------
 // Size picker
 //--------------------------------------------------------------
-enum { SIZE_RESERVE, SIZE_PARTITION, SIZE_PSX_GB };
+enum { SIZE_RESERVE, SIZE_PARTITION, SIZE_PSX_LBA28, SIZE_PSX_LBA48 };
 
 static int pickSizeMenu(const char *title, int minimum, int maximum, int initial, int mode)
 {
 	int size = initial;
-	const int psx = mode == SIZE_PSX_GB;
-	const float w = 600.0f, h = 244.0f;
+	const int limited = mode == SIZE_PSX_LBA28;
+	const int psx = limited || mode == SIZE_PSX_LBA48;
+	const float w = 600.0f, h = limited ? 316.0f : 244.0f;
 	const float x = (DASH_VW - w) * 0.5f, y = (DASH_VH - h) * 0.5f;
 	float open = 0.0f;
 	DashInput in;
@@ -966,6 +967,13 @@ static int pickSizeMenu(const char *title, int minimum, int maximum, int initial
 				snprintf(hi, sizeof(hi), "%d MB", maximum);
 			dashText(bx, by + 14, lo, DASH_FS_CAPTION, DASH_C_TEXT3);
 			dashTextRight(bx + bw, by + 14, hi, DASH_FS_CAPTION, DASH_C_TEXT3);
+			if (limited) {
+				const float center = x + w * 0.5f;
+				dashTextScrollCenter(center, y + 157, bw, "The 137 GB limit includes 2 GiB for the DVR.", DASH_FS_SMALL, DASH_C_TEXT2);
+				dashTextScrollCenter(center, y + 188, bw, "To use over 137 GB or a non-Sony PSX HDD,", DASH_FS_SMALL, DASH_C_TEXT);
+				dashTextScrollCenter(center, y + 210, bw, "please install DVRPwned by PCM720.", DASH_FS_SMALL, DASH_C_TEXT);
+				dashTextScrollCenter(center, y + 237, bw, "https://github.com/pcm720/dvrpwned/releases", DASH_FS_SMALL, DASH_C_ACCENT);
+			}
 			{
 				float hx = x + 24, hy = y + h - 36;
 				/* Tighten the chevrons without overlapping button backings. */
@@ -1227,7 +1235,8 @@ static void actFormatPsx(void)
 	int minimum = mode == PSX_REBUILD ? 2 : limits.min_keep_gb;
 	int initial = limits.max_gb < 40 ? limits.max_gb : 40;
 	gb = pickSizeMenu(limits.lba48 ? "PS2 area size (DVRP LBA48)" : "PS2 area size (LBA28 limit)",
-	                  minimum, limits.max_gb, initial < minimum ? minimum : initial, SIZE_PSX_GB);
+	                  minimum, limits.max_gb, initial < minimum ? minimum : initial,
+	                  limits.lba48 ? SIZE_PSX_LBA48 : SIZE_PSX_LBA28);
 	if (gb < 0) goto restore;
 	snprintf(size, sizeof(size), "%d GB (%u MiB)", gb, (unsigned)(psxFormatTarget(&limits, gb) / 2048));
 	DashTableRow rows[] = {
