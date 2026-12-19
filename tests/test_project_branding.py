@@ -17,7 +17,7 @@ credits = (root / "src/dash_info.c").read_text(encoding="utf-8")
 assert '"About Launchstation"' in tools
 assert "Launchstation %s" in draw
 assert "Launchstation cannot open this type of file" in browser
-assert "cannot be formatted from Launchstation" in hdd
+assert "Launchstation cannot open it." in hdd
 assert "# App Metadata (title.cfg)" in apps
 assert "User-Agent: Launchstation/HTTPS" in https
 
