@@ -864,6 +864,7 @@ enum {
 void dashHttpsCaPath(char *path, int path_size);
 int dashPickPath(const char *title, const char *start_dir, int mode, const char *ext, char *out, int out_size);
 /* A filter returns 0 to hide a path, 1 to browse it, or 2 to use it as the destination. */
+int dashPickFileFiltered(const char *title, const char *ext, int (*filter)(const char *), char *out, int out_size);
 int dashPickFolderFiltered(const char *title, int (*filter)(const char *), char *out, int out_size);
 /* A space-separated extension list is accepted. Caller frees each path and the array. */
 int dashPickFiles(const char *title, const char *start_dir, const char *ext, char ***paths);

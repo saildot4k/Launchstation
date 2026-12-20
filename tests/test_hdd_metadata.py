@@ -22,6 +22,7 @@ def function(source, signature):
 
 code = r'''
 #include <assert.h>
+#include <stddef.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -31,7 +32,9 @@ code = r'''
 #include "hdd_blkio.h"
 #include "hdd_partition_dates.h"
 #include "hdd_system_passwords.h"
-typedef struct iomanX_iop_file { unsigned unit; } iomanX_iop_file_t;
+#include "hdd_game_io.h"
+#define FIO_O_WRONLY 2
+typedef struct iomanX_iop_file { unsigned unit, mode; } iomanX_iop_file_t;
 #include "hdd.h"
 #define APA_TYPE_PFS 0x100
 static int apaMaxOpen = 1;
@@ -70,6 +73,8 @@ for sig in ('int apaCheckSum(', 'void apaSaveError(', 'int apaReadHeader(', 'int
     code += function(apa, sig)
 code += function(hdd, 'apa_cache_t *hddAddPartitionHere(')
 code += fio[fio.index('static const struct {\n    char id[APA_IDMAX]'):fio.index('#ifndef APA_8MB_PARTITION_SIZE')]
+for sig in ('static int pfsCursor(', 'static int renameId(', 'static int pfsCommit('):
+    code += function(fio, sig)
 code += function(fio, 'int hddFormat(')
 code += function(fio, 'static int devctlSystemPasswords(')
 code += function(fio, 'static int devctlSetPartitionDates(')
@@ -247,7 +252,36 @@ static void checkSystemPasswords(void)
     for(unsigned i=0;i<5;i++) assert(!memcmp(&original[i],&disk[blocks[i]],sizeof(apa_header_t)));
     assert(!apaCacheDeinit());
 }
+static void checkBackup(void){
+    int err=0;
+    setup();
+    apa_cache_t*c=add("LS.PFS.1",8,&err);assert(c&&!err);
+    iomanX_iop_file_t f={0,FIO_O_WRONLY};
+    hdd_file_slot_t slot={.f=&f,.type=APA_TYPE_PFS,.parts={{c->header->start,MINI}}};
+    memcpy(slot.id,c->header->id,32);
+    apa_header_t original=*c->header,saved=original;
+    apaCacheFree(c);
+    HddPfsCursor pos={0,2};
+    assert(pfsCursor(&slot,&pos)==-EACCES);
+    slot.pfs_created=1;pos.sector=1;assert(pfsCursor(&slot,&pos)==-EACCES);
+    pos.sector=MINI;assert(pfsCursor(&slot,&pos)==-EINVAL);
+    pos.sector=2;pos.slice=1;assert(pfsCursor(&slot,&pos)==-EINVAL);
+    pos.slice=0;assert(!pfsCursor(&slot,&pos));
+    HddPfsCommit commit={0};
+    saved.start=123;saved.prev=765;saved.next=888;saved.subs[0].start=999;
+    memset(saved.id,0,32);strcpy(saved.id,"PP.APP002");
+    memcpy(commit.header,&saved,sizeof(saved));assert(pfsCommit(&slot,&commit)==-EEXIST);
+    strcpy(saved.id,"PP.BACKUP");saved.created.year=1999;memcpy(saved.fpwd,"12345678",8);
+    memcpy(commit.header,&saved,sizeof(saved));assert(!pfsCommit(&slot,&commit));
+    assert(!slot.pfs_created&&pfsCommit(&slot,&commit)==-EINVAL);
+    restart();c=find("PP.BACKUP",&err);assert(c&&!err);
+    assert(c->header->start==original.start&&c->header->prev==original.prev&&
+           c->header->next==original.next&&!c->header->subs[0].start);
+    assert(c->header->created.year==1999&&!memcmp(c->header->fpwd,saved.fpwd,8));
+    apaCacheFree(c);assert(!apaCacheDeinit());
+}
 int main(void){
+    checkBackup();
     checkSystemPasswords();
     checkPartitionSize();
     int err=0;u32 tail=setup();

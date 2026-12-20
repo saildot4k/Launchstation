@@ -1415,6 +1415,10 @@ int dashPickFiles(const char *title, const char *start_dir, const char *ext, cha
 {
 	return pickPath(title, start_dir, DASH_PICK_FILE, ext, NULL, 0, paths, NULL);
 }
+int dashPickFileFiltered(const char *title, const char *ext, int (*filter)(const char *), char *out, int out_size)
+{
+    return pickPath(title, "", DASH_PICK_FILE, ext, out, out_size, NULL, filter);
+}
 int dashPickFolderFiltered(const char *title, int (*filter)(const char *), char *out, int out_size)
 {
     return pickPath(title, "", DASH_PICK_FOLDER, NULL, out, out_size, NULL, filter);

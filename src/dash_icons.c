@@ -18,11 +18,14 @@
 #include "dash_icon_cdvd_ripper.inc"
 #include "dash_icon_inject_apa_header.inc"
 #include "dash_icon_repair_apa_passwords.inc"
+#include "dash_icon_partition_backup.inc"
 
 static const u8 (*const baked_alpha[DI_CUT])[ICON_SIZE] = {
 	[DI_CDVD_RIPPER] = cdvd_ripper_alpha,
 	[DI_INJECT_APA_HEADER] = inject_apa_header_alpha,
 	[DI_REPAIR_APA_PASSWORDS] = repair_apa_passwords_alpha,
+	[DI_BACKUP_PARTITION] = backup_partition_alpha,
+	[DI_RESTORE_PARTITION] = restore_partition_alpha,
 };
 
 /* Header shapes and action icons use the narrow right margin. Keep the

@@ -8,6 +8,7 @@
 #include <loadfile.h>
 #include <sifrpc.h>
 #include <smem.h>
+#include <usbhdfsd-common.h>
 
 extern u8 hdd_format_irx[];
 extern int size_hdd_format_irx;
@@ -120,6 +121,34 @@ static int call(int command, uint32_t lba, unsigned count, unsigned send, unsign
     hddInstallRecoveryObserve(ret);
     hddInstallRawTrace(command, lba, count, 0, ret);
     return ret;
+}
+
+/* Probe the physical device behind the selected BDM directory. No format
+ * session is started and no mounted volume is detached. */
+int hddBackupExfat(const char *path)
+{
+#ifdef EXFAT
+    char drive[24];
+    const char *colon = strchr(path, ':');
+    if (!colon || colon - path > 19 || hddFormatLoad() < 0) return 0;
+    snprintf(drive, sizeof(drive), "%.*s:/", (int)(colon - path), path);
+    int fd = fileXioDopen(drive);
+    if (fd < 0) return 0;
+    unsigned device = 0;
+    memset(packet.data, 0, 16);
+    int ret = fileXioIoctl2(fd, USBMASS_IOCTL_GET_DRIVERNAME, NULL, 0, packet.data, 15);
+    if (ret >= 0) ret = fileXioIoctl2(fd, USBMASS_IOCTL_GET_DEVICE_NUMBER, NULL, 0, &device, sizeof(device));
+    fileXioDclose(fd);
+    if (ret >= 0 && packet.data[0]) {
+        packet.lba = device;
+        packet.result = 0;
+        return SifCallRpc(&client, HF_EXFAT_PROBE, 0, &packet, 80, &packet, 64, NULL, NULL) >= 0 &&
+               packet.result == 1;
+    }
+#else
+    (void)path;
+#endif
+    return 0;
 }
 
 static int readDisk(void *ctx, uint32_t lba, unsigned count, void *data)

@@ -19,11 +19,26 @@ hdd = (root / "src/dash_hdd.c").read_text()
 actions = re.findall(r"ADD\([^\n]+, (A_[A-Z_]+)\);", hdd)
 assert actions[actions.index("A_INJECT") + 1] == "A_SYSTEM_PASSWORDS"
 for action, label, icon in (
+    ("A_BACKUP", "Backup partition...", "BACKUP_PARTITION"),
+    ("A_RESTORE", "Restore partition...", "RESTORE_PARTITION"),
     ("A_INJECT", "Inject APA header...", "INJECT_APA_HEADER"),
     ("A_SYSTEM_PASSWORDS", "Repair APA passwords...", "REPAIR_APA_PASSWORDS"),
 ):
     assert re.search(rf'ADD\(DI_{icon}, "{re.escape(label)}", [^\n]+, {action}\);', hdd)
     assert f"[DI_{icon}] = {icon.lower()}_alpha," in icons
+
+
+# The two partition actions share a pie. Only the upper-right arrow changes.
+coverage = (root / "src/dash_icon_partition_backup.inc").read_text()
+rows = [[int(v) for v in row.split(",")] for row in re.findall(r"\{([\d,]+)\}", coverage)]
+assert len(rows) == 128 and all(len(row) == 64 for row in rows)
+up, down = rows[:64], rows[64:]
+for y in range(64):
+    for x in range(64):
+        if x < 42 or y >= 31:
+            assert up[y][x] == down[y][x]
+assert sum(up[11][42:]) > sum(down[11][42:])
+assert sum(down[19][42:]) > sum(up[19][42:])
 
 
 def function(source, signature):

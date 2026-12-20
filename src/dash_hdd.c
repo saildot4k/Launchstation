@@ -18,6 +18,7 @@
 #include "dash_sound.h"
 #include "hdd_header_injector.h"
 #include "hdd_filesystem.h"
+#include "hdd_backup.h"
 #include "hdd_partition_dates.h"
 #include "hdd_system_passwords.h"
 #include "hdd_app.h"
@@ -100,7 +101,8 @@ enum {
 	HOP_UPDATE_READ,
 	HOP_UPDATE_DOWNLOAD,
 	HOP_UPDATE_APPLY,
-	HOP_INSPECT_INSTALL
+	HOP_INSPECT_INSTALL,
+	HOP_BACKUP
 };
 
 typedef struct
@@ -130,6 +132,7 @@ typedef struct
 	HddHeaderSourcePartition *sources;
 	int nsources, invalid;
 	HddSystemPasswords passwords;
+	HddBackupJob backup;
 	HddPartitionDateUpdate *date_updates;
 	int dates_written;
 	int abandoned;
@@ -440,6 +443,16 @@ static void hddJobRun(void *arg)
 			break;
 		case HOP_RENAME_GAME:
 			j->ret = HdlRenameGame(j->a, j->b);
+			break;
+		case HOP_BACKUP:
+			if (j->size == HDD_BACKUP_SAVE) {
+				snprintf(in, sizeof(in), "hdd0:%s", j->backup.name);
+				j->ret = unmountForRename(in);
+				if (j->ret < 0) break;
+			}
+			j->ret = pfsMakeRoom(MOUNT_LIMIT - 1);
+			if (j->ret >= 0) j->ret = hddBackupRun(&j->backup, j->size, j->source_dir);
+			if (j->backup.changed) filerSizeCacheInvalidate("hdd0:/");
 			break;
 		case HOP_SYSTEM_PASSWORDS:
 			if (j->passwords.repair) {
@@ -2297,11 +2310,115 @@ done:
 }
 #endif
 
+static int backupDestination(const char *path)
+{
+	if ((!strncmp(path, "host", 4) || !strncmp(path, "udpfs", 5)) && !setting->HOSTwrite)
+		return 0;
+	return hddBackupDevice(path);
+}
+
+static void actBackup(HddPart *part)
+{
+	const int save = part != NULL;
+	const char *title = save ? "Backup partition" : "Restore partition";
+	char path[MAX_PATH], folder[MAX_PATH], size[64], detail[96];
+#ifdef ETH
+	if (isFtpServerRunning()) {
+		dashModalMessage(DI_WARNING, "HDD busy", "Stop the FTP server before transferring a partition.", NULL);
+		return;
+	}
+#endif
+	if (hm.status || hm.scan_error || hm.overflow || (part && (!part->main_sector ||
+	    part->main_sector == UINT32_MAX || !pfsBackupNameValid(part->name)))) {
+		dashModalMessage(DI_WARNING, title, "Check the APA layout and refresh the partition list.", NULL);
+		return;
+	}
+	if (!dashWorkerAwaitAll("Preparing HDD")) return;
+	if (save) {
+		char file[96];
+		if (!dashPickFolderFiltered("Choose backup folder", backupDestination, folder, sizeof(folder))) return;
+		snprintf(file, sizeof(file), "%s", part->name);
+		for (char *p = file; *p; p++) if (strchr("*?\"<>|", *p)) *p = '_';
+		if (!dashModalFilename("Backup name (.BIN)", file, sizeof(file) - 1, folder)) return;
+		if (!*file || !strcmp(file, ".") || !strcmp(file, "..") || strpbrk(file, "\\/:*?\"<>|") ||
+		    snprintf(path, sizeof(path), "%s%s%s", folder, file, genCmpFileExt(file, "BIN") ? "" : ".BIN") >= 496) {
+			dashModalMessage(DI_WARNING, title, "Choose a shorter, valid file name.", NULL);
+			return;
+		}
+		snprintf(size, sizeof(size), "%u MiB", (unsigned)part->raw_mb);
+		DashTableRow rows[] = {{"Partition", part->name}, {"Capacity", size}, {"Save to", path}};
+		if (!dashModalConfirmTable(title, rows, 3, "Back up", 0)) return;
+	} else if (!dashPickFileFiltered("Choose a PFS partition backup", "BIN", hddBackupDevice, path, sizeof(path))) return;
+
+	if (!dashWorkerAwaitAll("Preparing storage")) return;
+	if (!(save ? backupDestination(path) : hddBackupDevice(path)) ||
+	    prepareTransferDeviceStacks(path, "hdd0:/") < 0 || !isPathDeviceStackLoaded(path) ||
+	    !isPathDeviceStackLoaded("hdd0:")) {
+		dashModalMessage(DI_WARNING, title, "The selected device and internal HDD must both be available.", NULL);
+		return;
+	}
+	HddJob *j = jobNew(HOP_BACKUP);
+	if (!j) { dashToast(DASH_TOAST_WARN, "Not enough memory"); return; }
+	if (genFixPath(path, j->source_dir) < 0 || !hddBackupDevice(j->source_dir) ||
+	    !isPathDeviceStackLoaded("hdd0:")) {
+		hddJobFree(j);
+		dashModalMessage(DI_WARNING, title, "Could not open the selected device.", NULL);
+		return;
+	}
+	if (save) {
+		j->size = HDD_BACKUP_SAVE;
+		dashStrCopy(j->backup.name, part->name, sizeof(j->backup.name));
+		j->backup.source_lba = part->main_sector;
+		if (part->raw_mb >= 4096 && strncmp(path, "host", 4) && strncmp(path, "udpfs", 5) &&
+		    strncmp(path, "mmce", 4))
+			j->backup.large = hddBackupExfat(j->source_dir);
+		if (!runJob(j, "Backing up partition", 0)) return;
+	} else {
+		j->size = HDD_BACKUP_VERIFY;
+		if (!runJob(j, "Verifying backup", 0)) return;
+		if (j->ret >= 0) {
+			snprintf(size, sizeof(size), "%u MiB in %u extent%s", j->backup.mib, j->backup.slices,
+			         j->backup.slices == 1 ? "" : "s");
+			DashTableRow rows[] = {{"Backup", path}, {"New partition", j->backup.name}, {"HDD space", size}};
+			if (!dashModalConfirmTable("Restore to the internal HDD?", rows, 3, "Restore", 1)) {
+				hddJobFree(j);
+				return;
+			}
+			j->size = HDD_BACKUP_RESTORE;
+			if (!runJob(j, "Restoring partition", 0)) return;
+		}
+	}
+	int ret = j->ret;
+	if (ret < 0) {
+		snprintf(detail, sizeof(detail), "Error %d", ret);
+		if (j->backup.cleanup < 0 && !save)
+			snprintf(detail, sizeof(detail), "Incomplete partition: %s", j->backup.pending);
+		dashModalMessage(DI_WARNING, save ? "Backup failed" : "Restore failed",
+		    ret == -EINPROGRESS ? "Restart the console for APA journal recovery before using the HDD." :
+		    ret == -EEXIST ? (save ? "A file with that name already exists. Choose another name." :
+		                     "The partition already exists. Restore never replaces an existing partition.") :
+		    ret == -EFBIG ? (save ? "The backup exceeds the FAT32 limit. Use a verified exFAT volume or network share." :
+		                    "An extent is too large for this HDD.") :
+		    ret == -ENOSPC ? "There is not enough space for this transfer." :
+		    ret == -EBUSY ? "Close open files or VMCs on the partition and try again." :
+		    ret == -EINVAL ? (save ? "Check the PFS filesystem and its journal before backing up." :
+		                      "The backup is invalid, incomplete or has changed.") :
+		    j->backup.cleanup < 0 ? "Transfer failed. Check for incomplete data." :
+		    "Check the storage devices and try again.", detail);
+	} else {
+		snprintf(detail, sizeof(detail), "%llu bytes", (unsigned long long)j->backup.bytes);
+		dashModalMessage(DI_CHECK, save ? "Partition backup complete" : "Partition restored",
+		                 save ? path : j->backup.name, detail);
+	}
+	if (j->backup.changed && ret != -EINPROGRESS) afterChange();
+	hddJobFree(j);
+}
+
 static void partitionMenu(void)
 {
 	HddPart *p = (hm.n > 0 && sel < hm.n) ? &hm.parts[sel] : NULL;
-	DashMenuItem items[17];
-	int ids[17], n = 0, r, has_cnf = 0;
+	DashMenuItem items[20];
+	int ids[20], n = 0, r, has_cnf = 0;
 	int system = (p == NULL || p->type == HP_SYSTEM);
 	int reserved = (p != NULL && !strncmp(p->name, "__", 2));
 	int installed = hm.formatted ? installedSystemApps() : 0;
@@ -2322,6 +2439,8 @@ static void partitionMenu(void)
 		A_ENABLE_BOOT_FLAG,
 		A_PARTITION_DATES,
 		A_SYSTEM_PASSWORDS,
+		A_BACKUP,
+		A_RESTORE,
 		A_UPDATE_PSBBN
 	};
 
@@ -2358,6 +2477,10 @@ static void partitionMenu(void)
 	}
 	if (hm.formatted)
 		ADD(DI_REPAIR_APA_PASSWORDS, "Repair APA passwords...", NULL, 0, A_SYSTEM_PASSWORDS);
+	if (hm.formatted) {
+		ADD(DI_BACKUP_PARTITION, "Backup partition...", NULL, !p || p->type != HP_PFS, A_BACKUP);
+		ADD(DI_RESTORE_PARTITION, "Restore partition...", NULL, 0, A_RESTORE);
+	}
 	if (has_cnf)
 		ADD(DI_SETTINGS, "Edit SYSTEM.CNF...", NULL, 0, A_SYSCNF);
 	ADD(DI_INFO, "HDD status", hm.filesystem ? hddFilesystemName(hm.filesystem) : hddStatusShortText(hm.status), 0, A_STATUS);
@@ -2413,6 +2536,11 @@ static void partitionMenu(void)
 			actUpdatePsbbn();
 			break;
 #endif
+		case A_BACKUP:
+		case A_RESTORE:
+			actBackup(ids[r] == A_BACKUP ? p : NULL);
+			dashDevicesStartForPath("hdd0:");
+			break;
 		case A_SYSTEM_PASSWORDS:
 			actSystemPasswords();
 			break;

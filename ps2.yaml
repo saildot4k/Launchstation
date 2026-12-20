@@ -340,6 +340,8 @@ targets:
       - src/filer_save_progress.c
       - src/hdd.c
       - src/hdd_filesystem.c
+      - src/hdd_backup.c
+      - src/hdd_backup_ps2.c
       - src/hdd_app.c
       - src/dash_hdd_app.c
       - src/dash_cdvd_rip.c

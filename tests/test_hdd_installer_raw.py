@@ -40,13 +40,16 @@ static void *QueryLibraryEntryTable(iop_library_t *lib) {
 }
 typedef struct { unsigned lba,size;unsigned char data[]; } hddAtaTransfer_t;
 typedef struct { unsigned total_sectors;int exists,has_packet; } ata_devinfo_t;
-struct block_device {const char *name; unsigned devNr,parNr,sectorSize,sectorOffset,sectorCount;};
+struct block_device {const char *name; unsigned devNr,parNr,sectorSize,sectorOffset,sectorCount; int (*read)(struct block_device*,uint64_t,void*,unsigned);};
 static unsigned capacity,write_limit;
 static int active,installing,detached,synchronized,disk_error;
 static unsigned reads,writes,flushes,disconnects;
 static unsigned char root_header[1024];
 static ata_devinfo_t info={100u*1024*2048,1,0};
-static struct block_device bd={"ata",0,0,512,0,100u*1024*2048};
+static int probe_read(struct block_device *dev,uint64_t sector,void *buf,unsigned count){
+    assert(dev&&sector==0&&count==1);memcpy(buf,root_header,512);return 1;
+}
+static struct block_device bd={"ata",0,0,512,0,100u*1024*2048,probe_read};
 static ata_devinfo_t *ata_get_devinfo(int unit){assert(!unit);return &info;}
 static int ata_device_sector_io(int unit,void*p,unsigned lba,unsigned n,int dir){
     assert(!unit&&n&&lba<info.total_sectors&&n<=info.total_sectors-lba);
@@ -84,6 +87,12 @@ static void setup(int jail){
 static int request(int op,unsigned lba,unsigned n){packet.lba=lba;packet.count=n;command(op,&packet,op==HF_WRITE?64+n*512:64);return packet.result;}
 int main(void){
     unsigned limit;
+    setup(0);strcpy((char*)packet.data,"ata");
+    root_header[510]=0x55;root_header[511]=0xaa;memcpy(root_header+3,"EXFAT   ",8);
+    command(HF_EXFAT_PROBE,&packet,80);assert(packet.result==1&&!active&&!detached&&!writes);
+    strcpy((char*)packet.data,"ata");memcpy(root_header+3,"MSDOS5.0",8);
+    root_header[0]=0xeb;root_header[13]=8;root_header[16]=2;
+    command(HF_EXFAT_PROBE,&packet,80);assert(!packet.result&&!active&&!detached&&!writes);
     setup(1);limit=packet.write_limit;assert(!request(HF_INSTALL_BEGIN,0,0)&&active&&!detached&&write_limit==limit);
     assert(packet.trace_address==(unsigned)(uintptr_t)&raw_trace&&raw_trace==HDD_RAW_TRACE_SIGNATURE);
     packet.trace_request=HDD_RAW_TRACE_REQUEST_STEP;

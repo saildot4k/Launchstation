@@ -166,6 +166,27 @@ The target receives the normal selected/handoff path as `argv[0]`, followed by t
 
 </details>
 
+### HDD partition backups
+
+On PS2 and PSX, select a PFS partition under **HDD Manager → Options → Backup partition**.
+Choose a file destination and a name for the single `.BIN` file. The backup uses
+the PFSAPA v2 format from the pfsshell patch. Free zones are treated as zeros,
+and all-zero 1 MiB chunks are omitted. The archive retains APA metadata,
+passwords, creation dates and the PFS layout across all subpartitions.
+
+Choose **Restore partition** on a formatted APA drive and select a trusted
+backup. Launchstation verifies the archive, shows the original name and
+required capacity, then asks for confirmation. Restore creates a new
+partition with the original extent sizes. It refuses existing names.
+Keep the source connected until the second pass finishes.
+
+USB, ATA file volumes, MMCE, MX4SIO, HOST and UDPFS are supported when
+available alongside the internal HDD. Enable network writes to back up over
+the network. Memory cards and VMCs are excluded. FAT32 backups must be
+smaller than 4 GiB. Use a confirmed exFAT volume or a large-file-capable
+server for larger archives. Keep a separate copy off the console before
+formatting a drive that also holds an ATA backup.
+
 ### HDD APA header injection
 
 <details>
