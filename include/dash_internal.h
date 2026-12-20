@@ -886,6 +886,7 @@ int dashModalSelect(const char *title, const char *const *options, int n, int in
 typedef void (*DashLoadingView)(const char *title);
 DashLoadingView dashLoadingSetView(DashLoadingView view);
 void dashLoadingBegin(const char *title);
+void dashLoadingPartitionBegin(const char *title, const char *path, int saving);
 void dashLoadingStatus(const char *status, int done, int total);
 void dashLoadingFrame(const char *status, int done, int total); /* always draws */
 /* Draw a transfer with a destination, rate, remaining time and Cancel. */

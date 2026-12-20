@@ -146,6 +146,8 @@ static int payload(PfsBackup *b, PfsBackupIO *io, unsigned char *buf, int save, 
     Super s = {0};
     unsigned done = 0, total = totalMiB(h);
     int ret;
+    /* Includes the APA headers and the zones omitted from the file. */
+    if (io->progress) io->progress(io->ctx, 0, total);
     if (save) {
         if ((ret = io->disk(io->ctx, 0, SUPER, buf, 1)) < 0 ||
             (ret = readSuper(&s, buf, h)) < 0 ||

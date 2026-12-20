@@ -26,7 +26,7 @@ enum {HIOCNSUB=1,HIOCGETSIZE,HIOCGETPARTSTART,HIOCADDSUB,HIOCFLUSH,HDIOC_MAXSECT
 typedef int iox_stat_t;
 static unsigned char src[2][SIZE], dst[2][SIZE], archive[2*SIZE+8192];
 static unsigned cursor, slice, pos, len, commits, creates, removed, writeFail, fileExists, exists;
-static void dashWorkerStatus(const char*s,unsigned n,unsigned total){assert(s&&n&&n<=total);}
+static void dashWorkerStatus(const char*s,unsigned n,unsigned total){assert(s&&total&&n<=total);}
 static int genGetStat(const char*p,int*s){(void)p;(void)s;return fileExists?0:-ENOENT;}
 static int genDclose(int fd){(void)fd;return 0;}
 static int genDopen(char*p){(void)p;return -ENOENT;}

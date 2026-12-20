@@ -2317,6 +2317,30 @@ static int backupDestination(const char *path)
 	return hddBackupDevice(path);
 }
 
+/* Keep the user-facing path, including the selected filename, separate
+ * from the driver path. The popup owns progress, so omit the activity pill. */
+static int runPartitionJob(HddJob *j, int action, const char *path)
+{
+	char title[64];
+	j->size = action;
+	if (action == HDD_BACKUP_VERIFY)
+		dashStrCopy(title, "Verifying backup", sizeof(title));
+	else
+		snprintf(title, sizeof(title), "%s: %s", action == HDD_BACKUP_SAVE ? "Backing up" : "Restoring",
+		         j->backup.name);
+	int id = dashWorkerSubmit("Preparing...", 0, hddJobRun, hddJobDone, j);
+	if (id < 0) {
+		dashToast(DASH_TOAST_WARN, "Busy, try again in a moment");
+		hddJobFree(j);
+		return 0;
+	}
+	dashLoadingPartitionBegin(title, path, action == HDD_BACKUP_SAVE);
+	int complete = dashWorkerAwait(id, title, 0);
+	dashLoadingEnd();
+	if (!complete) j->abandoned = 1;
+	return complete;
+}
+
 static void actBackup(HddPart *part)
 {
 	const int save = part != NULL;
@@ -2366,16 +2390,14 @@ static void actBackup(HddPart *part)
 		return;
 	}
 	if (save) {
-		j->size = HDD_BACKUP_SAVE;
 		dashStrCopy(j->backup.name, part->name, sizeof(j->backup.name));
 		j->backup.source_lba = part->main_sector;
 		if (part->raw_mb >= 4096 && strncmp(path, "host", 4) && strncmp(path, "udpfs", 5) &&
 		    strncmp(path, "mmce", 4))
 			j->backup.large = hddBackupExfat(j->source_dir);
-		if (!runJob(j, "Backing up partition", 0)) return;
+		if (!runPartitionJob(j, HDD_BACKUP_SAVE, path)) return;
 	} else {
-		j->size = HDD_BACKUP_VERIFY;
-		if (!runJob(j, "Verifying backup", 0)) return;
+		if (!runPartitionJob(j, HDD_BACKUP_VERIFY, path)) return;
 		if (j->ret >= 0) {
 			snprintf(size, sizeof(size), "%u MiB in %u extent%s", j->backup.mib, j->backup.slices,
 			         j->backup.slices == 1 ? "" : "s");
@@ -2384,8 +2406,7 @@ static void actBackup(HddPart *part)
 				hddJobFree(j);
 				return;
 			}
-			j->size = HDD_BACKUP_RESTORE;
-			if (!runJob(j, "Restoring partition", 0)) return;
+			if (!runPartitionJob(j, HDD_BACKUP_RESTORE, path)) return;
 		}
 	}
 	int ret = j->ret;

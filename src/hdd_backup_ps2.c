@@ -129,7 +129,7 @@ static int save(HddBackupJob *job, const char *path, PfsBackup *b, Transfer *t)
     }
     t->archive = genOpen(out, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_EXCL);
     if (t->archive < 0) return t->archive;
-    t->status = "Saving allocated PFS zones";
+    t->status = "Processed";
     io.stream = stream;
     ret = pfsBackupSave(b, &io, job->name, subs + 1, sizes, limit);
     int closed = genClose(t->archive);
@@ -205,7 +205,7 @@ static int load(HddBackupJob *job, const char *path, PfsBackup *b, Transfer *t, 
     int ret = 0;
     if (restore) ret = canRestore(job);
     if (ret >= 0 && restore) ret = createSlices(job, t, &job->layout);
-    t->status = restore ? "Writing PFS data" : "Checking all backup records";
+    t->status = restore ? "Written" : "Verified";
     PfsBackupIO io = {t, stream, restore ? disk : NULL, progress};
     if (ret >= 0) ret = pfsBackupLoad(b, &io, restore ? job : NULL);
     unsigned char trailing;
