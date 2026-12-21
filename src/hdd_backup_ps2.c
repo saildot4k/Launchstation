@@ -9,6 +9,8 @@
 typedef struct {
     int archive, partition, saving;
     const char *status;
+    const PfsBackup *writing;
+    uint64_t measured;
 } Transfer;
 
 /* Only file devices that can coexist with the internal HDD stack. */
@@ -33,7 +35,21 @@ static int network(const char *path)
 static void progress(void *ctx, unsigned done, unsigned total)
 {
     Transfer *t = ctx;
-    dashWorkerStatus(t->status, done, total);
+    if (!t->writing) {
+        dashWorkerStatus(t->status, done, total);
+        return;
+    }
+    /* Publish the byte label and chunk counters together under the worker's
+     * status lock. Never read the worker's 64-bit counters on the UI thread. */
+    char current[32], size[32], label[96];
+    hddBackupFormatSize(current, sizeof(current), t->writing->bytes);
+    if (t->measured) {
+        hddBackupFormatSize(size, sizeof(size), t->measured);
+        snprintf(label, sizeof(label), "Backup size: %s / %s", current, size);
+    } else {
+        snprintf(label, sizeof(label), "Backup size: %s", current);
+    }
+    dashWorkerStatus(label, done, total);
 }
 
 static int stream(void *ctx, void *buf, unsigned bytes)
@@ -89,7 +105,7 @@ static int absent(const char *path)
     return 0;
 }
 
-static int save(HddBackupJob *job, const char *path, PfsBackup *b, Transfer *t)
+static int save(HddBackupJob *job, const char *path, PfsBackup *b, Transfer *t, int estimate)
 {
     uint32_t sizes[PFS_BACKUP_SLICES];
     char temp[MAX_PATH], dev[40];
@@ -112,12 +128,23 @@ static int save(HddBackupJob *job, const char *path, PfsBackup *b, Transfer *t)
     }
     uint64_t limit = job->large || network(path) ? UINT64_MAX : UINT32_MAX;
     PfsBackupIO io = {t, NULL, disk, progress};
+    if (estimate) {
+        t->status = "Reading allocation map";
+        ret = pfsBackupEstimate(b, &io, job->name, subs + 1, sizes, &job->used);
+        if (ret >= 0) {
+            job->bytes = b->bytes;
+            job->mib = 0;
+            for (int i = 0; i <= subs; i++) job->mib += sizes[i] / 2048;
+        }
+        return ret;
+    }
     /* For large sources on FAT32 measure the encoded file before creating
      * anything. Even a large partition can have a very small backup. */
     if (maximum > limit) {
         t->status = "Checking backup size";
         ret = pfsBackupSave(b, &io, job->name, subs + 1, sizes, limit);
         if (ret < 0) return ret;
+        t->measured = b->bytes;
     }
     const char *out = path;
     if (!network(path)) {
@@ -129,7 +156,7 @@ static int save(HddBackupJob *job, const char *path, PfsBackup *b, Transfer *t)
     }
     t->archive = genOpen(out, FIO_O_WRONLY | FIO_O_CREAT | FIO_O_EXCL);
     if (t->archive < 0) return t->archive;
-    t->status = "Processed";
+    t->writing = b;
     io.stream = stream;
     ret = pfsBackupSave(b, &io, job->name, subs + 1, sizes, limit);
     int closed = genClose(t->archive);
@@ -227,11 +254,12 @@ static int load(HddBackupJob *job, const char *path, PfsBackup *b, Transfer *t, 
 int hddBackupRun(HddBackupJob *job, int action, const char *path)
 {
     if (!hddBackupDevice(path) || strlen(path) >= 510) return -EINVAL;
-    Transfer t = {-1, -1, action == HDD_BACKUP_SAVE, NULL};
+    Transfer t = {.archive = -1, .partition = -1,
+                  .saving = action == HDD_BACKUP_SAVE || action == HDD_BACKUP_ESTIMATE};
     PfsBackup *b = memalign(64, sizeof(*b));
     if (!b) return -ENOMEM;
     int ret;
-    if (t.saving) ret = save(job, path, b, &t);
+    if (t.saving) ret = save(job, path, b, &t, action == HDD_BACKUP_ESTIMATE);
     else ret = load(job, path, b, &t, action == HDD_BACKUP_RESTORE);
     if (t.partition >= 0) {
         int closed = fileXioClose(t.partition);

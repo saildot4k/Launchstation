@@ -10,7 +10,10 @@ manager = (root/'src/dash_hdd.c').read_text()
 partition_job = manager[manager.index('static int runPartitionJob('):manager.index('static void actBackup(')]
 assert 'dashWorkerSubmit("Preparing...", 0,' in partition_job
 assert 'dashLoadingPartitionBegin(title, path, action == HDD_BACKUP_SAVE)' in partition_job
-assert 'runPartitionJob(j, HDD_BACKUP_SAVE, path)' in manager
+backup = manager[manager.index('static void actBackup('):manager.index('static void partitionMenu(')]
+assert backup.index('runPartitionJob(j, HDD_BACKUP_ESTIMATE, path)') < backup.index('dashModalConfirmTable(title, rows, 5') < backup.index('runPartitionJob(j, HDD_BACKUP_SAVE, path)')
+for label in ('Capacity','Used space','Est. backup size','Save to','Backup size: %s'):
+    assert label in backup
 a=source.index('static void loadingTransferBytes(')
 b=source.index('void dashLoadingFrame(',a)
 header=(root/'include/dash.h').read_text()
@@ -225,9 +228,11 @@ int main(void){
  assert(!strcmp(texts[1].text,"Destination: usb0:/backups/+OPL.BIN") && scrolled==2);
  loadingProgress("Checking backup size",8192,8192); loadingDraw();
  assert(loading_fraction==1.0f && !strcmp(texts[3].text,"8192 / 8192 MiB"));
- loadingProgress("Processed",0,8192);assert(loading_fraction==0);
- loadingProgress("Processed",123,8192);loadingDraw();
- assert(text_count==4 && bars==2 && !hint[0]);
+ assert(text_count==5 && !strcmp(texts[4].text,"Checking backup size"));
+ loadingProgress("Backup size: 1.32 KiB",0,8192);assert(loading_fraction==0);
+ loadingProgress("Backup size: 1.24 MiB",123,8192);loadingDraw();
+ assert(text_count==5 && bars==2 && !hint[0]);
+ assert(!strcmp(texts[4].text,"Backup size: 1.24 MiB") && texts[4].y>texts[3].y+16);
  assert(!strcmp(texts[2].text,"Processed") && !strcmp(texts[3].text,"123 / 8192 MiB"));
  assert(texts[1].y+16<bar_y && bar_y+8<texts[2].y && texts[3].y==texts[2].y);
  assert(texts[3].right && texts[2].x+texts[2].w<texts[3].x);
@@ -236,6 +241,8 @@ int main(void){
  dashLoadingEnd();
  dashLoadingPartitionBegin("Restoring: +OPL","udpfs:/a.bin",0);
  assert(!strcmp(texts[1].text,"Source: udpfs:/a.bin"));
+ loadingProgress("Written",42,8192);loadingDraw();
+ assert(text_count==4 && !strcmp(texts[2].text,"Written"));
  dashLoadingEnd();loadingBegin("Checking HDD");loadingDraw();
  assert(text_count==2&&!scrolled&&!loading_partition_path[0]);
  puts("PASS: partition transfer popup, MiB below the bar and independent size check");

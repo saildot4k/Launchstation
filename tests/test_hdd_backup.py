@@ -26,12 +26,21 @@ enum {HIOCNSUB=1,HIOCGETSIZE,HIOCGETPARTSTART,HIOCADDSUB,HIOCFLUSH,HDIOC_MAXSECT
 typedef int iox_stat_t;
 static unsigned char src[2][SIZE], dst[2][SIZE], archive[2*SIZE+8192];
 static unsigned cursor, slice, pos, len, commits, creates, removed, writeFail, fileExists, exists;
-static void dashWorkerStatus(const char*s,unsigned n,unsigned total){assert(s&&total&&n<=total);}
+static unsigned estimating, opened, updates;
+static void dashWorkerStatus(const char*s,unsigned n,unsigned total){
+    assert(s&&total&&n<=total);
+    if(estimating)assert(!strcmp(s,"Reading allocation map"));
+    if(!strncmp(s,"Backup size: ",13)){
+        char expected[32];hddBackupFormatSize(expected,sizeof(expected),len);
+        assert(!strcmp(s+13,expected));
+        updates++;
+    }
+}
 static int genGetStat(const char*p,int*s){(void)p;(void)s;return fileExists?0:-ENOENT;}
 static int genDclose(int fd){(void)fd;return 0;}
 static int genDopen(char*p){(void)p;return -ENOENT;}
 static int genOpen(const char*p,int mode){
-    (void)p;pos=0;
+    (void)p;pos=0;opened++;
     if(mode!=1){assert(mode==14);len=0;}
     return 8;
 }
@@ -76,6 +85,11 @@ static int fileXioIoctl2(int fd,int cmd,void*p,unsigned n,void*out,int size){
 }
 static int fileXioRead(int fd,void*p,unsigned n){
     assert(fd==9&&!((uintptr_t)p&63)&&cursor+n<=SIZE);
+    if(estimating){
+        unsigned sector=cursor/512;
+        assert((sector==0&&n==1024) || (slice==0&&sector==8192&&n==512) ||
+               (slice==0&&sector==8208&&n==1024) || (sector==(slice?8:8200)&&n==512));
+    }
     /* Fail if the reader fetches free zones, even in a mixed chunk. */
     unsigned char*map=src[slice]+(slice?8:8200)*512;
     for(unsigned z=cursor/4096;z<=(cursor+n-1)/4096;z++)assert(map[z/8]&(1u<<(z%8)));
@@ -134,6 +148,12 @@ static int largeDisk(void*ctx,unsigned i,uint32_t at,void*p,unsigned n){
 }
 int main(int argc,char**argv){
     assert(argc==2);makeDisk();
+    char label[32];
+#define CHECK_SIZE(n,s) do{hddBackupFormatSize(label,sizeof(label),n);assert(!strcmp(label,s));}while(0)
+    CHECK_SIZE(0,"0 bytes");CHECK_SIZE(1,"1 byte");CHECK_SIZE(1023,"1023 bytes");
+    CHECK_SIZE(1024,"1.00 KiB");CHECK_SIZE(1536,"1.50 KiB");CHECK_SIZE(2047,"2.00 KiB");
+    CHECK_SIZE((1u<<20)-1,"1.00 MiB");CHECK_SIZE(1u<<20,"1.00 MiB");CHECK_SIZE(1300234,"1.24 MiB");CHECK_SIZE(1u<<30,"1.00 GiB");
+    CHECK_SIZE(9ULL<<30,"9.00 GiB");CHECK_SIZE(1537ULL<<30,"1537.00 GiB");
     assert(!hddBackupDevice("mc0:/")&&!hddBackupDevice("vmc1:/")&&!hddBackupDevice("hdd0:/+TEST/"));
     assert(hddBackupDevice("ata0:/")&&hddBackupDevice("usb1:/")&&hddBackupDevice("udpfs:/"));
     assert(!pfsBackupNameValid("bad,name")&&!pfsBackupNameValid("__mbr"));
@@ -142,7 +162,15 @@ int main(int argc,char**argv){
     fileExists=1;assert(hddBackupRun(&j,HDD_BACKUP_SAVE,p)==-EEXIST);fileExists=0;
     src[0][1026*4096+4]=1;assert(hddBackupRun(&j,HDD_BACKUP_SAVE,p)<0);
     src[0][1026*4096+4]=0;
-    assert(!hddBackupRun(&j,HDD_BACKUP_SAVE,p));assert(len==j.bytes&&len<10*1024*1024);
+    opened=len=updates=0;
+    estimating=1;
+    assert(!hddBackupRun(&j,HDD_BACKUP_ESTIMATE,p));
+    assert(!opened&&!len&&!creates&&j.mib==16&&j.used==(1061+3)*4096ULL);
+    uint64_t predicted=j.bytes;
+    /* 6 main and 2 sub chunks, including two short final chunks. */
+    assert(predicted==320+2048+16*8+8+8*1048576ULL-2048);
+    estimating=0;
+    assert(!hddBackupRun(&j,HDD_BACKUP_SAVE,p));assert(len==j.bytes&&len==predicted&&updates==17);
     FILE*f=fopen(argv[1],"wb");assert(f&&fwrite(archive,1,len,f)==len&&!fclose(f));
     memset(&j,0,sizeof(j));p="udpfs:/TEST.BIN";
     for(unsigned i=0;i<5;i++){
@@ -169,10 +197,21 @@ int main(int argc,char**argv){
     PfsBackup*b=memalign(64,sizeof(*b));assert(b);
     assert(pfsBackupSave(b,&io,"+TEST",2,sizes,len-1)==-EFBIG);
     assert(!pfsBackupSave(b,&io,"+TEST",2,sizes,len)&&b->bytes==len);
+    /* An allocated but all-zero chunk is counted in the bound, omitted on save. */
+    memset(src[1]+1900*4096,0,4096);
+    uint64_t used;
+    assert(!pfsBackupEstimate(b,&io,"+TEST",2,sizes,&used)&&b->bytes==predicted);
+    assert(!pfsBackupSave(b,&io,"+TEST",2,sizes,len)&&b->bytes==predicted-1048576+1024);
+    /* An allocated zone spanning two archive chunks is counted only once. */
+    src[1][8*512+256/8]|=1;
+    assert(!pfsBackupEstimate(b,&io,"+TEST",2,sizes,&used));
+    assert(used==1065*4096ULL&&b->bytes==predicted+1048576);
     uint32_t big=1u<<24;
     io.disk=largeDisk;io.ctx=NULL;
     assert(!pfsBackupSave(b,&io,"+LARGE",1,&big,UINT32_MAX)&&b->bytes<10*1024*1024);
     io.ctx=&t;
+    assert(!pfsBackupEstimate(b,&io,"+LARGE",1,&big,&used));
+    assert(used==(8ULL<<30)&&b->bytes==used+320+8+8192*8);
     assert(pfsBackupSave(b,&io,"+LARGE",1,&big,UINT32_MAX)==-EFBIG&&b->bytes<=UINT32_MAX);
     free(b);
 }

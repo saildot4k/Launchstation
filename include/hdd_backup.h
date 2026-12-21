@@ -30,7 +30,11 @@ typedef struct {
     void (*progress)(void *ctx, unsigned mib, unsigned total);
 } PfsBackupIO;
 
+void hddBackupFormatSize(char *out, unsigned capacity, uint64_t bytes);
 int pfsBackupNameValid(const char *name);
+/* Count allocated bytes and bound the archive size without reading file data. */
+int pfsBackupEstimate(PfsBackup *image, PfsBackupIO *io, const char *name, unsigned count,
+                      const uint32_t *sizes, uint64_t *used);
 int pfsBackupSave(PfsBackup *image, PfsBackupIO *io, const char *name, unsigned count,
                   const uint32_t *sizes, uint64_t limit);
 
@@ -39,13 +43,13 @@ typedef struct {
     unsigned mib, slices;
     PfsBackupHeader layout;
     uint32_t manifest, source_lba;
-    uint64_t bytes;
+    uint64_t bytes, used;
     int changed, cleanup, large;
 } HddBackupJob;
 
 int pfsBackupLoad(PfsBackup *image, PfsBackupIO *io, const HddBackupJob *verified);
 
-enum { HDD_BACKUP_SAVE, HDD_BACKUP_VERIFY, HDD_BACKUP_RESTORE };
+enum { HDD_BACKUP_SAVE, HDD_BACKUP_VERIFY, HDD_BACKUP_RESTORE, HDD_BACKUP_ESTIMATE };
 int hddBackupRun(HddBackupJob *job, int action, const char *path);
 int hddBackupDevice(const char *path);
 #endif

@@ -445,7 +445,7 @@ static void hddJobRun(void *arg)
 			j->ret = HdlRenameGame(j->a, j->b);
 			break;
 		case HOP_BACKUP:
-			if (j->size == HDD_BACKUP_SAVE) {
+			if (j->size == HDD_BACKUP_SAVE || j->size == HDD_BACKUP_ESTIMATE) {
 				snprintf(in, sizeof(in), "hdd0:%s", j->backup.name);
 				j->ret = unmountForRename(in);
 				if (j->ret < 0) break;
@@ -2323,7 +2323,9 @@ static int runPartitionJob(HddJob *j, int action, const char *path)
 {
 	char title[64];
 	j->size = action;
-	if (action == HDD_BACKUP_VERIFY)
+	if (action == HDD_BACKUP_ESTIMATE)
+		dashStrCopy(title, "Estimating backup size", sizeof(title));
+	else if (action == HDD_BACKUP_VERIFY)
 		dashStrCopy(title, "Verifying backup", sizeof(title));
 	else
 		snprintf(title, sizeof(title), "%s: %s", action == HDD_BACKUP_SAVE ? "Backing up" : "Restoring",
@@ -2334,9 +2336,11 @@ static int runPartitionJob(HddJob *j, int action, const char *path)
 		hddJobFree(j);
 		return 0;
 	}
-	dashLoadingPartitionBegin(title, path, action == HDD_BACKUP_SAVE);
+	/* A fast estimate can finish before the default delayed overlay opens. */
+	if (action != HDD_BACKUP_ESTIMATE)
+		dashLoadingPartitionBegin(title, path, action == HDD_BACKUP_SAVE);
 	int complete = dashWorkerAwait(id, title, 0);
-	dashLoadingEnd();
+	if (action != HDD_BACKUP_ESTIMATE) dashLoadingEnd();
 	if (!complete) j->abandoned = 1;
 	return complete;
 }
@@ -2369,9 +2373,6 @@ static void actBackup(HddPart *part)
 			dashModalMessage(DI_WARNING, title, "Choose a shorter, valid file name.", NULL);
 			return;
 		}
-		snprintf(size, sizeof(size), "%u MiB", (unsigned)part->raw_mb);
-		DashTableRow rows[] = {{"Partition", part->name}, {"Capacity", size}, {"Save to", path}};
-		if (!dashModalConfirmTable(title, rows, 3, "Back up", 0)) return;
 	} else if (!dashPickFileFiltered("Choose a PFS partition backup", "BIN", hddBackupDevice, path, sizeof(path))) return;
 
 	if (!dashWorkerAwaitAll("Preparing storage")) return;
@@ -2395,7 +2396,20 @@ static void actBackup(HddPart *part)
 		if (part->raw_mb >= 4096 && strncmp(path, "host", 4) && strncmp(path, "udpfs", 5) &&
 		    strncmp(path, "mmce", 4))
 			j->backup.large = hddBackupExfat(j->source_dir);
-		if (!runPartitionJob(j, HDD_BACKUP_SAVE, path)) return;
+		if (!runPartitionJob(j, HDD_BACKUP_ESTIMATE, path)) return;
+		if (j->ret >= 0) {
+			char used[32], estimate[32];
+			hddBackupFormatSize(size, sizeof(size), (uint64_t)j->backup.mib << 20);
+			hddBackupFormatSize(used, sizeof(used), j->backup.used);
+			hddBackupFormatSize(estimate, sizeof(estimate), j->backup.bytes);
+			DashTableRow rows[] = {{"Partition", j->backup.name}, {"Capacity", size},
+			                       {"Used space", used}, {"Est. backup size", estimate}, {"Save to", path}};
+			if (!dashModalConfirmTable(title, rows, 5, "Back up", 0)) {
+				hddJobFree(j);
+				return;
+			}
+			if (!runPartitionJob(j, HDD_BACKUP_SAVE, path)) return;
+		}
 	} else {
 		if (!runPartitionJob(j, HDD_BACKUP_VERIFY, path)) return;
 		if (j->ret >= 0) {
@@ -2427,7 +2441,8 @@ static void actBackup(HddPart *part)
 		    j->backup.cleanup < 0 ? "Transfer failed. Check for incomplete data." :
 		    "Check the storage devices and try again.", detail);
 	} else {
-		snprintf(detail, sizeof(detail), "%llu bytes", (unsigned long long)j->backup.bytes);
+		hddBackupFormatSize(size, sizeof(size), j->backup.bytes);
+		snprintf(detail, sizeof(detail), "Backup size: %s", size);
 		dashModalMessage(DI_CHECK, save ? "Partition backup complete" : "Partition restored",
 		                 save ? path : j->backup.name, detail);
 	}
