@@ -799,6 +799,9 @@ $(EE_ASM_DIR)dvrdrv_irx.s: $(DVRDRV_SOURCE) | $(EE_ASM_DIR)
 $(EE_ASM_DIR)dvrmisc_irx.s: $(DVRMISC_SOURCE) | $(EE_ASM_DIR)
 	$(BIN2S) $< $@ dvrmisc_irx
 
+$(EE_ASM_DIR)rmmanx_irx.s: $(PS2SDK)/iop/irx/rmmanx.irx | $(EE_ASM_DIR)
+	$(BIN2S) $< $@ rmmanx_irx
+
 $(EE_ASM_DIR)dvrfile_irx.s: $(DVRFILE_SOURCE) | $(EE_ASM_DIR)
 	$(BIN2S) $< $@ dvrfile_irx
 endif

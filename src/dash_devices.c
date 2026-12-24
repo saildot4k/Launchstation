@@ -681,6 +681,27 @@ static int startSync(const char *mount, const char *title)
 	return ok;
 }
 
+#ifdef UDPFS
+void dashDevicesUdpfsUnavailable(void)
+{
+	recordProbe("udpfs:", 0);
+	dashAppsRebuildView();
+}
+
+/* Resident modules can outlive the server. Probe the live root first, then
+ * use the browser's absent-device retry exactly once, after IO has drained. */
+int dashDevicesEnsureUdpfs(void)
+{
+	if (!dashWorkerAwaitAll("Finishing up"))
+		return -1;
+	if (storageState("udpfs:") != DASH_DEV_ABSENT && probeMount("udpfs:"))
+		return 1;
+	int ok = startSync("udpfs:", "Reconnecting to UDPFS");
+	dashAppsRebuildView();
+	return ok;
+}
+#endif
+
 int dashDevicesStart(const DashDevice *dev, DashProbeDone cb, void *user)
 {
 	char title[64];

@@ -15,6 +15,9 @@ static int rpt_count[2];
 
 void clearPadPressState(void)
 {
+#ifdef DVRP
+	psxRemoteClear();
+#endif
 	memset(old_pad_t, 0, sizeof(old_pad_t));
 	memset(new_pad_t, 0, sizeof(new_pad_t));
 	memset(paddata_t, 0, sizeof(paddata_t));
@@ -60,6 +63,9 @@ int readpad_noKBnoRepeat(void)
 	}                                       //ends for
 	new_pad = new_pad_t[0] | new_pad_t[1];  //This has only new button bits
 	paddata = paddata_t[0] | paddata_t[1];  //This has all pressed button bits
+#ifdef DVRP
+	if (psxRemoteMerge(&paddata, &new_pad, 0)) return 1;
+#endif
 	return (ret[0] | ret[1]);
 }
 //------------------------------
@@ -139,6 +145,9 @@ int readpad_no_KB(void)
 	}      //ends for
 	new_pad = new_pad_t[0] | new_pad_t[1];
 	paddata = paddata_t[0] | paddata_t[1];  //This has all pressed button bits
+#ifdef DVRP
+	if (psxRemoteMerge(&paddata, &new_pad, 1)) return 1;
+#endif
 	return (ret[0] | ret[1]);
 }
 //------------------------------
@@ -420,6 +429,9 @@ int setupPad(void)
 		if (state != PAD_STATE_DISCONN && state != PAD_STATE_STABLE && state != PAD_STATE_FINDCTP1)
 			return 0;
 	}  //ends for (port)
+#ifdef DVRP
+	psxRemoteStart();
+#endif
 	return 1;
 }
 //---------------------------------------------------------------------------

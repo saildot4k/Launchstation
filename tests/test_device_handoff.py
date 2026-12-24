@@ -23,6 +23,7 @@ code = r"""
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#define DVRP
 #define MAX_PATH 1025
 #define ELFLOAD_MAX_ARGC 15
 #define ELFLOAD_BASE_ARGC 3
@@ -35,9 +36,12 @@ static int loader_calls;
 static int isPcCardCfPath(const char *p) { return p && !strncmp(p,"cf",2); }
 static int shutdownPcCardCf(void) { return 0; }
 static int fileXioMount(const char *a,const char *b,int flags) {
- (void)a;(void)b;(void)flags;return 0;
+ (void)b;(void)flags;
+ assert(strncmp(a,"dvr_pfs",7));  /* DVRFILE owns these mounts. */
+ return 0;
 }
 static void unmountParty(int p) {(void)p;}
+#define unmountDVRPParty(p) assert(0)
 static int LaunchArgsPending(void) {return 0;}
 static int LaunchArgsCopyToArgv(char **args,int n) {(void)args;(void)n;return 0;}
 static void LaunchArgsClear(void) {}
@@ -48,6 +52,7 @@ static void RunEmbeddedLoader(int argc,char **argv) {
  snprintf(mode,sizeof(mode),"%s",argv[2]);
 }
 """
+code += function("int getDVRPPartyMountIndex(", (root / "src/filer_mount.c").read_text())
 for sig in ("static int parseUsbMassPathUnit(", "static int isHddPartyPath(",
             "static int isHddBrowserPath(", "static int isExplicitHddHandoffPath(",
             "static const char *normalizeExecArg0Path(", "static void RunLoaderElfInternal(",
@@ -55,7 +60,6 @@ for sig in ("static int parseUsbMassPathUnit(", "static int isHddPartyPath(",
     code += function(sig)
 browser = component_source('src/filer_browser.c')
 code += function("int filerFormatUsbPathForDisplay(", browser)
-code += "#define DVRP\n"
 code += function("void filerFormatBrowserPathForDisplay(", browser)
 native = (root / "src/dash_browser.c").read_text()
 start = native.index("\tfilerFormatBrowserPathForDisplay(", native.index("static void browserDrawBody("))
@@ -139,6 +143,18 @@ int main(void) {
  RunLoaderElf("pfs0:/APP.ELF","hdd1:+APPS","hdd1:/+APPS/APP.ELF",1,1);
  assert(!strcmp(target,"pfs0:/APP.ELF"));
  assert(!strcmp(child_arg0,"hdd1:+APPS:pfs:/APP.ELF") && !strcmp(mode,"-la=ARH"));
+ const char *volumes[]={"__xcontents","__xdata"};
+ for(int unit=0;unit<2;unit++)for(int reboot=0;reboot<2;reboot++) {
+  char party[32],path[MAX_PATH],live[MAX_PATH];
+  snprintf(party,sizeof(party),"dvr_hdd0:%s",volumes[unit]);
+  snprintf(path,sizeof(path),"dvr_hdd0:/%s/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",volumes[unit]);
+  snprintf(live,sizeof(live),"dvr_pfs%d:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",unit);
+  assert(getDVRPPartyMountIndex(party)==unit);
+  int calls=loader_calls;
+  RunLoaderElf(live,party,path,1,reboot);
+  assert(loader_calls==calls+1 && !strcmp(target,live) && !strcmp(child_arg0,path));
+  assert(!strcmp(mode,reboot?"-la=AR":"-la=A"));
+ }
  RunLoaderElf("usb0:/APP.KELF","","usb:/APP.KELF",2,0);
  assert(!strcmp(target,"usb0:/APP.KELF") && !strcmp(child_arg0,"mass0:/APP.KELF"));
  RunLoaderElfKeepIOPWithArgv0("usb1:/ember.elf","","usb1:/ember.elf",1);

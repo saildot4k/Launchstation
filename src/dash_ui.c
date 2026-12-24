@@ -1207,6 +1207,8 @@ void dashModalMessage(int icon, const char *title, const char *body, const char 
 static int loading_active;
 static char loading_title[64];
 static char loading_status[MAX_PATH + 16];
+static char loading_partition_path[MAX_PATH + 16];
+static int loading_partition_save;
 static char loading_copied[64];
 static char loading_transfer[3][96]; /* Average speed, ETA, total bytes. */
 static float loading_fraction;
@@ -1273,6 +1275,7 @@ static void loadingBegin(const char *title)
 	loading_cancel = LOADING_NO_ACTION;
 	dashStrCopy(loading_title, title, sizeof(loading_title));
 	loading_status[0] = '\0';
+	loading_partition_path[0] = '\0';
 	loading_copied[0] = '\0';
 	loading_transfer[0][0] = '\0';
 	loading_fraction = 0.0f;
@@ -1283,9 +1286,12 @@ static void loadingDraw(void)
 {
 	int file_progress = loading_copied[0] != '\0';
 	int transfer = loading_transfer[0][0] != '\0';
-	int show_destination = transfer && !file_progress;
+	int partition = loading_partition_path[0] != '\0';
+	int backup = partition && loading_partition_save;
+	int show_destination = partition || (transfer && !file_progress);
 	float w = show_destination ? 500.0f : 420.0f;
-	float h = 128.0f + (file_progress ? 26.0f : 0.0f) + (transfer ? 56.0f : 0.0f);
+	float h = 128.0f + (file_progress || partition ? 26.0f : 0.0f) + (transfer ? 56.0f : 0.0f);
+	if (backup) h += 26.0f;
 	if (loading_cancel)
 		h += file_progress || transfer ? 28.0f : 22.0f;
 	float x = (DASH_VW - w) * 0.5f, y = (DASH_VH - h) * 0.5f;
@@ -1308,13 +1314,28 @@ static void loadingDraw(void)
 	dashGfxBlend(DASH_BLEND_ADD);
 	dashDrawSpinner(x + 46, y + 50, 16, DASH_C_ACCENT);
 	dashGfxBlend(DASH_BLEND_NORMAL);
-	dashTextFit(x + 84, y + 26, w - 110, loading_title, DASH_FS_LABEL, DASH_C_TEXT);
+	if (partition)
+		dashTextScrollTimed(x + 84, y + 26, w - 110, loading_title, DASH_FS_LABEL, DASH_C_TEXT,
+		                   (Timer() - loading_started) / 1000.0f);
+	else
+		dashTextFit(x + 84, y + 26, w - 110, loading_title, DASH_FS_LABEL, DASH_C_TEXT);
 	if (show_destination)
-		dashTextScrollTimed(x + 84, y + 58, w - 110, loading_status, DASH_FS_SMALL, DASH_C_TEXT2,
+		dashTextScrollTimed(x + 84, y + 58, w - 110, partition ? loading_partition_path : loading_status,
+		                   DASH_FS_SMALL, DASH_C_TEXT2,
 		                   (Timer() - loading_started) / 1000.0f);
 	else
 		dashTextFit(x + 84, y + 58, w - 110, loading_status, DASH_FS_SMALL, DASH_C_TEXT2);
-	if (file_progress) {
+	if (partition) {
+		dashTextFit(x + 30, bytes_y, (w - 76) * 0.5f, backup ? "Processed" : loading_status,
+		            DASH_FS_SMALL, DASH_C_TEXT2);
+		if (loading_total > 0) {
+			char progress[48];
+			snprintf(progress, sizeof(progress), "%d / %d MiB", loading_done, loading_total);
+			dashTextRight(x + w - 30, bytes_y, progress, DASH_FS_SMALL, DASH_C_TEXT2);
+		}
+		if (backup)
+			dashTextFit(x + 30, bytes_y + 26, w - 60, loading_status, DASH_FS_SMALL, DASH_C_TEXT2);
+	} else if (file_progress) {
 		dashTextFit(x + 30, bytes_y, (w - 76) * 0.5f,
 		            loading_copied, DASH_FS_SMALL, DASH_C_TEXT2);
 		dashTextRight(x + w - 30, bytes_y, loading_transfer[2], DASH_FS_SMALL, DASH_C_TEXT2);
@@ -1339,6 +1360,15 @@ static void loadingDraw(void)
 	dashGfxSetPopup(0); /* Loading/progress can redraw itself during an RPC wait. */
 	dashGfxPresent();
 	loading_last_draw = Timer();
+}
+
+void dashLoadingPartitionBegin(const char *title, const char *path, int saving)
+{
+	loadingBegin(title);
+	loading_partition_save = saving;
+	snprintf(loading_partition_path, sizeof(loading_partition_path), "%s: %s",
+	         saving ? "Destination" : "Source", path);
+	loadingDraw();
 }
 
 void dashLoadingBegin(const char *title)
@@ -1379,6 +1409,8 @@ static void loadingProgress(const char *status, int done, int total)
 	 * Keep branded startup progress, but hide its driver stages and counts. */
 	if (status != NULL || quiet)
 		dashStrCopy(loading_status, quiet ? "" : status, sizeof(loading_status));
+	/* The FAT32 size check and the write pass each start at zero. */
+	if (loading_partition_path[0] && done < loading_done) loading_fraction = 0.0f;
 	loading_done = quiet ? 0 : done;
 	loading_total = quiet ? 0 : total;
 }
@@ -1576,6 +1608,7 @@ void DashStorageProgress(const char *status, int done, int total)
 void dashLoadingEnd(void)
 {
 	loading_active = 0;
+	loading_partition_path[0] = '\0';
 	loading_cancel = LOADING_NO_ACTION;
 	dashInputFlush();
 }

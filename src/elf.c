@@ -734,10 +734,6 @@ static void RunLoaderElfInternal(char *filename, char *party, const char *select
 	const char *handoff_path = NULL;
 	int argc;
 	int cleanup_hdd_launch;
-#ifdef DVRP
-	int dvr_pfs_ix = -1;
-	char dvr_pfs_name[10] = "dvr_pfs0:";
-#endif
 	/* Direct CF executable handoff needs a separate loader backend. */
 	if (isPcCardCfPath(filename) || isPcCardCfPath(selected_path)) return;
 	if (shutdownPcCardCf() < 0) return;
@@ -753,12 +749,9 @@ static void RunLoaderElfInternal(char *filename, char *party, const char *select
 	        (handoff_path != NULL) ? handoff_path : "",
 	        (party != NULL) ? party : "");
 	DPRINTF("RunLoaderElf: loader target='%s'\n", exec_target);
-#ifdef DVRP
-	dvr_pfs_ix = (party != NULL) ? getDVRPPartyMountIndex(party) : -1;
-	if (dvr_pfs_ix >= 0)
-		dvr_pfs_name[7] = '0' + dvr_pfs_ix;
-#endif
 
+	/* Only regular HDD partitions need a loader mount. DVRFILE already
+	 * exposes dvr_pfs0/1 and the controller ports are closed by now. */
 	if (isHddPartyPath(party) && (!strncmp(filename, "pfs0:", 5))) {
 		{
 			int mount_flags = (child_argv0_override != NULL) ? (FIO_MT_RDWR | WLE_PFS_WRITETHROUGH) : FIO_MT_RDONLY;
@@ -783,28 +776,6 @@ static void RunLoaderElfInternal(char *filename, char *party, const char *select
 			argv[1] = (char *)handoff_path;
 		else
 			argv[1] = bootpath;
-#ifdef DVRP
-	} else if (dvr_pfs_ix >= 0 && !strncmp(filename, dvr_pfs_name, 9)) {
-		if (0 > fileXioMount(dvr_pfs_name, party, FIO_MT_RDONLY)) {
-			//Some error occurred, it could be due to something else having used pfs0
-			unmountDVRPParty(dvr_pfs_ix);  //So we try unmounting pfs, to try again
-			if (0 > fileXioMount(dvr_pfs_name, party, FIO_MT_RDONLY))
-				return;  //If it still fails, we have to give up...
-		}
-
-		//If a path to a file on PFS is specified, change it to the standard format.
-		//dvr_hdd0:partition:pfs:path/to/file
-		if (strncmp(filename, dvr_pfs_name, 9) == 0) {
-			sprintf(bootpath, "%s:pfs:%s", party, &filename[9]);
-		} else {
-			sprintf(bootpath, "%s:%s", party, filename);
-		}
-		argv[0] = exec_target;
-		if ((handoff_path != NULL) && !strncmp(handoff_path, "dvr_hdd0:/", 10))
-			argv[1] = (char *)handoff_path;
-		else
-			argv[1] = bootpath;
-#endif
 	} else {
 		argv[0] = exec_target;
 		argv[1] = (char *)((handoff_path != NULL) ? handoff_path : filename);

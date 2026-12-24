@@ -28,6 +28,7 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "hdd_format.h"
+#include "hdd_backup.h"
 #include "hdd_install.h"
 #include "hdd_partition_dates.h"
 #include "hdd_system_passwords.h"

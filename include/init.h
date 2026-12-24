@@ -8,6 +8,9 @@ void setStartupDriverStatusQuiet(int quiet);
 void closeKeyboardIfOpened(void);
 
 void Reset(void);
+#ifdef DVRP
+int loadPsxRemoteModules(void);
+#endif
 /* Installer fault recovery: stop the old IOP first, rebuild clients only after
  * the worker has unwound its old RPC stack. Both run on the UI thread. */
 int resetInstallerIopTransport(void);
