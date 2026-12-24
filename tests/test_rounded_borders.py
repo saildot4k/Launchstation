@@ -327,7 +327,7 @@ int main(void) {
 '''
 cc = shutil.which("gcc") or shutil.which("clang")
 assert cc, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-rounded-borders-") as folder:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-rounded-borders-") as folder:
     path = Path(folder)
     (path / "test.c").write_text(code)
     subprocess.run([cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",

@@ -1,4 +1,4 @@
-# Current LAUNCHSTATION features and navigation
+# Current R3LaunchELF features and navigation
 
 This guide reflects the four visible tabs implemented in `src/dash_main.c` and the Home/Files integration on `master` after PRs #104 and #107.
 
@@ -16,7 +16,7 @@ pickers follows the Tools menu order.
 
 ## Upstream wLaunchELF_R3Z integration (October 15, 2026)
 
-Launchstation selectively incorporates [upstream PR #56](https://github.com/saildot4k/wLaunchELF_R3Z/pull/56) from the **ember-support** development branch. The classic L1 file-browser mode menu allows reverse filename/title/date sorting; memory-card save and PSU titles honor valid two-line `icon.sys` separation; the *Tuna Date action is grouped inside Folder dates and only appears for eligible selected real MC folders. Launchstation's dashboard Files tab already provides independent six-criterion reversible sorting. Existing MMCE, USB, networking, dashboard, and Ember launch paths were **not** replaced by upstream code.
+R3LaunchELF selectively incorporates [upstream PR #56](https://github.com/saildot4k/wLaunchELF_R3Z/pull/56) from the **ember-support** development branch. The classic L1 file-browser mode menu allows reverse filename/title/date sorting; memory-card save and PSU titles honor valid two-line `icon.sys` separation; the *Tuna Date action is grouped inside Folder dates and only appears for eligible selected real MC folders. R3LaunchELF's dashboard Files tab already provides independent six-criterion reversible sorting. Existing MMCE, USB, networking, dashboard, and Ember launch paths were **not** replaced by upstream code.
 
 ## Classic File Browser display modes
 
@@ -30,7 +30,7 @@ Default app scanning: `mc:/APPS`, `mc:/BOOT`, `mass:/APPS`, `mass:/BOOT`, each o
 
 The ripper looks up the disc ID in the PSBBN DP title catalog and suggests an editable game title or filename. If the lookup is unavailable, it uses the disc ID, or a generic disc name when the ID cannot be read.
 
-PS1 VCD and BIN/CUE destinations exclude physical and virtual memory cards. VCD rips go to the selected device's root `POPS` folder, which Launchstation creates if needed. For an internal APA HDD, choose an existing `hdd0:/__.POPS/` or numbered partition such as `hdd0:/__.POPS2/`.
+PS1 VCD and BIN/CUE destinations exclude physical and virtual memory cards. VCD rips go to the selected device's root `POPS` folder, which R3LaunchELF creates if needed. For an internal APA HDD, choose an existing `hdd0:/__.POPS/` or numbered partition such as `hdd0:/__.POPS2/`.
 
 Choose **exFAT HDD** to rip a VCD to `ata0:/POPS/`. To play these VCDs in POPStarter, download `usbd.irx` and `usbhdfsd.irx` and copy both files to `mc0:/POPSTARTER/` or `mc1:/POPSTARTER/`. [ATA Assault releases](https://github.com/saildot4k/ATA-Assault/releases)
 
@@ -47,7 +47,7 @@ For storage, do not equate `Not checked` with physically absent. Lazy drivers st
 - For Ember on USB, the launcher rebuilds the storage IOP without resident PADMAN and confirms game identity after USB mount-number reassignment before final keep-IOP launch.
 - Normal generic ELF reset preferences do not govern Neutrino or Ember's dedicated handoff.
 
-These external programs, user BIOS and commercial games are not bundled. See the [full web documentation](https://nathanneurotic.github.io/Launchstation/) for per-core setup and troubleshooting.
+These external programs, user BIOS and commercial games are not bundled. See the [full web documentation](https://saildot4k.github.io/R3LaunchELF/) for per-core setup and troubleshooting.
 
 ## Save imports and PS1 cards
 
@@ -81,4 +81,4 @@ files include a header in addition to their 128 KiB card payload; VMP signatures
 and GME directory tables are updated on writes. PS2 MCD, MC2, VMC and other
 raw suffixes work with or without per-page ECC, which is regenerated on writes.
 Physical card export includes active saves; VMC export preserves the complete image.
-See the [save tools guide](https://nathanneurotic.github.io/Launchstation/saves.html).
+See the [save tools guide](https://saildot4k.github.io/R3LaunchELF/saves.html).

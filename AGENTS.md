@@ -1,4 +1,4 @@
-# Launchstation development instructions
+# R3LaunchELF development instructions
 
 ## Adding fonts
 

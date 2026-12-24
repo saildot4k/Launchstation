@@ -45,7 +45,7 @@ static int allocations,screen_inits,dma_inits,released,display_buffers,mode_swit
 static int no_context,bad_dma,queued,finished,flipped,sprites,clear_calls,fonts,init_complete;
 static int width=640,height=448,mode=1;
 static u8 bytes[64];
-static const char *expected_id="LAUNCHSTATI";
+static const char *expected_id="R3LAUNCHELF";
 static int expected_frames=2;
 static GSGLOBAL *gsKit_init_global(void) {allocations++;return no_context?NULL:&screen;}
 static void gsKit_deinit_global(GSGLOBAL *gs) {assert(gs==&screen);released++;}
@@ -103,7 +103,7 @@ code += r'''
 static void reset(void) {
  allocations=screen_inits=dma_inits=released=display_buffers=mode_switches=0;
  no_context=bad_dma=queued=finished=flipped=sprites=clear_calls=fonts=init_complete=0;
- expected_id="LAUNCHSTATI";expected_frames=2;setupGS();
+ expected_id="R3LAUNCHELF";expected_frames=2;setupGS();
 }
 int main(void) {
  int heights[]={448,512,480,576,480};
@@ -124,7 +124,7 @@ int main(void) {
  no_context=1;displayRetroGemGameID("TEST",2);assert(allocations==1&&!released&&!queued);
  reset();bad_dma=1;displayRetroGemGameID("TEST",2);assert(allocations==1&&released==1&&!screen_inits&&!queued);
  reset();gsGlobal=NULL;displayStartupGameID();assert(!queued);
- puts("PASS: first-frame Launchstation barcode, exact ID/checksum/pixels, two-frame duration, existing video context and launch handoff cleanup");
+ puts("PASS: first-frame R3LaunchELF barcode, exact ID/checksum/pixels, two-frame duration, existing video context and launch handoff cleanup");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='startup-gameid-') as directory:

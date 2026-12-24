@@ -1,5 +1,5 @@
 //--------------------------------------------------------------
-// Native staged self-update for Launchstation.
+// Native staged self-update for R3LaunchELF.
 //--------------------------------------------------------------
 #include "launchelf.h"
 #include "https_client.h"

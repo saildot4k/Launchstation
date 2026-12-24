@@ -15,7 +15,7 @@ cc = os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang")
 if not cc:
     raise SystemExit("A host C compiler is required")
 source = root / "iop/oldlibs/ps2ftpd/src"
-with tempfile.TemporaryDirectory(prefix="launchstation-ftp-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-ftp-") as tmp:
     # A 64-bit host can inline arithmetic that requires missing helpers on IOP.
     # Compile the production formatter for a freestanding 32-bit target too.
     target = subprocess.check_output([cc, "-dumpmachine"], text=True).strip()

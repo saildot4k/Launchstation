@@ -118,7 +118,7 @@ Build the standalone hardware test with:
 ps2build build -c bench/vu/ps2.yaml -o build-vu-probe
 ```
 
-Run `build-vu-probe/bin/launchstation-vu-probe.elf` through your usual ELF loader
+Run `build-vu-probe/bin/r3launchelf-vu-probe.elf` through your usual ELF loader
 and capture stdout with ps2link or serial. It compares VU0 against the scalar
 reference over 120 camera positions and 165 towers, reports both kernel timings,
 then checks actual VU1 output for 1-, 32-, and 65-quad submissions, including

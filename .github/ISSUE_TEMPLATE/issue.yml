@@ -1,5 +1,5 @@
-name: Launchstation issue report
-description: Report a problem with Launchstation
+name: R3LaunchELF issue report
+description: Report a problem with R3LaunchELF
 title: "[ISSUE]: "
 labels: [bug]
 body:
@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         ### __Disclaimer:__
-        Issue reports must be for Launchstation builds from this repository. Issues with other Launchstation variants belong to their respective projects.
+        Issue reports must be for R3LaunchELF builds from this repository. Issues with other R3LaunchELF variants belong to their respective projects.
         Issue reports for consoles with installed and enabled modchip are considered as incomplete reports (we won't ignore you, but confirmation that the issue can be reproduced on a virgin console will be appreciated).
         ## Before posting the issue confirm that you meet the below requirements.
 
@@ -17,8 +17,8 @@ body:
       label: Checks
       description: "Check before posting"
       options:
-        - label: I have checked existing [__Issue reports__](https://github.com/NathanNeurotic/Launchstation/issues) for duplicates and found none
-        - label: I downloaded Launchstation from this repository's [releases](https://github.com/NathanNeurotic/Launchstation/releases)
+        - label: I have checked existing [__Issue reports__](https://github.com/saildot4k/R3LaunchELF/issues) for duplicates and found none
+        - label: I downloaded R3LaunchELF from this repository's [releases](https://github.com/saildot4k/R3LaunchELF/releases)
 
   - type: markdown
     attributes:
@@ -38,7 +38,7 @@ body:
   - type: input
     id: oplver
     attributes:
-      label: "Launchstation commit code"
+      label: "R3LaunchELF commit code"
       description: "you can see it on (Filebrowser > MISC > Debug Info)"
       placeholder: "eg: commit 0a70367"
     validations:

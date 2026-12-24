@@ -222,7 +222,7 @@ int main(void) {
 '''
 compiler = shutil.which("gcc") or shutil.which("clang")
 assert compiler, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-mc1-mx4sio-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-mc1-mx4sio-") as tmp:
     source = Path(tmp) / "handoff.c"
     executable = Path(tmp) / "handoff"
     source.write_text(code)

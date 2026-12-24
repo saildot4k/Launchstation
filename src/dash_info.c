@@ -200,12 +200,12 @@ void dashShowAbout(void)
 	sheetAdd(&s, SL_TEXT, "and others in the PS2Dev community");
 	sheetAdd(&s, SL_HEAD, "Releases");
 	sheetAdd(&s, SL_TEXT, "github.com/saildot4k/wLaunchELF_R3Z/releases");
-	sheetAdd(&s, SL_TEXT, "github.com/saildot4k/Launchstation/releases");
+	sheetAdd(&s, SL_TEXT, "github.com/saildot4k/R3LaunchELF/releases");
 	sheetAdd(&s, SL_GAP, NULL);
 	sheetAdd(&s, SL_MUTED, "Ancestral project: LaunchELF v3.41 by Mirakichi");
 	sheetAdd(&s, SL_MUTED, "Dashboard text: Roboto (Apache License 2.0)");
 	sheetAdd(&s, SL_MUTED, "Emotion Engine Regular/Bold: Pixel Sagas");
-	sheetShow(DI_INFO, "Launchstation", ULE_VERDATE, &s);
+	sheetShow(DI_INFO, "R3LaunchELF", ULE_VERDATE, &s);
 }
 
 /* Console region from the rom0:ROMVER region letter (5th character). */
@@ -293,10 +293,10 @@ void dashShowBuildInfo(void)
 #endif
 #endif
 	sheetAdd(&s, SL_GAP, NULL);
-	sheetAdd(&s, SL_MUTED, "github.com/saildot4k/Launchstation/releases");
+	sheetAdd(&s, SL_MUTED, "github.com/saildot4k/R3LaunchELF/releases");
 	{
 		char sub[64];
-		snprintf(sub, sizeof(sub), "Launchstation %.7s %s", GIT_HASH, ULE_VERDATE);
+		snprintf(sub, sizeof(sub), "R3LaunchELF %.7s %s", GIT_HASH, ULE_VERDATE);
 		sheetShow(DI_CHIP, "Build information", sub, &s);
 	}
 }
@@ -379,7 +379,7 @@ void dashShowSystemInfo(void)
 	         (ctx->default_osdsys_path2 && strchr(ctx->default_osdsys_path2, '/')) ? strchr(ctx->default_osdsys_path2, '/') + 1 : "?");
 	if (job.rom_version < 0x230 && job.rom_version > 0x130)
 		sheetAdd(&s, SL_TEXT, "Specific KELF: B%cEXEC-SYSTEM/osd%03x.elf", ctx->rough_region, (job.rom_version + 10) & ~0x0F);
-	sheetAdd(&s, SL_HEAD, "Launchstation");
+	sheetAdd(&s, SL_HEAD, "R3LaunchELF");
 	sheetAdd(&s, SL_TEXT, "Started from: %s", ctx->boot_path ? ctx->boot_path : "");
 	sheetAdd(&s, SL_TEXT, "Folder: %s", LaunchElfDir);
 	sheetAdd(&s, SL_TEXT, "Configuration: %s", LoadedConfigPath[0] ? LoadedConfigPath : "defaults (not loaded from a file)");

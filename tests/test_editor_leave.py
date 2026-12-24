@@ -99,7 +99,7 @@ int main(void) {
     puts("PASS: editor exit Save/Discard/Cancel/Back, failed saves, clean documents and multiple unsaved documents");
 }
 '''
-with tempfile.TemporaryDirectory(prefix="launchstation-editor-leave-") as folder:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-editor-leave-") as folder:
     path = Path(folder)
     (path / "test.c").write_text(code)
     cc = shutil.which("gcc") or shutil.which("clang")

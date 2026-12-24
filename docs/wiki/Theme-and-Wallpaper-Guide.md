@@ -1,18 +1,18 @@
-# Launchstation theme wallpapers: sizing and examples
+# R3LaunchELF theme wallpapers: sizing and examples
 
-A **4:3** image is the correct canvas for a Launchstation static wallpaper.
+A **4:3** image is the correct canvas for a R3LaunchELF static wallpaper.
 Use **640 × 480 PNG** to preserve detail, or **320 × 240 PNG** for lower
 memory use. Both dimensions are exactly 4:3; smaller sources are not
 upscaled during decoding.
 
-![320 × 240 wallpaper example](https://nathanneurotic.github.io/Launchstation/assets/wallpaper-example.png)
+![320 × 240 wallpaper example](https://saildot4k.github.io/R3LaunchELF/assets/wallpaper-example.png)
 
 **Files you can examine and copy:**
-[Example PNG](https://raw.githubusercontent.com/NathanNeurotic/Launchstation/master/docs/theme-example/background.png) ·
-[Matching `theme.cfg`](https://github.com/NathanNeurotic/Launchstation/blob/master/docs/theme-example/theme.cfg) ·
-[Full example folder](https://github.com/NathanNeurotic/Launchstation/tree/master/docs/theme-example)
+[Example PNG](https://raw.githubusercontent.com/saildot4k/R3LaunchELF/master/docs/theme-example/background.png) ·
+[Matching `theme.cfg`](https://github.com/saildot4k/R3LaunchELF/blob/master/docs/theme-example/theme.cfg) ·
+[Full example folder](https://github.com/saildot4k/R3LaunchELF/tree/master/docs/theme-example)
 
-## What Launchstation actually draws
+## What R3LaunchELF actually draws
 
 - **Aspect ratio:** the renderer takes the centered **4:3** region of
   the wallpaper and scales it to fill the console display.
@@ -36,7 +36,7 @@ coordinate size will not produce an uncropped 4:3 wallpaper.
 Wallpaper image... > select the PNG > save changes.
 
 **Shareable theme folder:** Copy both `theme.cfg` and `background.png`
-from the example to `THEMES/WallpaperExample/` alongside the Launchstation
+from the example to `THEMES/WallpaperExample/` alongside the R3LaunchELF
 ELF (or into the dashboard configuration directory's `THEMES/`).
 Open Settings > Appearance > Theme files & resets >
 Load theme from folder... > choose that folder > save changes.
@@ -54,5 +54,5 @@ The **`background` / `image`** settings are for the static background.
 The separate **`wallpaper = focused`** setting overlays the selected
 application's cover artwork, if enabled, and isn't required for a static PNG.
 
-Full reference: [Dashboard themes](https://github.com/NathanNeurotic/Launchstation/blob/master/docs/themes.md) ·
-[Online theme guide](https://nathanneurotic.github.io/Launchstation/themes.html).
+Full reference: [Dashboard themes](https://github.com/saildot4k/R3LaunchELF/blob/master/docs/themes.md) ·
+[Online theme guide](https://saildot4k.github.io/R3LaunchELF/themes.html).

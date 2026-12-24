@@ -374,7 +374,7 @@ clean-ci-variants:
 rebuild: clean all
 
 info2:
-	$(info -------- Launchstation --------)
+	$(info -------- R3LaunchELF --------)
 	$(info EE_BIN = $(EE_BIN))
 	$(info EE_BIN_PKD = $(EE_BIN_PKD))
 	$(info EE_OBJS = $(EE_OBJS))

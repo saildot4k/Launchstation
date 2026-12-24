@@ -1,4 +1,4 @@
-"""Execute Launchstation's generic-USB-root selection against mocked mount timing.
+"""Execute R3LaunchELF's generic-USB-root selection against mocked mount timing.
 
 The fast path must avoid duplicate synchronous root stat probes only when
 both mounts were just verified; late, absent, and stale media still rescan.
@@ -98,7 +98,7 @@ int main(void) {
 '''
 compiler=shutil.which("gcc") or shutil.which("clang")
 assert compiler,"Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-usb-browse-cache-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-usb-browse-cache-") as tmp:
     p=Path(tmp)/"test.c"
     exe=Path(tmp)/"test"
     p.write_text(program)

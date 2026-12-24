@@ -1,4 +1,4 @@
-# Launchstation dashboard
+# R3LaunchELF dashboard
 
 The dashboard is the only shell of this build; the classic launch-key
 menu and the classic screens are gone. Underneath it still uses the proven
@@ -54,15 +54,15 @@ Also in the File Browser menu, as in the classic browser:
   folders and executables sort A-Z by filename.
   Other sorted modes offer ascending or descending order, with folders first.
 * *Bookmarks...*: the PathPad. Jump to a bookmarked folder, bookmark the
-  current one or remove one (saved in LAUNCHSTATION.CNF; *Lock shortcuts & bookmarks*
+  current one or remove one (saved in R3LAUNCHELF.CNF; *Lock shortcuts & bookmarks*
   under Settings > Launching locks them).
-* *Go to Launchstation's folder*, *Invert selection*.
+* *Go to R3LaunchELF's folder*, *Invert selection*.
 * *Use as launch arguments* on a text file: its lines become the
   arguments of the application you start next from the browser.
 * The header shows the free space of memory cards and HDD partitions.
 
 In file pickers (Settings, launch keys) R3 chooses the highlighted file as
-a `uLE:/` path, relative to Launchstation's own folder, like the classic R3;
+a `uLE:/` path, relative to R3LaunchELF's own folder, like the classic R3;
 elsewhere R3 opens that folder.
 
 In the file/folder naming keyboard, use the D-pad to select keys and tilt the
@@ -136,7 +136,7 @@ and **Launch key** pickers under **Settings > Launching** list those commands
 in menu order in the `TOOLS/` folder.
 
 **Tools > System > Check for updates** sits directly below **About
-Launchstation** in builds with native HTTPS support.
+R3LaunchELF** in builds with native HTTPS support.
 
 | Tab | Contents |
 | --- | --- |
@@ -164,7 +164,7 @@ dashboard draws into the same image being scanned by the TV. The earlier
 header-selector smoothing removed a high-frequency highlight animation but
 did not fix that scanout race.
 
-Launchstation now enables **gsKit double buffering when the dashboard starts**,
+R3LaunchELF now enables **gsKit double buffering when the dashboard starts**,
 without altering the classic GS initialization routine. It renders the next
 complete frame into the hidden buffer and flips buffers at VBLANK. It retains
 GS screen offsets and refreshes the texture manager after the framebuffer
@@ -182,7 +182,7 @@ that every source of interlaced display shimmer has been eliminated.
 
 ## Intermittent USB stalls (standard build)
 
-Launchstation limits USB-startup media discovery to four spaced scans, accepting
+R3LaunchELF limits USB-startup media discovery to four spaced scans, accepting
 late first and second drives without probing an absent port twenty times.
 The checks use synchronous IOP filesystem RPC: a single stalled request
 cannot be interrupted by the retry timer, so this is containment, **not a
@@ -289,9 +289,9 @@ Square resets individual appearance options to their preset defaults.
 Previewed changes share the existing Save/Discard session, including themes
 and network addresses. Unchanged sessions and changes returned to their
 original values do not prompt. Triangle's Changes menu is global to Settings;
-it is not buried in a configuration group. LAUNCHSTATION.CNF and IPCONFIG.DAT keep
+it is not buried in a configuration group. R3LAUNCHELF.CNF and IPCONFIG.DAT keep
 their existing save targets; System's alternate save action writes only
-LAUNCHSTATION.CNF. Theme export writes a separate theme folder immediately.
+R3LAUNCHELF.CNF. Theme export writes a separate theme folder immediately.
 
 An earlier failed automatic/bookmark save is reported separately as *save
 failed*, with an explicit *Retry failed saves* action. It does not turn an
@@ -354,7 +354,7 @@ controller. Themes can be saved to and loaded from
 
 Only the configured folders are scanned (Settings > Home & applications >
 Application library > Application folders). The defaults are `mc:/APPS/`,
-`mc:/BOOT/`, `mass:/APPS/`, and `mass:/BOOT/`; Launchstation does not
+`mc:/BOOT/`, `mass:/APPS/`, and `mass:/BOOT/`; R3LaunchELF does not
 silently scan every folder on every device. Each configured folder is searched
 one sub-folder deep (`APPS/<folder>/*.ELF`). The settings screen shows the
 active list and lets the user add or remove exact scan roots.
@@ -419,7 +419,7 @@ running is looked up later, when that device is opened.
 ## Files written by the dashboard
 
 Dashboard configuration uses one folder chosen at startup: `CNF_Path` when
-set, otherwise the folder containing the loaded `LAUNCHSTATION.CNF`.
+set, otherwise the folder containing the loaded `R3LAUNCHELF.CNF`.
 `DASHBOARD.CNF`, `DASHAPPS.CNF` (favorites, pins, recents), `DASHLIB.CNF`
 (library cache) and per-game Neutrino profiles all use that folder.
 
@@ -429,13 +429,13 @@ when `DASHBOARD.CNF` is absent. If no main configuration was loaded, use
 the startup configuration directory already selected by the R3Z boot code.
 Existing files are not migrated, and writes to an unavailable/read-only
 folder are not silently redirected elsewhere. The existing startup search locations are used for
-`LAUNCHSTATION.CNF` and `IPCONFIG.DAT`. To reuse an older `LAUNCHELF.CNF`,
-rename or copy it to `LAUNCHSTATION.CNF`; the old filename is not searched.
+`R3LAUNCHELF.CNF` and `IPCONFIG.DAT`. To reuse an older `LAUNCHELF.CNF`,
+rename or copy it to `R3LAUNCHELF.CNF`; the old filename is not searched.
 The active theme is part of DASHBOARD.CNF (`Theme_*` keys); saved themes
 go to `THEMES/<name>/theme.cfg`, only when you choose
 *Export theme to folder* — in the ELF's own folder when writable, else the
 dashboard folder (see [themes.md](themes.md#theme-folders-user-created-themes)).
-LAUNCHSTATION.CNF itself is never modified behind your
+R3LAUNCHELF.CNF itself is never modified behind your
 back.
 
 ## Interface sounds
@@ -488,7 +488,7 @@ mono format/version 1 with a valid SPU2 pitch. Use loop-enabled encoding
 for continuous music.
 
 The file is read from the actual boot folder, not the folder of an imported
-LAUNCHSTATION.CNF. If no boot folder is known, the existing Launchstation folder
+R3LAUNCHELF.CNF. If no boot folder is known, the existing R3LaunchELF folder
 is the fallback. Disc boots preserve the disc folder for sidecar reads
 while keeping the writable memory-card configuration fallback.
 
@@ -620,7 +620,7 @@ paths become `massN:/...`. ATA (`ata0:/`, `ata1:/`) and MX4SIO (`mx4sio:/`)
 keep their selected device paths. There is no configurable handoff namespace.
 
 The old `Modern_Device_Handoff` key is ignored when loading an existing
-`LAUNCHSTATION.CNF` and is omitted on save. Ember, POPStarter and Neutrino retain
+`R3LAUNCHELF.CNF` and is omitted on save. Ember, POPStarter and Neutrino retain
 their loader-specific arguments. The IOP reset option remains independent.
 
 ### Video mode preview and browser navigation

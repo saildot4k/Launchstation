@@ -1,4 +1,4 @@
-// Validate and extract files from a verified Launchstation app PSU.
+// Validate and extract files from a verified R3LaunchELF app PSU.
 #include "launchelf.h"
 #include "self_update.h"
 

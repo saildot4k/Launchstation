@@ -227,7 +227,7 @@ def model_vu0(camera, tower):
     return memory[2]
 
 
-with tempfile.TemporaryDirectory(prefix='launchstation-vu-') as temp:
+with tempfile.TemporaryDirectory(prefix='r3launchelf-vu-') as temp:
     temp=Path(temp);libpath=temp/'vu.so'
     subprocess.run([os.environ.get('CC','cc'),'-shared','-fPIC','-std=c11','-Wall','-Wextra','-Werror',
                     '-I',str(root/'include'),str(root/'src/dash_vu_math.c'),str(root/'src/dash_vu1.c'),'-lm','-o',str(libpath)],check=True)

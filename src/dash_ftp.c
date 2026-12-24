@@ -45,7 +45,7 @@ static void ftpFrame(const LsFtpStatus *status, int stopping)
 		dashTextFit(x + 24, y + 228, w - 48, line, DASH_FS_SMALL, DASH_C_TEXT2);
 	}
 	dashTextFit(x + 24, y + 258, w - 48,
-				stopping ? "Closing files and connections..." : "Stop FTP to return to Launchstation.",
+				stopping ? "Closing files and connections..." : "Stop FTP to return to R3LaunchELF.",
 				DASH_FS_SMALL, DASH_C_TEXT3);
 	if (!stopping)
 		dashModalHintRow(x + 24, y + h - 42, 0, NULL, dashBackIcon(), "Cancel");

@@ -587,7 +587,7 @@ static int downloadFile(HddInstall *in, const char *url, const char *name,
 }
 static int request(HddInstall *in, const char *path, HttpsResponse *response)
 {
-    const char headers[] = "User-Agent: Launchstation-PS2\r\nAccept: application/vnd.github+json\r\n";
+    const char headers[] = "User-Agent: R3LaunchELF-PS2\r\nAccept: application/vnd.github+json\r\n";
     int ret;
     memset(response, 0, sizeof(*response));
     hddInstallLog("GET https://api.github.com%s", path);
@@ -1526,13 +1526,13 @@ failed:
     return ret;
 }
 
-#define PSBBN_VERSION_PATH "pfs0:/p2lboot/launchstation-version.txt"
+#define PSBBN_VERSION_PATH "pfs0:/p2lboot/r3launchelf-version.txt"
 #define HOSD_VERSION_PATH "pfs0:/osdmenu/version.txt"
 #define MBR_VERSION_PATH "pfs0:/osdmenu/mbr-version.txt"
 #define UPDATE_OWNER HDD_INSTALL_UPDATE_STAGE "/OWNER.TXT"
 #define UPDATE_INDEX HDD_INSTALL_UPDATE_STAGE "/EXT2.IDX"
 #define HOSD_ELF_PATH "pfs0:/osdmenu/hosdmenu.elf"
-static const char updateOwner[] = "Launchstation PSBBN DP Update v1\n";
+static const char updateOwner[] = "R3LaunchELF PSBBN DP Update v1\n";
 
 static int readSmallFile(const char *path, char *text, unsigned capacity)
 {

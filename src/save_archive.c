@@ -427,7 +427,7 @@ int saveArchiveStream(const SaveArchive *s, int format, const SaveArchiveStreamI
 		psuHeader(header + 512, &s->folder, ".", 0); psuHeader(header + 1024, &s->folder, "..", 0);
 		header_size = 1536;
 	} else {
-		memcpy(header, "\0VSP", 4); memcpy(header + 8, "Launchstation PSV", 17);
+		memcpy(header, "\0VSP", 4); memcpy(header + 8, "R3LaunchELF PSV", sizeof("R3LaunchELF PSV") - 1);
 		put32(header + 56, s->ps1 ? 20 : 44); put32(header + 60, s->ps1 ? 1 : 2);
 		put32(header + 64, payload);
 		if (s->ps1) {

@@ -1,4 +1,4 @@
-"""Build the four installable Launchstation app archives.
+"""Build the four installable R3LaunchELF app archives.
 
 PSU records/padding follow RiptOPL's package_release_app.py and PSUManager:
 512-byte root/dot/dotdot/file records, with file payloads padded to 1024 bytes.
@@ -14,13 +14,13 @@ import struct
 import zipfile
 
 ENTRY = struct.Struct("<HHI8sII8sI28s448s")
-VARIANTS = (("APP_LAUNCHSTATION", "LAUNCHSTATION.ELF", "Launchstation"),
-            ("APP_LAUNCHSTATION-DS", "LAUNCHSTATION-DS.ELF", "Launchstation (DualShock)"))
+VARIANTS = (("APP_R3LAUNCHELF", "R3LAUNCHELF.ELF", "R3LaunchELF"),
+            ("APP_R3LAUNCHELF-DS", "R3LAUNCHELF-DS.ELF", "R3LaunchELF (DualShock)"))
 
 ASSET_ROOT = Path(__file__).resolve().parents[1] / "res"
 # SAS encodes both release folder names to this raw PS2 calendar value.
 # test_update_sas_timestamps.py checks it against the production C encoder.
-SAS_FOLDER_TIMESTAMP = datetime.datetime(2098, 12, 31, 18, 0, 27)
+SAS_FOLDER_TIMESTAMP = datetime.datetime(2098, 12, 31, 14, 30, 58)
 
 
 def bundled_sidecars():
@@ -117,7 +117,7 @@ def package(standard, dualshock, output, revision, epoch, upgrade_output=None):
                f"Version={revision[:8]}\nPackage=1.0\nRelease=Preview\n"
                "Developer=github.com/saildot4k\nGenre=Homebrew\n"
                "Description=PlayStation 2 file manager, launcher and device toolkit.\n"
-               "PlayersText=1\nSource=github.com/saildot4k/Launchstation\n").encode()
+               "PlayersText=1\nSource=github.com/saildot4k/R3LaunchELF\n").encode()
         required = {elf_name: elf, "title.cfg": cfg}
         if upgrade_output is not None:
             # Older clients accept these two files and preserve installed assets.

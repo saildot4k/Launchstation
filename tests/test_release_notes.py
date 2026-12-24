@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("release_notes", root / "scripts/release_notes.py")
 notes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(notes)
-repo = "NathanNeurotic/Launchstation"
+repo = "saildot4k/R3LaunchELF"
 revision, previous = "a" * 40, "b" * 40
 log = (
     revision + "\0Merge pull request #184 from owner/branch\n\nfix(boot): hide startup driver status\n\x1e\n"

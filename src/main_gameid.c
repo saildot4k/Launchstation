@@ -101,7 +101,7 @@ void displayStartupGameID(void)
 {
 	/* setupGS already selected the configured video mode and initialized GIF.
 	 * Send our own ID before fonts, pads or dashboard resources are loaded. */
-	displayRetroGemGameIDOnScreen(gsGlobal, "LAUNCHSTATI", 2);
+	displayRetroGemGameIDOnScreen(gsGlobal, "R3LAUNCHELF", 2);
 }
 
 void displayRetroGemGameID(const char *gameID, int frames)

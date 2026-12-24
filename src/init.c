@@ -1919,7 +1919,7 @@ int prepareEmberUsbHandoffIop(const char *ember_path, const char *game_image,
 
 	/* Mirror launcHER's BDM/FATFS-first stack, without PADMAN.
 	 * Keep the already verified multi-USB startup initialization order
-	 * elsewhere in Launchstation unchanged. */
+	 * elsewhere in R3LaunchELF unchanged. */
 	if (!emberStartIrx("IOMANX", iomanx_irx, size_iomanx_irx) ||
 	    !emberStartIrx("FILEXIO", filexio_irx, size_filexio_irx) ||
 	    !emberStartSio2man() ||

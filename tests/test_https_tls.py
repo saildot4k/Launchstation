@@ -14,7 +14,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "src/https_client.c").read_text()
-bundle = (root / "res/LAUNCHSTATION-CA.PEM").read_text()
+bundle = (root / "res/R3LAUNCHELF-CA.PEM").read_text()
 certificates = re.findall(r"-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----", bundle)
 fingerprints = {
     hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest()
@@ -95,7 +95,7 @@ static void mbedtls_strerror(int code,char *out,size_t cap) {
 }
 static unsigned read_offset;
 static int genOpen(const char *path,int mode) {
-    assert(!strcmp(path,"LAUNCHSTATION-CA.PEM") && mode==FIO_O_RDONLY);
+    assert(!strcmp(path,"R3LAUNCHELF-CA.PEM") && mode==FIO_O_RDONLY);
     file_reads++;read_offset=0;
     return file_unavailable?-1:3;
 }
@@ -181,7 +181,7 @@ program += source[source.index('static HttpsStatusCallback https_status_callback
                   source.index('mbedtls_ms_time_t mbedtls_ms_time(')]
 program += function("static void set_error(")
 embedded = source[source.index("static const unsigned char embedded_ca[]"):source.index("unsigned char *httpsLoadCaBundle(")]
-pem = (root / "res/LAUNCHSTATION-CA.PEM").read_bytes()
+pem = (root / "res/R3LAUNCHELF-CA.PEM").read_bytes()
 embedded = re.sub(r'^#embed .*$', lambda _: ",".join(map(str, pem + b"\0")), embedded, flags=re.M)
 program += embedded + function("unsigned char *httpsLoadCaBundle(")
 program += function("static void tls_free(")
@@ -199,7 +199,7 @@ static void reset(int result,uint32_t flags) {
 static void expect_failure(uint32_t flags,const char *detail) {
     HttpsTls tls;char error[256];
     reset(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,flags);
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
     assert(required_mode==1 && hostname_set==1 && verifies && frees==1);
     assert(strstr(error,detail)&&!httpsFailureRetryable());
 }
@@ -210,7 +210,7 @@ static void observe_status(const char *text,void *arg) {
 int main(void) {
     HttpsTls tls;char error[256];
     reset(0,0);httpsSetStatusCallback(observe_status,&status_updates);
-    assert(!tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error)));
+    assert(!tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error)));
     assert(required_mode==1 && hostname_set==1 && verifies==1 && !frees && status_updates==3);
     httpsSetStatusCallback(NULL,NULL);httpsStatus("ignored");assert(status_updates==3);
     tls_free(&tls);
@@ -219,24 +219,24 @@ int main(void) {
     const unsigned char snapshot[]={'R','A','M'};
     reset(0,0);expected_ca="RAM";file_unavailable=1;
     httpsSetCaBundle(snapshot,sizeof(snapshot));
-    assert(!tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error)));
+    assert(!tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error)));
     assert(!file_reads && required_mode==1 && hostname_set==1 && verifies==1);
     tls_free(&tls);assert(!memcmp(snapshot,"RAM",sizeof(snapshot)));
     reset(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,MBEDTLS_X509_BADCERT_NOT_TRUSTED);
     expected_ca="RAM";file_unavailable=1;
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
     assert(!file_reads && required_mode==1 && verifies && frees==1 && strstr(error,"not trusted"));
     reset(0,0);expected_ca="RAM";file_unavailable=1;parse_result=-1;
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
     assert(!file_reads && !connects && frees==1 && strstr(error,"parse HTTPS CA"));
     httpsSetCaBundle(NULL,0);
     reset(0,0);file_unavailable=1;
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
     assert(file_reads==1 && !connects && frees==1 && strstr(error,"read HTTPS CA"));
     reset(0,0);
-    assert(!tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error)));
+    assert(!tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error)));
     assert(file_reads==1 && required_mode==1 && verifies==1);tls_free(&tls);
-    expect_failure(MBEDTLS_X509_BADCERT_NOT_TRUSTED,"LAUNCHSTATION-CA.PEM");
+    expect_failure(MBEDTLS_X509_BADCERT_NOT_TRUSTED,"R3LAUNCHELF-CA.PEM");
     expect_failure(MBEDTLS_X509_BADCERT_EXPIRED,"verify the PS2 date and time");
     expect_failure(MBEDTLS_X509_BADCERT_FUTURE,"verify the PS2 date and time");
     expect_failure(MBEDTLS_X509_BADCERT_CN_MISMATCH,"hostname check failed for api.github.com");
@@ -248,19 +248,19 @@ int main(void) {
     expect_failure((uint32_t)-1,"TLS certificate verification failed");
     expect_failure(0,"TLS certificate verification failed");
     reset(-1234,(uint32_t)-1);
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
     assert(strstr(error,"TLS handshake") && !strstr(error,"PS2 date") && !verifies && frees==1);
     reset(0,MBEDTLS_X509_BADCERT_NOT_TRUSTED);
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
-    assert(strstr(error,"api.github.com") && strstr(error,"LAUNCHSTATION-CA.PEM") && frees==1);
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
+    assert(strstr(error,"api.github.com") && strstr(error,"R3LAUNCHELF-CA.PEM") && frees==1);
     reset(0,0);want_once=1;
-    assert(!tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error)));
+    assert(!tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error)));
     assert(handshakes==2 && waits==1 && !frees);
     reset(0,0);want_once=timeout=1;
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
     assert(strstr(error,"handshake timed out") && frees==1 && httpsFailureRetryable());
     reset(0,0);parse_result=-1;
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
     assert(strstr(error,"parse HTTPS CA") && !connects && !handshakes && frees==1);
     reset(0,0);expected_ca=(const char *)embedded_ca;file_unavailable=1;
     assert(!tls_open(&tls,"api.github.com","",error,sizeof(error)));
@@ -269,17 +269,17 @@ int main(void) {
     assert(tls_open(&tls,"api.github.com",NULL,error,sizeof(error))<0);
     assert(strstr(error,"CA bundle is required") && !connects && frees==1);
     reset(0,0);connect_failure=1;
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0&&httpsFailureRetryable());
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0&&httpsFailureRetryable());
     assert(strstr(error,"TCP connection")&&disconnects==1&&frees==1);
     reset(MBEDTLS_ERR_SSL_CONN_EOF,0);
-    assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0&&httpsFailureRetryable());
+    assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0&&httpsFailureRetryable());
     /* Repeated fatal sessions release TCP and every TLS context before retry. */
     for(int i=0;i<100;i++) {
         reset(-29056,(uint32_t)-1);
-        assert(tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error))<0);
+        assert(tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
         assert(disconnects==1 && frees==1 && tls.sock==-1);
         reset(0,0);
-        assert(!tls_open(&tls,"api.github.com","LAUNCHSTATION-CA.PEM",error,sizeof(error)));
+        assert(!tls_open(&tls,"api.github.com","R3LAUNCHELF-CA.PEM",error,sizeof(error)));
         tls_free(&tls);
         assert(disconnects==1 && frees==1 && tls.sock==-1);
     }
@@ -290,7 +290,7 @@ int main(void) {
 
 compiler = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 assert compiler, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-tls-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-tls-") as tmp:
     src, binary = Path(tmp) / "tls.c", Path(tmp) / "tls"
     src.write_text(program)
     for flags in ([], ["-DMBEDTLS_X509_REMOVE_INFO"]):

@@ -100,7 +100,7 @@ int main(int argc,char **argv) {
     for index, (folder, name, title) in enumerate(p.VARIANTS):
         archive = (tmp / "out" / (folder + ".psu")).read_bytes()
         # A PSU restore takes the app folder's dates from its directory records.
-        sas_date = struct.pack("<BBBBBBH", 0, 27, 0, 18, 31, 12, 2098)
+        sas_date = struct.pack("<BBBBBBH", 0, 58, 30, 14, 31, 12, 2098)
         for directory_offset in (0, 512, 1024):
             directory = p.ENTRY.unpack_from(archive, directory_offset)
             assert directory[3] == directory[6] == sas_date
@@ -118,7 +118,10 @@ int main(int argc,char **argv) {
             }
             assert z.read(folder + "/BGM.ADP") == (root / "res/music.sad").read_bytes()
             assert z.read(folder + "/" + name) == elf
-            assert ("boot=" + name + "\n").encode() in z.read(folder + "/title.cfg")
+            cfg = z.read(folder + "/title.cfg").decode().splitlines()
+            assert "boot=" + name in cfg
+            assert "Title=" + title in cfg
+            assert "Source=github.com/saildot4k/R3LaunchELF" in cfg
             zipped_members = {key.split("/", 1)[1]: z.read(key) for key in z.namelist()}
         packaged_folder, packaged_members = p.inspect_psu(archive)
         assert packaged_folder == folder
@@ -127,6 +130,10 @@ int main(int argc,char **argv) {
         for asset in ("icon.sys", "list.icn", "copy.icn", "del.icn"):
             assert packaged_members[asset] == (assets / asset).read_bytes()
         assert len(packaged_members["icon.sys"]) == 964
+        icon_sys = packaged_members["icon.sys"]
+        line_break = int.from_bytes(icon_sys[6:8], "little")
+        first_line = icon_sys[192:192 + line_break].decode("shift_jis")
+        assert first_line == "Ｒ３ＬａｕｎｃｈＥＬＦ"
         for icon in (b"list.icn\0", b"copy.icn\0", b"del.icn\0"):
             assert icon in packaged_members["icon.sys"]
         script = packaged_members["APPINFO.PBT"].decode()
@@ -170,7 +177,7 @@ int main(int argc,char **argv) {
         old_members = {
             name: packaged_members[name],
             "title.cfg": packaged_members["title.cfg"],
-            "WLE-UPDATE-CA.PEM": (root / "res/LAUNCHSTATION-CA.PEM").read_bytes(),
+            "WLE-UPDATE-CA.PEM": (root / "res/R3LAUNCHELF-CA.PEM").read_bytes(),
             "BGM.ADP": packaged_members["BGM.ADP"],
         }
         old_archive = p.make_psu(folder, old_members, bytes(8))
@@ -242,7 +249,7 @@ int main(int argc,char **argv) {
                 stage.unlink()
             else:
                 assert got == expected and not stage.exists()
-        check_sidecar(archive, "LAUNCHSTATION-CA.PEM", -1)
+        check_sidecar(archive, "R3LAUNCHELF-CA.PEM", -1)
         check_sidecar(archive, "BGM.ADP", (root / "res/music.sad").read_bytes())
         check_sidecar(old_archive, "WLE-UPDATE-CA.PEM", -1)
         check_sidecar(previous_archive, "WLE-UPDATE-CA.PEM", -1)
@@ -250,7 +257,7 @@ int main(int argc,char **argv) {
         for asset in ("icon.sys", "list.icn", "copy.icn", "del.icn", "APPINFO.PBT"):
             check_sidecar(archive, asset, packaged_members[asset])
             check_sidecar(old_archive, asset, 0)
-        check_sidecar(archive, "LAUNCHSTATION.CNF", -1)
+        check_sidecar(archive, "R3LAUNCHELF.CNF", -1)
         def check_appinfo(data, boot_leaf, folder_leaf, expected, fault=None):
             path, stage = tmp / "appinfo.psu", tmp / "appinfo.stage"
             path.write_bytes(data); stage.unlink(missing_ok=True)
@@ -302,7 +309,7 @@ int main(int argc,char **argv) {
             check(candidate)
             check_sidecar(candidate, "BGM.ADP", -1)
         for bad_name in ("../list.icn", "mc0:copy.icn", "icons/list.icn", "icons\\del.icn",
-                         "LAUNCHSTATION.CNF", "BGM.adp"):
+                         "R3LAUNCHELF.CNF", "BGM.adp"):
             # The producer rejects path separators, so alter a valid record directly.
             corrupt = bytearray(p.make_psu(folder, {"list.icn": b"x", name: bytes(elf), "title.cfg": cfg}, bytes(8)))
             corrupt[1600:2048] = bad_name.encode().ljust(448, b"\0")
@@ -317,7 +324,7 @@ int main(int argc,char **argv) {
         check_sidecar(archive, "title.cfg", -1)
         check_sidecar(old_archive[:-1], "BGM.ADP", -1)
         # A local CA override must never be an update asset.
-        check(p.make_psu(folder, {**packaged_members, "LAUNCHSTATION-CA.PEM": b"x"}, bytes(8)))
+        check(p.make_psu(folder, {**packaged_members, "R3LAUNCHELF-CA.PEM": b"x"}, bytes(8)))
         invalid_bgm = dict(packaged_members)
         invalid_bgm["BGM.ADP"] = b"X" * 32
         check_sidecar(p.make_psu(folder, invalid_bgm, bytes(8)), "BGM.ADP", -1)

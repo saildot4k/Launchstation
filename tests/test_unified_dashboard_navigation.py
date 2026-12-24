@@ -236,7 +236,7 @@ int main(void) {
         "File Browser", "Text Editor", "Start disc", "CDVD Ripper", "USB unit diagnostics",
         "HDD Manager", "Memory card exploit installer", "HDD exploit installer",
         "PS2 system browser", "OSDSYS", "FTP Server", "System information",
-        "Build information", "Font viewer", "About Launchstation", "Check for updates",
+        "Build information", "Font viewer", "About R3LaunchELF", "Check for updates",
         "Reboot IOP", "Power off"
     };
     unsigned length=sizeof(expected)/sizeof(expected[0]);
@@ -276,13 +276,13 @@ int main(void) {
     assert(DashRunToolPath(DASH_TOOLS_DIR "HDD Manager") && native_called==5);
     assert(DashRunScreenCommand(DASH_TOOLS_DIR "About uLE") && native_called==10);
     assert(DashRunScreenCommand(DASH_TOOLS_DIR "Localized About"));
-    assert(!DashRunScreenCommand("usb0:/About Launchstation"));
+    assert(!DashRunScreenCommand("usb0:/About R3LaunchELF"));
     puts("PASS: unified tabs and ordered TOOLS commands in launch-target pickers");
 }
 '''
 compiler=shutil.which("gcc") or shutil.which("clang")
 assert compiler, "Host compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-unified-nav-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-unified-nav-") as tmp:
     source=Path(tmp)/"nav.c";exe=Path(tmp)/"nav"
     source.write_text(code)
     subprocess.run([compiler,"-std=c11","-Wall","-Wextra","-Werror",

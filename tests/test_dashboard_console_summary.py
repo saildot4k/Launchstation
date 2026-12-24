@@ -95,7 +95,7 @@ int main(void) {
     puts("PASS: startup-only hardware identity reads, cached Home subtitle, real regions, compact ROM/DVD versions and missing-data handling");
 }
 '''
-with tempfile.TemporaryDirectory(prefix="launchstation-console-summary-") as folder:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-console-summary-") as folder:
     path = Path(folder)
     (path / "test.c").write_text(code)
     cc = shutil.which("gcc") or shutil.which("clang")

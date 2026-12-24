@@ -156,7 +156,7 @@ int main(void) {
 '''
 compiler = shutil.which("gcc") or shutil.which("clang")
 assert compiler, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-mmce-mx4sio-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-mmce-mx4sio-") as tmp:
     source = Path(tmp) / "handoff.c"
     source.write_text(code)
     for exfat in (False, True):

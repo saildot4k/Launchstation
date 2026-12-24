@@ -166,7 +166,7 @@ int main(void) {
 compiler = shutil.which('gcc') or shutil.which('clang')
 if not compiler:
     raise SystemExit('Host gcc or clang required')
-with tempfile.TemporaryDirectory(prefix='launchstation-detail-') as tmp:
+with tempfile.TemporaryDirectory(prefix='r3launchelf-detail-') as tmp:
     source = Path(tmp) / 'detail.c'
     exe = Path(tmp) / 'detail'
     source.write_text(code)

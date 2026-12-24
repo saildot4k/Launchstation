@@ -124,46 +124,46 @@ static void check(const char *path,const char *name,const char *expected,int por
 }
 int main(void) {
     sceMcStDateTime captured;
-    check("mc0:/APP_LAUNCHSTATION/","APP_LAUNCHSTATION","APP_LAUNCHSTATION",0);
-    check("mc1:/APP_LAUNCHSTATION-DS","APP_LAUNCHSTATION-DS","APP_LAUNCHSTATION-DS",1);
+    check("mc0:/APP_R3LAUNCHELF/","APP_R3LAUNCHELF","APP_R3LAUNCHELF",0);
+    check("mc1:/APP_R3LAUNCHELF-DS","APP_R3LAUNCHELF-DS","APP_R3LAUNCHELF-DS",1);
     check("mc0:/BOOT/","BOOT","BOOT",0);
-    check("hdd0:/__common/APP_LAUNCHSTATION/","APP_LAUNCHSTATION","pfs3:/APP_LAUNCHSTATION",-1);
-    check("hdd0:/__common/APPS/APP_LAUNCHSTATION/","APP_LAUNCHSTATION","pfs3:/APPS/APP_LAUNCHSTATION",-1);
-    const char *skip[]={"mc0:/","mc1:/","hdd0:/__common/","hdd0:/__common2/APP_LAUNCHSTATION/",
-        "hdd0:/games/APP_LAUNCHSTATION/","hdd1:/__common/APP_LAUNCHSTATION/",
-        "pfs0:/APP_LAUNCHSTATION/","usb0:/APP_LAUNCHSTATION/","ata0:/APP_LAUNCHSTATION/",
-        "mmce0:/APP_LAUNCHSTATION/","mc0:/APPS/APP_LAUNCHSTATION/",
+    check("hdd0:/__common/APP_R3LAUNCHELF/","APP_R3LAUNCHELF","pfs3:/APP_R3LAUNCHELF",-1);
+    check("hdd0:/__common/APPS/APP_R3LAUNCHELF/","APP_R3LAUNCHELF","pfs3:/APPS/APP_R3LAUNCHELF",-1);
+    const char *skip[]={"mc0:/","mc1:/","hdd0:/__common/","hdd0:/__common2/APP_R3LAUNCHELF/",
+        "hdd0:/games/APP_R3LAUNCHELF/","hdd1:/__common/APP_R3LAUNCHELF/",
+        "pfs0:/APP_R3LAUNCHELF/","usb0:/APP_R3LAUNCHELF/","ata0:/APP_R3LAUNCHELF/",
+        "mmce0:/APP_R3LAUNCHELF/","mc0:/APPS/APP_R3LAUNCHELF/",
         "mc0:/BAEXEC-12345/","mc1:/FUNTUNA/","mc0:/./","mc0:/../",NULL};
     for(int i=0;skip[i];i++) {
-        reset("APP_LAUNCHSTATION");
+        reset("APP_R3LAUNCHELF");
         assert(filerCaptureSasTimestamp(skip[i],&captured)==0 && !fixes && !reads);
         assert(filerRestoreSasTimestamp(skip[i],&date)<0 && !writes);
     }
-    reset("APP_LAUNCHSTATION");date.Year=2026;
-    assert(filerCaptureSasTimestamp("mc0:/APP_LAUNCHSTATION/",&captured)==0 && !writes);
-    reset("APP_LAUNCHSTATION");date.Sec^=1;
-    assert(filerCaptureSasTimestamp("mc0:/APP_LAUNCHSTATION/",&captured)==0);
-    reset("APP_LAUNCHSTATION");fix_error=1;
-    assert(filerCaptureSasTimestamp("mc0:/APP_LAUNCHSTATION/",&captured)==-ENODEV && !reads);
-    reset("APP_LAUNCHSTATION");read_error=-EIO;
-    assert(filerCaptureSasTimestamp("mc0:/APP_LAUNCHSTATION/",&captured)==-EIO);
-    reset("APP_LAUNCHSTATION");not_directory=1;
-    assert(filerCaptureSasTimestamp("mc0:/APP_LAUNCHSTATION/",&captured)==-ENOTDIR);
-    reset("APP_LAUNCHSTATION");write_error=-EACCES;
-    assert(filerRestoreSasTimestamp("mc0:/APP_LAUNCHSTATION/",&date)==-EACCES);
-    reset("APP_LAUNCHSTATION");write_error=-EIO;
-    assert(filerRestoreSasTimestamp("hdd0:/__common/APP_LAUNCHSTATION/",&date)==-EIO);
-    reset("APP_LAUNCHSTATION");ready_error=1;
-    assert(filerRestoreSasTimestamp("hdd0:/__common/APP_LAUNCHSTATION/",&date)<0 && !writes);
-    reset("APP_LAUNCHSTATION");mount_error=-ENODEV;
-    assert(filerRestoreSasTimestamp("hdd0:/__common/APP_LAUNCHSTATION/",&date)==-ENODEV && !writes);
+    reset("APP_R3LAUNCHELF");date.Year=2026;
+    assert(filerCaptureSasTimestamp("mc0:/APP_R3LAUNCHELF/",&captured)==0 && !writes);
+    reset("APP_R3LAUNCHELF");date.Sec^=1;
+    assert(filerCaptureSasTimestamp("mc0:/APP_R3LAUNCHELF/",&captured)==0);
+    reset("APP_R3LAUNCHELF");fix_error=1;
+    assert(filerCaptureSasTimestamp("mc0:/APP_R3LAUNCHELF/",&captured)==-ENODEV && !reads);
+    reset("APP_R3LAUNCHELF");read_error=-EIO;
+    assert(filerCaptureSasTimestamp("mc0:/APP_R3LAUNCHELF/",&captured)==-EIO);
+    reset("APP_R3LAUNCHELF");not_directory=1;
+    assert(filerCaptureSasTimestamp("mc0:/APP_R3LAUNCHELF/",&captured)==-ENOTDIR);
+    reset("APP_R3LAUNCHELF");write_error=-EACCES;
+    assert(filerRestoreSasTimestamp("mc0:/APP_R3LAUNCHELF/",&date)==-EACCES);
+    reset("APP_R3LAUNCHELF");write_error=-EIO;
+    assert(filerRestoreSasTimestamp("hdd0:/__common/APP_R3LAUNCHELF/",&date)==-EIO);
+    reset("APP_R3LAUNCHELF");ready_error=1;
+    assert(filerRestoreSasTimestamp("hdd0:/__common/APP_R3LAUNCHELF/",&date)<0 && !writes);
+    reset("APP_R3LAUNCHELF");mount_error=-ENODEV;
+    assert(filerRestoreSasTimestamp("hdd0:/__common/APP_R3LAUNCHELF/",&date)==-ENODEV && !writes);
     assert(filerCaptureSasTimestamp(NULL,&captured)==0);
-    assert(filerCaptureSasTimestamp("mc0:/APP_LAUNCHSTATION/",NULL)==-EINVAL);
+    assert(filerCaptureSasTimestamp("mc0:/APP_R3LAUNCHELF/",NULL)==-EINVAL);
 '''
 # Independent fixed-point reference dates pin the encoding used for existing
 # SAS installations, including category boundaries across December/January.
-for folder, category, payload in [('APP_LAUNCHSTATION', 0, 'LAUNCHSTATION'),
-                                  ('APP_LAUNCHSTATION-DS', 0, 'LAUNCHSTATIONDS'),
+for folder, category, payload in [('APP_R3LAUNCHELF', 0, 'R3LAUNCHELF'),
+                                  ('APP_R3LAUNCHELF-DS', 0, 'R3LAUNCHELFDS'),
                                   ('BOOT', 10, 'BOOT'), ('APPS', 1, 'APPS'),
                                   ('NEUTRINO', 8, 'NEUTRINO')]:
     alphabet = ' 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_-'
@@ -185,7 +185,7 @@ for folder, _, _ in packages.VARIANTS:
 program += '    puts("PASS: shared SAS encoding, release PSU folder dates, MC0/MC1 and HDD snapshots/writers, exclusions, ordinary dates and native failures");\n}\n'
 compiler = shutil.which('gcc') or shutil.which('clang')
 assert compiler, 'Host C compiler required'
-with tempfile.TemporaryDirectory(prefix='launchstation-update-sas-') as tmp:
+with tempfile.TemporaryDirectory(prefix='r3launchelf-update-sas-') as tmp:
     path, exe = Path(tmp)/'test.c', Path(tmp)/'test'
     path.write_text(program)
     for flags in ([], ['-DDS34']):

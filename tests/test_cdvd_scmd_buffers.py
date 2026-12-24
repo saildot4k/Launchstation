@@ -1,6 +1,6 @@
 """Check CDVD reply buffer sizes, including the model query before the first frame.
 
-Adapted from Launchstation upstream fd25ff85.
+Adapted from R3LaunchELF upstream fd25ff85.
 """
 from pathlib import Path
 import re

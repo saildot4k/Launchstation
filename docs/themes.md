@@ -144,7 +144,7 @@ when this happened.
 
 **Use a 4:3 canvas.** Use a **640 × 480 PNG** for detailed wallpaper;
 a **320 × 240 PNG** remains a smaller, lower-memory option and is used by the
-starter example. Launchstation preserves aspect ratio and center-crops wider
+starter example. R3LaunchELF preserves aspect ratio and center-crops wider
 or taller inputs before filling the screen. The decoder now keeps wallpapers
 inside a **640 × 512** box, so a 4:3 source can retain **640 × 480** pixels.
 It never enlarges a smaller source during decoding. The 640 × 448 logical UI
@@ -170,8 +170,8 @@ console's 4:3 screen.
   also crops at the sides. Avoid those ratios when designing from scratch.
 
 **Use the example:** Copy both files from `docs/theme-example/` to a single
-folder under `THEMES/` alongside the Launchstation ELF, such as
-`mass:/APPS/Launchstation/THEMES/WallpaperExample/`. Then choose
+folder under `THEMES/` alongside the R3LaunchELF ELF, such as
+`mass:/APPS/R3LaunchELF/THEMES/WallpaperExample/`. Then choose
 **Settings > Appearance > Theme files & resets > Load theme from folder...**
 and select that folder. Save the Settings changes to keep the theme. Or
 choose **Settings > Appearance > Customize theme > Background > Wallpaper
@@ -186,7 +186,7 @@ The sample uses `wallpaper = off` so its static background stays visible.
 
 * **Roboto** (default): the bundled smooth proportional font, in three
   pre-rasterised sizes (see [dashboard.md](dashboard.md#typography)).
-* **System**: Launchstation's own 8x16 font, smoothed. It follows a custom
+* **System**: R3LaunchELF's own 8x16 font, smoothed. It follows a custom
   `.fnt` chosen under Appearance > Customize theme > Text and draws the Latin-1
   characters used by the language files, and at the dashboard's body size
   it maps almost 1:1 to screen pixels, which is crisp on a CRT.
@@ -267,7 +267,7 @@ order) are used.
     app.png            optional default application icon (app_icon =)
 ```
 
-`<dashboard folder>` is where DASHBOARD.CNF lives: next to LAUNCHSTATION.CNF
+`<dashboard folder>` is where DASHBOARD.CNF lives: next to R3LAUNCHELF.CNF
 when it was loaded from a writable device, otherwise `mc0:/SYS-CONF/`.
 The easiest start is *Export theme to folder...*, which writes a complete
 `theme.cfg` for the current theme; copy that folder to a PC, edit it, copy
@@ -275,7 +275,7 @@ it back.
 
 Theme folders are looked up in two places, in this order:
 
-1. `THEMES/` in the ELF's own folder (the folder Launchstation was launched
+1. `THEMES/` in the ELF's own folder (the folder R3LaunchELF was launched
    from), so themes on a USB stick, memory card or HDD partition work
    wherever the ELF goes, with no device handling.
 2. `THEMES/` in the dashboard folder described above.
@@ -393,7 +393,7 @@ Edits are written about a second after the last button press (and always
 before an application starts or a classic screen opens), so adjusting a
 color does not write the memory card on every step. Older dashboard
 versions ignore these keys; a DASHBOARD.CNF without them loads PS2 Towers.
-LAUNCHSTATION.CNF is never touched.
+R3LAUNCHELF.CNF is never touched.
 
 The optional PSBBN layers in `<dashboard folder>/THEME/` (`background.png`,
 `stars1.png`, `stars2.png`) are still used by the *Crystal* background.

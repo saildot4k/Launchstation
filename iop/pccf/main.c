@@ -84,7 +84,7 @@ int _start(int argc, char **argv)
     memset(&sema,0,sizeof(sema)); sema.initial=1; sema.max=1;
     io_lock=CreateSema(&sema);
     if (io_lock<0) return MODULE_NO_RESIDENT_END;
-    /* Launchstation shares the PC CARD bus with DEV9. Never reclaim a
+    /* R3LaunchELF shares the PC CARD bus with DEV9. Never reclaim a
        powered controller here: pccf_hw_start rejects a busy host without
        writing its registers. EE ownership checks are an additional gate. */
     rc=pccf_hw_start(&ata);

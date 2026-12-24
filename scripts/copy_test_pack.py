@@ -13,7 +13,7 @@ CASES = {
 
 
 def payload(name, size):
-    return hashlib.shake_256(('Launchstation copy fixture v1:' + name).encode('ascii')).digest(size)
+    return hashlib.shake_256(('R3LaunchELF copy fixture v1:' + name).encode('ascii')).digest(size)
 
 
 def manifest():
@@ -21,7 +21,7 @@ def manifest():
                    for name, size in CASES.items())
 
 
-INSTRUCTIONS = """Launchstation copy test - scratch files only
+INSTRUCTIONS = """R3LaunchELF copy test - scratch files only
 
 1. Extract LS-COPY-TEST. Use the same source files on UDPFS and USB.
 2. Copy LS-COPY-TEST into a scratch directory on mc0. Keep real saves separate.

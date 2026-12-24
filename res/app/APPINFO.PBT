@@ -7,13 +7,13 @@
 #
 # Some devices are case sensitive! Make sure your case matches!
 #
-# Source: github.com/saildot4k/launchstation
-SET "TITLE" "Launchstation"
+# Source: github.com/saildot4k/R3LaunchELF
+SET "TITLE" "R3LaunchELF"
 SET "VERSION" "@VERSION@"
 SET "AUTHOR" "nathanneurotic/saildot4k"
 SET "DESC" "PlayStation 2 file manager, launcher and device toolkit."
-SET "ELF" "LAUNCHSTATION.ELF"
-SET "SAS" "APP_LAUNCHSTATION"
+SET "ELF" "R3LAUNCHELF.ELF"
+SET "SAS" "APP_R3LAUNCHELF"
 # Comment out 1 of the 2 lines below. If app is in non-mc:/$SAS$ comment out the second, if in non-mc:/APPS/$SAS$ comment out the first
 # For non-mc:/$SAS$, also uncomment the first line.
 # SET "SAS_NON_MC" "$SAS$"

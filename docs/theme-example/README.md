@@ -1,4 +1,4 @@
-# Example 4:3 Launchstation wallpaper theme
+# Example 4:3 R3LaunchELF wallpaper theme
 
 This folder contains a real, loadable wallpaper example:
 
@@ -10,10 +10,10 @@ This folder contains a real, loadable wallpaper example:
 ## Load on PS2
 
 1. Copy **both files** into the same folder under `THEMES/` in the
-   Launchstation ELF folder (for example
-   `mass:/APPS/Launchstation/THEMES/WallpaperExample/`), or under the
+   R3LaunchELF ELF folder (for example
+   `mass:/APPS/R3LaunchELF/THEMES/WallpaperExample/`), or under the
    dashboard configuration folder's `THEMES/`.
-2. Launchstation: **Settings > Appearance > Theme files & resets >
+2. R3LaunchELF: **Settings > Appearance > Theme files & resets >
    Load theme from folder...**. Choose `WallpaperExample`.
 3. Preview, then save the Settings changes. No other files are required.
 
@@ -38,4 +38,4 @@ To use only your own wallpaper without a theme folder, choose
   cover art over it; the bundled example leaves that feature off.
 
 See [Dashboard themes](../themes.md) and the
-[website's theme guide](https://nathanneurotic.github.io/Launchstation/themes.html).
+[website's theme guide](https://saildot4k.github.io/R3LaunchELF/themes.html).

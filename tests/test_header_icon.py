@@ -219,7 +219,7 @@ assert "initClipboardIcons(mem);" in function(icons, "void dashIconsInit(")
 assert "dashHeaderIcon(" in function(ui, "void dashDrawHeader(")
 compiler = shutil.which("gcc") or shutil.which("clang")
 assert compiler, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-header-icon-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-header-icon-") as tmp:
     source = Path(tmp) / "header_icon.c"
     binary = Path(tmp) / "header_icon"
     source.write_text(code)

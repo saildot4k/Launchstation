@@ -160,7 +160,7 @@ int main(void) {
 '''
 cc=shutil.which("gcc") or shutil.which("clang")
 assert cc,"Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-files-tab-") as temp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-files-tab-") as temp:
     source=Path(temp)/"browser.c"
     binary=Path(temp)/"browser"
     source.write_text(code)

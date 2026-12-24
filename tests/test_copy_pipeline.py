@@ -239,7 +239,7 @@ static int mc_result;
 static int mcSetFileInfo(int port,int slot,const char *from,const sceMcTblGetDir *info,int flags){
  if(flags!=0x10){mc_attr_calls++;mc_last_port=port;mc_last_flags=flags;mc_last_info=*info;
   mc_normal_files+=info->AttrFile==MC_ATTR_norm_file;mc_normal_folders+=info->AttrFile==MC_ATTR_norm_folder;}
- (void)slot;if(flags==MC_SFI && strstr(from,"/APP_LAUNCHSTATION")) {
+ (void)slot;if(flags==MC_SFI && strstr(from,"/APP_R3LAUNCHELF")) {
   assert(info->_Create.Year==2025 && info->_Modify.Year==2025);
   assert(info->AttrFile==MC_ATTR_norm_file || info->AttrFile==MC_ATTR_norm_folder);psu_metadata++;
  }
@@ -368,8 +368,8 @@ static void psuFile(int fd,const char *name,int size) {
 }
 static void makePsu(const char *path) {
  int fd=open(path,O_WRONLY|O_CREAT|O_TRUNC,0600);assert(fd>=0);
- psuHeader(fd,"APP_LAUNCHSTATION",5,1);psuHeader(fd,".",0,1);psuHeader(fd,"..",0,1);
- psuFile(fd,"LAUNCHSTATION.ELF",1443120);psuFile(fd,"icon.sys",257);psuFile(fd,"EMPTY",0);assert(!close(fd));
+ psuHeader(fd,"APP_R3LAUNCHELF",5,1);psuHeader(fd,".",0,1);psuHeader(fd,"..",0,1);
+ psuFile(fd,"R3LAUNCHELF.ELF",1443120);psuFile(fd,"icon.sys",257);psuFile(fd,"EMPTY",0);assert(!close(fd));
 }
 static int matchesPsu(const char *path,int size) {
  unsigned char bytes[4096];int fd=open(path,O_RDONLY),done=0,n;
@@ -582,7 +582,7 @@ int main(void){
  char bounded[17];memset(bounded,'x',sizeof(bounded));filerCopyDiagFormat(bounded,16,-1);assert(!bounded[15]&&bounded[16]=='x');
 
  /* Reproduce the reported MC stat response: it classified the new archive's
-  * LAUNCHSTATION.ELF as a directory (-21). R3Z writes PSU entries directly
+  * R3LAUNCHELF.ELF as a directory (-21). R3Z writes PSU entries directly
   * after creating/recreating the restore folder, without querying that stat.
   * Include the original 1,443,120-byte size, padding, empty files and both slots. */
  makePsu("udpfs:/SAVE.PSU");
@@ -591,7 +591,7 @@ int main(void){
   char dest[12];snprintf(dest,sizeof(dest),"mc%d:/",port);
   if(attempt) {
    unsigned char icon[257]={0};memcpy(icon,"PS2D",4);memcpy(icon+0xc0,"Existing save",14);
-   snprintf(target,sizeof(target),"%sAPP_LAUNCHSTATION/icon.sys",dest);put(target,icon,sizeof(icon));
+   snprintf(target,sizeof(target),"%sAPP_R3LAUNCHELF/icon.sys",dest);put(target,icon,sizeof(icon));
    small_read_cap=7; /* A short header read used to hide a valid existing title. */
   }
   message[0]=0;pasteClipboard(message,dest);
@@ -603,50 +603,50 @@ int main(void){
    assert(strstr(overwrite_prompt,"Existing save") && !strstr(overwrite_prompt,"Undefined_Not_a_gamesave"));
    assert(strstr(overwrite_prompt,"Do_you_wish_to_overwrite_it?") && !strstr(overwrite_prompt,"overwrite_it ?"));
   }
-  snprintf(target,sizeof(target),"%sAPP_LAUNCHSTATION/LAUNCHSTATION.ELF",dest);assert(matchesPsu(target,1443120));
-  snprintf(target,sizeof(target),"%sAPP_LAUNCHSTATION/icon.sys",dest);assert(matches(target,input,257));
-  snprintf(target,sizeof(target),"%sAPP_LAUNCHSTATION/EMPTY",dest);assert(matches(target,input,0));
+  snprintf(target,sizeof(target),"%sAPP_R3LAUNCHELF/R3LAUNCHELF.ELF",dest);assert(matchesPsu(target,1443120));
+  snprintf(target,sizeof(target),"%sAPP_R3LAUNCHELF/icon.sys",dest);assert(matches(target,input,257));
+  snprintf(target,sizeof(target),"%sAPP_R3LAUNCHELF/EMPTY",dest);assert(matches(target,input,0));
  }
  /* Keep ordinary-copy directory protections; the exception is PSU restore. */
  /* PSU creation uses the same per-payload count as PSU restoration. */
  mkdir("usb0:/PSU-CREATE",0700);reset();PasteMode=PM_PSU_BACKUP;
- strcpy(clipPath,"mc0:/");strcpy(clipFiles[0].name,"APP_LAUNCHSTATION");
- memcpy(clipFiles[0].stats.EntryName,"APP_LAUNCHSTATION",16);
+ strcpy(clipPath,"mc0:/");strcpy(clipFiles[0].name,"APP_R3LAUNCHELF");
+ memcpy(clipFiles[0].stats.EntryName,"APP_R3LAUNCHELF",sizeof("APP_R3LAUNCHELF"));
  clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;write_cap=read_cap=65536;
  message[0]=0;pasteClipboard(message,"usb0:/PSU-CREATE/");
  if(message[0])fprintf(stderr,"PSU creation failure: %s\n",message);
  assert(!message[0]&&!handles&&last_file_index==3&&last_file_count==3);
- u64 psu_files=0;assert(!copyCountPsuFiles("usb0:/PSU-CREATE/APP_LAUNCHSTATION.psu",&psu_files));
+ u64 psu_files=0;assert(!copyCountPsuFiles("usb0:/PSU-CREATE/APP_R3LAUNCHELF.psu",&psu_files));
  assert(psu_files==3&&!handles);
  /* Timestamp/no-overwrite skips keep the next save's batch ordinal. */
  config.PSU_DateNames=config.PSU_NoOverwrite=1;
  reset();PasteMode=PM_PSU_BACKUP;strcpy(clipPath,"mc0:/");
- strcpy(clipFiles[0].name,"APP_LAUNCHSTATION");memcpy(clipFiles[0].stats.EntryName,"APP_LAUNCHSTATION",16);
+ strcpy(clipFiles[0].name,"APP_R3LAUNCHELF");memcpy(clipFiles[0].stats.EntryName,"APP_R3LAUNCHELF",sizeof("APP_R3LAUNCHELF"));
  clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;write_cap=read_cap=65536;
  message[0]=0;pasteClipboard(message,"usb0:/PSU-CREATE/");assert(!message[0]&&!handles);
  mkdir("mc0:/SECOND_SAVE",0700);put("mc0:/SECOND_SAVE/ONE.BIN",input,1);
  reset();PasteMode=PM_PSU_BACKUP;strcpy(clipPath,"mc0:/");
- strcpy(clipFiles[0].name,"APP_LAUNCHSTATION");memcpy(clipFiles[0].stats.EntryName,"APP_LAUNCHSTATION",16);
+ strcpy(clipFiles[0].name,"APP_R3LAUNCHELF");memcpy(clipFiles[0].stats.EntryName,"APP_R3LAUNCHELF",sizeof("APP_R3LAUNCHELF"));
  clipFiles[0].stats.AttrFile=sceMcFileAttrSubdir;strcpy(clipFiles[1].name,"SECOND_SAVE");
  memcpy(clipFiles[1].stats.EntryName,"SECOND_SAVE",11);clipFiles[1].stats.AttrFile=sceMcFileAttrSubdir;
  nclipFiles=2;write_cap=read_cap=65536;
  message[0]=0;pasteClipboard(message,"usb0:/PSU-CREATE/");
  assert(!message[0]&&!handles&&last_file_index==4&&last_file_count==4);
  config.PSU_DateNames=config.PSU_NoOverwrite=0;
- reset();mc_stat_is_dir=1;message[0]=0;pasteClipboard(message,"mc0:/APP_LAUNCHSTATION/");
+ reset();mc_stat_is_dir=1;message[0]=0;pasteClipboard(message,"mc0:/APP_R3LAUNCHELF/");
  assert(!message[0] && !mc_stat_checks && !handles);
- assert(matches("mc0:/APP_LAUNCHSTATION/BOOT.ELF",input,sizeof(input)));
- assert(matchesPsu("mc0:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",1443120));
+ assert(matches("mc0:/APP_R3LAUNCHELF/BOOT.ELF",input,sizeof(input)));
+ assert(matchesPsu("mc0:/APP_R3LAUNCHELF/R3LAUNCHELF.ELF",1443120));
  /* A real write failure still reports the failing entry and can be retried
   * over the empty restore folder left behind, with overwrite confirmation. */
  mkdir("mc0:/PSU-FAIL",0700);reset();PasteMode=PM_PSU_RESTORE;strcpy(clipFiles[0].name,"SAVE.PSU");
  mc_stat_is_dir=1;fail_write=1;message[0]=0;pasteClipboard(message,"mc0:/PSU-FAIL/");
- assert(strstr(message,"Writing destination (-28)") && strstr(message,"LAUNCHSTATION.ELF") && !handles);
- assert(!mc_stat_checks && access("mc0:/PSU-FAIL/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",F_OK)<0);
+ assert(strstr(message,"Writing destination (-28)") && strstr(message,"R3LAUNCHELF.ELF") && !handles);
+ assert(!mc_stat_checks && access("mc0:/PSU-FAIL/APP_R3LAUNCHELF/R3LAUNCHELF.ELF",F_OK)<0);
  reset();PasteMode=PM_PSU_RESTORE;strcpy(clipFiles[0].name,"SAVE.PSU");mc_stat_is_dir=1;
  message[0]=0;pasteClipboard(message,"mc0:/PSU-FAIL/");
  assert(!message[0] && !handles && folder_deletes==1 && overwrite_confirms==1);
- assert(matchesPsu("mc0:/PSU-FAIL/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",1443120));
+ assert(matchesPsu("mc0:/PSU-FAIL/APP_R3LAUNCHELF/R3LAUNCHELF.ELF",1443120));
  makePsu("udpfs:/TRUNC.PSU");assert(!truncate("udpfs:/TRUNC.PSU",4*512+1000));
  mkdir("mc0:/PSU-TRUNC",0700);reset();PasteMode=PM_PSU_RESTORE;strcpy(clipFiles[0].name,"TRUNC.PSU");
  message[0]=0;pasteClipboard(message,"mc0:/PSU-TRUNC/");

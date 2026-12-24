@@ -3,7 +3,7 @@
 ## November 7: buffer, rename and discovery alignment
 
 The following R3Z 4.80 behavior is restored alongside direct paste, with the
-requested Launchstation exceptions noted below:
+requested R3LaunchELF exceptions noted below:
 
 - Remove the dashboard-only 16 KiB MC/VMC cap. Keep R3Z's first-matching
   device rule: 128 KiB for MC/VMC/MASS/MX4SIO destinations, 256 KiB for MC
@@ -40,7 +40,7 @@ physical testing.
 ## November 7: ordinary paste now follows R3Z 4.80
 
 This supersedes the staged-replacement behavior described in the earlier audit
-below. The earlier alignment retained Launchstation's ordinary-file transaction;
+below. The earlier alignment retained R3LaunchELF's ordinary-file transaction;
 only PSU entries and HOST/UDPFS destinations used R3Z's direct write path.
 The reported MMCE0 -> MC0 failure (`Checking destination (-21)`, 0/72 B)
 exposed that remaining difference.
@@ -86,7 +86,7 @@ adapter, server and filesystem reliability require console testing.
 
 ## Findings and changes
 
-R3Z removes an existing destination and opens a new truncated file. Launchstation
+R3Z removes an existing destination and opens a new truncated file. R3LaunchELF
 added staged replacements that need GetStat, readback and rename support.
 Those extra requirements exposed driver differences which the R3Z write path
 does not encounter.
@@ -113,7 +113,7 @@ folder; it does not use ordinary-file replacement transactions.
 The production driver policy rejects MX4SIO ↔ MC1, MX4SIO ↔ MMCE,
 HOST ↔ UDPFS, and PC CARD CF ↔ DEV9-backed storage/network devices.
 The first two restrictions are also present in the compared R3Z policy.
-The latter guards account for Launchstation's network mode resets and shared
+The latter guards account for R3LaunchELF's network mode resets and shared
 CF/DEV9 ownership. These are not routes to enable by bypassing preflight.
 
 ## UDPFS final byte
@@ -128,7 +128,7 @@ blob IDs as R3Z:
 | `udpfs_ioman.irx` | `638f0ab4527ee5b806ee5fe3f965922a27959015` |
 
 The old SMAP tail copies whole words and an optional halfword, leaving an odd
-final byte stale despite reporting the complete read length. Launchstation
+final byte stale despite reporting the complete read length. R3LaunchELF
 already replaces that historical SMAP blob with the source-built fix described
 in [`iop/udpfs_smap/ORIGIN.md`](../../iop/udpfs_smap/ORIGIN.md). Both build routes
 must use that output. The legacy blob is only a reference.
@@ -240,7 +240,7 @@ The console reported `Checking destination (-4)` while copying an MC0 folder
 to USB0, with IOP generation unchanged. The new destination replacement checks
 introduced a dependency on stat results that the R3Z 4.80 direct-write path did
 not have. R3Z removed the old file and opened the destination with create/truncate;
-Launchstation checks existence before choosing a new file or verified replacement.
+R3LaunchELF checks existence before choosing a new file or verified replacement.
 
 The bundled BDM FatFs driver returns negative FatFs `FRESULT` values from
 `fs_getstat()`, rather than negative POSIX errno. `FR_NO_FILE` is 4 and

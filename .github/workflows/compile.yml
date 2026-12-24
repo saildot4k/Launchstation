@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build Launchstation (ps2build)
+    name: Build R3LaunchELF (ps2build)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -291,7 +291,7 @@ jobs:
       - name: Generate installed-build identity
         run: python3 scripts/gen_githash.py --require-git
 
-      - name: Build Launchstation with ps2build
+      - name: Build R3LaunchELF with ps2build
         run: |
           ps2build build
 
@@ -328,7 +328,7 @@ jobs:
           ee_size="$HOME/.local/share/ps2build/toolchain/ee/bin/mips64r5900el-ps2-elf-size"
           echo "== Mbed TLS archives =="
           ls -lh .https-deps/lib/libmbedtls.a .https-deps/lib/libmbedx509.a .https-deps/lib/libmbedcrypto.a
-          echo "== Launchstation sections =="
+          echo "== R3LaunchELF sections =="
           "$ee_size" build/bin/wLaunchELF.elf || true
           if [ -f build/bin/wLaunchELF-packed.elf ]; then
             ls -lh build/bin/wLaunchELF-packed.elf
@@ -336,7 +336,7 @@ jobs:
           # Compare build footprints without stripping features or changing
           # the release publication flow. Sizes are measured after packing.
           {
-            echo "### Launchstation ELF footprint (bytes)"
+            echo "### R3LaunchELF ELF footprint (bytes)"
             echo "| Controller variant | Unpacked ELF | Packed ELF |"
             echo "| --- | ---: | ---: |"
             for variant in standard dualshock; do
@@ -374,7 +374,7 @@ jobs:
       - name: Upload app packages
         uses: actions/upload-artifact@v4
         with:
-          name: Launchstation
+          name: R3LaunchELF
           path: artifacts/
           retention-days: 1
 
@@ -389,10 +389,10 @@ jobs:
           set -euo pipefail
           tag="latest" # Keep existing website and native-updater download URLs.
           assets=(
-            APP_LAUNCHSTATION.psu
-            APP_LAUNCHSTATION.zip
-            APP_LAUNCHSTATION-DS.psu
-            APP_LAUNCHSTATION-DS.zip
+            APP_R3LAUNCHELF.psu
+            APP_R3LAUNCHELF.zip
+            APP_R3LAUNCHELF-DS.psu
+            APP_R3LAUNCHELF-DS.zip
           )
 
           # All tests, both EE builds, variant checks, memory layout and
@@ -421,8 +421,8 @@ jobs:
             fi
           fi
 
-          title="Launchstation Rolling - $(date -u +%Y-%m-%d) (${GITHUB_SHA:0:7})"
-          notes_file="${RUNNER_TEMP}/launchstation-rolling-notes.md"
+          title="R3LaunchELF Rolling - $(date -u +%Y-%m-%d) (${GITHUB_SHA:0:7})"
+          notes_file="${RUNNER_TEMP}/r3launchelf-rolling-notes.md"
           python3 scripts/release_notes.py \
             --repo "${GITHUB_REPOSITORY}" --revision "${GITHUB_SHA}" \
             --previous "${previous_sha}" --run-id "${GITHUB_RUN_ID}" \
@@ -442,7 +442,7 @@ jobs:
           # Validate that every public asset has the exact packaged byte size
           # before moving the tag or claiming a successful release. Keep any
           # unrelated manually maintained attachments intact.
-          verify_dir="${RUNNER_TEMP}/launchstation-published-assets"
+          verify_dir="${RUNNER_TEMP}/r3launchelf-published-assets"
           mkdir -p "${verify_dir}"
           for asset in "${assets[@]}"; do
             expected="$(stat -c '%s' "artifacts/${asset}")"
@@ -477,4 +477,4 @@ jobs:
             --draft=false --prerelease=false --latest
           test "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq '.object.sha')" = "${GITHUB_SHA}"
           test "$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" --jq '.prerelease')" = "false"
-          echo "Published Launchstation Rolling ${GITHUB_SHA} as GitHub Latest."
+          echo "Published R3LaunchELF Rolling ${GITHUB_SHA} as GitHub Latest."

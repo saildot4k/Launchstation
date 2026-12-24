@@ -1,4 +1,4 @@
-"""Behavioral host checks for the safe #172-#175 Launchstation fixes.
+"""Behavioral host checks for the safe #172-#175 R3LaunchELF fixes.
 
 Extracts the actual production functions and runs them under narrow C mocks.
 The tests do not claim that synchronous IOP calls animate while blocked or

@@ -1,4 +1,4 @@
-"""Compile Launchstation's USB Ember path resolver with two simulated devices.
+"""Compile R3LaunchELF's USB Ember path resolver with two simulated devices.
 
 Verify that a reordered IOP BDM namespace cannot silently send the game to
 another drive, and that duplicates/unsupported shared-BDM transports fail.

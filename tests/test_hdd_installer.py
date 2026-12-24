@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
         assert lib.hddInstallConfig(c.byref(settings), 0, config, 12) < 0
     print('PASS: commit/asset/version metadata bounds and layout-specific boot settings')
 
-    # Both Launchstation and the upstream PC tool create supported ext2 volumes.
+    # Both R3LaunchELF and the upstream PC tool create supported ext2 volumes.
     for upstream in (False, True):
         if upstream and not shutil.which('mke2fs'):
             continue
@@ -179,7 +179,7 @@ with tempfile.TemporaryDirectory(prefix='hdd-installer-') as directory:
             for name, expected in (('keep', b'data'), ('update', b'after')):
                 assert subprocess.check_output(['debugfs', '-R', f'cat /{name}', str(path)], stderr=subprocess.DEVNULL) == expected
         path.unlink()
-    print('PASS: existing Launchstation and mke2fs ext2 volumes accept replacements and preserve other files')
+    print('PASS: existing R3LaunchELF and mke2fs ext2 volumes accept replacements and preserve other files')
 
     # Public writer API: payload sectors are written once, in existing-RPC-sized
     # batches. A partial final block includes zero padding in that same write.

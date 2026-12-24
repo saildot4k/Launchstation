@@ -8,7 +8,7 @@ import tempfile
 root=Path(__file__).resolve().parents[1]
 cc=os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang")
 assert cc,"Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-ftp-session-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-ftp-session-") as tmp:
     exe=Path(tmp)/"session"
     subprocess.run([cc,*shlex.split(os.environ.get("CFLAGS","")),"-DETH","-std=c11","-Wall","-Wextra","-Werror",
                     "-I",str(root/"tests/ftp/ee"),"-I",str(root/"include"),

@@ -102,7 +102,7 @@ int dashHddInstallConfigure(HddInstall *in, unsigned max_extent)
 #endif
 }
 
-/* Preserve the CA file before formatting, including when Launchstation and
+/* Preserve the CA file before formatting, including when R3LaunchELF and
  * its settings were loaded from the drive that is about to be erased. */
 #if defined(ETH) && defined(WLE_NATIVE_HTTPS)
 typedef struct {
@@ -376,7 +376,7 @@ void dashHddInstallDebugBegin(HddInstall *in, const HddFormatPlan *plan)
     debug_previous_view = dashLoadingSetView(debugDraw);
     hddInstallLog("%s %s started", in->flags & HDD_INSTALL_PSBBN ? "PSBBN DP" : "HOSDMenu",
                   debug_update ? "update" : "installation");
-    hddInstallLog("Launchstation build %s", GIT_HASH);
+    hddInstallLog("R3LaunchELF build %s", GIT_HASH);
     if (debug_update) {
         hddInstallStatus("Checking the installed PSBBN system software", 0, 0);
         dashLoadingBegin("PSBBN DP update log");

@@ -34,7 +34,7 @@ typedef struct
 	const char *name;
 	const char *desc;
 	const char *note; /* safety note shown in the detail panel */
-	int confirm;      /* 1: ask before running, 2: dangerous or leaves Launchstation (red confirm) */
+	int confirm;      /* 1: ask before running, 2: dangerous or leaves R3LaunchELF (red confirm) */
 	size_t misc_offset;
 } Tool;
 
@@ -54,13 +54,13 @@ static const Tool all_tools[] = {
      "Install HDD system update to APA or APA-JAIL formatted drive. Requires internet access.",
      "Installs or replaces the drive's system update with OSDMenu MBR and HOSDMenu by pcm720.", 0, 0},
     {TA_HEADER, -1, "SYSTEM", NULL, NULL, 0, 0},
-    {TA_MISC, DI_APP, "PS2 system browser", "Leave Launchstation and open the console's own Browser.", NULL, 2, MISC(Misc_PS2Browser)},
-    {TA_MISC, DI_APP, "OSDSYS", "Start the console's OSD (or the OSDSYS path configured in Launchstation).", NULL, 2, MISC(Misc_OSDSYS)},
-    {TA_MISC, DI_NETWORK_FOLDER, "FTP Server", "Transfer files using memory cards 0/1, USB units 0/1, HDD0 PFS partitions and ATA0. Required drivers load when FTP starts.", "Launchstation remains on the FTP screen until you stop the server.", 0, MISC(Misc_PS2Net)},
+    {TA_MISC, DI_APP, "PS2 system browser", "Leave R3LaunchELF and open the console's own Browser.", NULL, 2, MISC(Misc_PS2Browser)},
+    {TA_MISC, DI_APP, "OSDSYS", "Start the console's OSD (or the OSDSYS path configured in R3LaunchELF).", NULL, 2, MISC(Misc_OSDSYS)},
+    {TA_MISC, DI_NETWORK_FOLDER, "FTP Server", "Transfer files using memory cards 0/1, USB units 0/1, HDD0 PFS partitions and ATA0. Required drivers load when FTP starts.", "R3LaunchELF remains on the FTP screen until you stop the server.", 0, MISC(Misc_PS2Net)},
     {TA_MISC, DI_INFO, "System information", "Console model, ROM version, boot path, loaded configuration and debug details.", NULL, 0, MISC(Misc_Debug_Info)},
-    {TA_MISC, DI_CHIP, "Build information", "Features and drivers included in this build of Launchstation.", NULL, 0, MISC(Misc_Show_Build_Info)},
+    {TA_MISC, DI_CHIP, "Build information", "Features and drivers included in this build of R3LaunchELF.", NULL, 0, MISC(Misc_Show_Build_Info)},
     {TA_MISC, DI_TEXT, "Font viewer", "Show every glyph of the active font.", NULL, 0, MISC(Misc_ShowFont)},
-    {TA_MISC, DI_INFO, "About Launchstation", "Credits and version.", NULL, 0, MISC(Misc_About_uLE)},
+    {TA_MISC, DI_INFO, "About R3LaunchELF", "Credits and version.", NULL, 0, MISC(Misc_About_uLE)},
     {TA_CHECK_UPDATES, DI_UPDATE, "Check for updates", "Compare with the rolling latest release; a newer build can be downloaded, SHA-256 verified and installed in place.", NULL, 0, 0},
     {TA_HEADER, -1, "POWER", NULL, NULL, 0, 0},
     {TA_MISC, DI_REFRESH, "Reboot IOP", "Restart the I/O processor and all device drivers. Devices are detected again when used.", NULL, 2, MISC(Misc_Reboot_IOP)},
@@ -358,7 +358,7 @@ void dashHttpsCaPath(char *path, int path_size)
     if (path_size <= 0) return;
     if (dir[0]) {
         size_t len = strlen(dir);
-        int n = snprintf(path, path_size, "%s%sLAUNCHSTATION-CA.PEM", dir,
+        int n = snprintf(path, path_size, "%s%sR3LAUNCHELF-CA.PEM", dir,
                          dir[len - 1] == '/' ? "" : "/");
         if (n > 0 && n < path_size && ensurePathDeviceStackReady(path)) {
             iox_stat_t stat;
@@ -495,13 +495,13 @@ static void checkUpdates(const char *ca_path)
 	HttpsResponse response;
 	char error[192], latest[80], asset_digest[80], updated[32], body[320];
 	const char headers[] =
-	    "User-Agent: Launchstation-PS2\r\n"
+	    "User-Agent: R3LaunchELF-PS2\r\n"
 	    "Accept: application/vnd.github+json\r\n";
 	int same = 0;
 
 	memset(&response, 0, sizeof(response));
 	error[0] = latest[0] = asset_digest[0] = '\0';
-	if (updateRequest("Checking for Launchstation updates",
+	if (updateRequest("Checking for R3LaunchELF updates",
 	                  SELF_UPDATE_API_PATH "/releases/tags/latest",
 	                  headers, ca_path, &response, error, sizeof(error)) < 0) {
 		updateCheckMessage(DI_WARNING, "Update check failed",
@@ -527,7 +527,7 @@ static void checkUpdates(const char *ca_path)
 
 	if (same) {
 		snprintf(body, sizeof(body), "This build (%.7s) matches the latest release.\nUpdated: %s", GIT_HASH, updated);
-		updateCheckMessage(DI_CHECK, "Launchstation is up to date", body, NULL);
+		updateCheckMessage(DI_CHECK, "R3LaunchELF is up to date", body, NULL);
 	} else {
 		char install_result[384];
 		int installed, relation;
@@ -559,12 +559,12 @@ static void checkUpdates(const char *ca_path)
 		         "Current: %.7s\nLatest: %.7s\nUpdated: %s\n\nInstall this newer build and refresh its bundled assets?",
 		         GIT_HASH, latest, updated);
 		dashLoadingEnd();
-		if (!dashModalConfirm("A newer Launchstation build is available",
+		if (!dashModalConfirm("A newer R3LaunchELF build is available",
 		                      body, "Install update", 0))
 			return;
 
 		install_result[0] = '\0';
-		dashLoadingBegin("Downloading and verifying Launchstation update");
+		dashLoadingBegin("Downloading and verifying R3LaunchELF update");
 		installed = selfUpdateInstall(ca_path, asset_digest, install_result, sizeof(install_result));
 		dashLoadingEnd();
 		if (installed == 0) {
@@ -573,7 +573,7 @@ static void checkUpdates(const char *ca_path)
 				DashApp app;
 				memset(&app, 0, sizeof(app));
 				dashStrCopy(app.path, wleBootElfPath(), sizeof(app.path));
-				dashStrCopy(app.title, "Launchstation", sizeof(app.title));
+				dashStrCopy(app.title, "R3LaunchELF", sizeof(app.title));
 				dashLaunchApp(&app, 0);
 			}
 		} else {
@@ -595,14 +595,14 @@ void dashToolsCheckUpdates(void)
 		         "This ELF identifies its commit as '%.7s'. Update checks need a usable Git commit ID.",
 		         GIT_HASH);
 		dashModalMessage(DI_WARNING, "Update check needs build information", body,
-		                 "Install a complete release package built with commit information, then restart Launchstation.");
+		                 "Install a complete release package built with commit information, then restart R3LaunchELF.");
 		return;
 	}
 
 	/* CA/device access and network stack changes use synchronous IOP RPCs.
 	 * Finish queued IO and any root-card status request before starting. */
-	dashLoadingBegin("Checking for Launchstation updates");
-	if (!dashWorkerAwaitAll("Checking for Launchstation updates")) {
+	dashLoadingBegin("Checking for R3LaunchELF updates");
+	if (!dashWorkerAwaitAll("Checking for R3LaunchELF updates")) {
 		dashLoadingEnd();
 		return;
 	}
@@ -844,7 +844,7 @@ static void toolsDraw(void)
 	const Tool *t = &tools[tsel];
 	int i;
 
-	dashDrawSectionTitle(lx, 68, "Tools", "everything Launchstation can do");
+	dashDrawSectionTitle(lx, 68, "Tools", "everything R3LaunchELF can do");
 	ttop = listCenteredTop(tsel, NTOOLS, rows);
 	ttop_anim = listSlideTop(ttop_anim, ttop, tsel, NTOOLS, rows,
 	                         dashApproach(0.0f, 1.0f, 14.0f * dashAnimSpeed(), dashFrameDelta()));

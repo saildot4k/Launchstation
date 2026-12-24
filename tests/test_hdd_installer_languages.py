@@ -95,12 +95,12 @@ code += r'''
 #define DASH_JOB_VISIBLE 1
 static int ready=1,worker_error,worker_runs,cancel_choice,releases,modal_errors;
 static int dashWorkerAwaitAll(const char *s){assert(s);return 1;}
-static char LaunchElfBootDir[128]="udpfs:/apps/Launchstation/";
+static char LaunchElfBootDir[128]="udpfs:/apps/R3LaunchELF/";
 typedef struct { int unused; } iox_stat_t;
 static int source_ready,source_reads,snapshot_ready;
 static void dashSoundMaintain(void){assert(!source_ready&&snapshot_ready);}
 static int ensurePathDeviceStackReady(const char *p){assert(strstr(p,"udpfs:")||strstr(p,"mc0:"));source_ready=1;return 1;}
-static int wleExists(const char *p){assert(source_ready&&strstr(p,"LAUNCHSTATION-CA.PEM"));return 1;}
+static int wleExists(const char *p){assert(source_ready&&strstr(p,"R3LAUNCHELF-CA.PEM"));return 1;}
 static int genGetStat(const char *p,iox_stat_t *s){(void)p;(void)s;return -ENOENT;}
 
 '''

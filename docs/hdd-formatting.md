@@ -29,7 +29,7 @@ New APA and APA-Jail formats and PSX full rebuilds set the read and full
 access passwords for `__net` and `__system` in their APA headers. These are
 the [documented defaults](https://www.psdevwiki.com/ps2/Hard_Drive#Partitions)
 used by official software. `__sysconf` and `__common` remain password-free.
-Launchstation's own access rules stay the same.
+R3LaunchELF's own access rules stay the same.
 
 On an existing drive, open **HDD Manager → Options → Repair APA passwords**.
 This also works after choosing **Keep default partitions** on PSX. The
@@ -38,7 +38,7 @@ the proposed changes and select **Repair** to fill blank password pairs.
 Stop FTP and close any VMCs on these partitions first.
 
 Both partitions must be present. If either has a different or partially set
-password pair, the repair leaves both alone. Launchstation checks the
+password pair, the repair leaves both alone. R3LaunchELF checks the
 headers again before writing, commits the changes together through the APA
 journal and reads them back. Repair preserves files and does not format
 the drive, change the PSX area size or touch DVR recordings. It does not
@@ -60,15 +60,15 @@ prepare the PS2 area. This requires DVR support and IOP resets.
 
 For drives without a recognized APA format or with an incompatible layout,
 the menu defaults to **Cancel** and offers the full rebuild. A failed
-partition scan stops the operation. Launchstation never switches from
+partition scan stops the operation. R3LaunchELF never switches from
 preservation to a full rebuild automatically.
 
 **Back up both areas first.** Both options erase all DVR recordings and
 other DVR data. After the size selection, review and final confirmation,
-Launchstation changes the PS2/DVR boundary and reloads the storage drivers.
+R3LaunchELF changes the PS2/DVR boundary and reloads the storage drivers.
 Before creating an APA partition table it checks that the PS2 driver sees
 the selected size. It verifies all five new partitions before formatting the
-DVR area, including `__xcontents` and `__xdata`. For XMB 2.x, Launchstation
+DVR area, including `__xcontents` and `__xdata`. For XMB 2.x, R3LaunchELF
 writes `BIEXEC-SYSTEM/bootflag.txt` to internal flash to request restoration
 of DVR system files. It then returns to the PSX menu. Interrupting the
 operation can leave the disk partially formatted.
@@ -82,7 +82,7 @@ the entire available sector range after reserving 2 GiB for the DVR.
 The DVRP capacity request (`dvr_misc:` command `0x5691`) enables the
 LBA48 range when supported. The fallback uses the LBA28 ceiling of
 `0x0fffffff` sectors. After the reserve, that gives a maximum choice
-of 135 GB. On this screen Launchstation explains the DVR reserve and links
+of 135 GB. On this screen R3LaunchELF explains the DVR reserve and links
 to [DVRPwned by PCM720](https://github.com/pcm720/dvrpwned/releases) for
 users who want to go beyond 137 GB or use a non-Sony HDD. The notice follows
 the capacity probe, so a smaller drive with LBA48 support does not trigger it.
@@ -92,7 +92,7 @@ the capacity probe, so a smaller drive with LBA48 support does not trigger it.
 Formatting preserves the HDD and ATA driver ABIs. The HDD driver also enables
 its existing 8 MiB allocation mode while retaining the OSD access policy. The small, separately
 loaded `iop/hdd_format` service provides checked raw transfers of up to 64 KiB.
-Before writing, Launchstation stops audio, checks VMC/PFS unmount results,
+Before writing, R3LaunchELF stops audio, checks VMC/PFS unmount results,
 refuses an active FTP server, and detaches the ATA0 BDM root and its mounted
 volumes. The normal runtime IOP reset reloads controllers and the storage stack
 after the worker finishes, including after a failed format. This drops stale
@@ -115,7 +115,7 @@ Both build systems use that library. Reported APA free space excludes recovery
 and exFAT space. Unknown or damaged hybrid maps disable allocations rather
 than treating the rest of the physical disk as available APA space.
 
-This protects allocations made through Launchstation. Other applications and
+This protects allocations made through R3LaunchELF. Other applications and
 drivers can still allocate beyond the reserved APA area. The
 [PSBBN Definitive Project documentation](https://github.com/CosmicScale/PSBBN-Definitive-Project#apa-jail)
 describes the same risk of overwriting exFAT when APA allocations exceed their
@@ -168,7 +168,7 @@ The PS2X header settings are extracted from DP's pinned `Game-Installer.sh`
 template as text. Downloaded scripts are never executed. Only HTTP 404 permits
 an asset fallback; network/TLS errors stop the operation.
 
-All assets are downloaded to `ata0:/LAUNCHSTATION_APP_TEMP/<identity>-<PSU-CRC>`
+All assets are downloaded to `ata0:/R3LAUNCHELF_APP_TEMP/<identity>-<PSU-CRC>`
 before the review table and installation confirmation. New app files are
 staged privately and then published under `ata0:/APPS/<PSU-folder>`; a hidden
 8 MiB PFS launcher partition is published as `PP.<folder>` after installing
@@ -219,7 +219,7 @@ of combining PSU validation, HDD detection and ownership into one message.
 
 On an APA-Jail A2 drive with PSBBN installed, open **HDD Manager → Options →
 Update PSBBN DP...** below **Partition dates...**. Internet access is required
-for version checks and downloads. Launchstation checks PSBBN system software,
+for version checks and downloads. R3LaunchELF checks PSBBN system software,
 its installed language and Japanese channels when applicable, HOSDMenu, and
 OSDMenu MBR. It applies available updates and can restore missing boot binaries.
 Installations without a saved language prompt for the existing language.
@@ -227,7 +227,7 @@ The updater uses the same scrolling log and final review as the APA-Jail
 installer. When update staging is available, the log is also saved to
 `ata0:/PSBBN_DP_UPDATE/INSTALLER.LOG`.
 
-For a system update, Launchstation validates the archives and recreates ext2
+For a system update, R3LaunchELF validates the archives and recreates ext2
 inside the existing `__linux.1`, `__linux.4`, and `__linux.5` partitions before
 extracting the system and its language pack. A full Japanese channel update
 rebuilds `__linux.9`. Rebuilt volumes lose their previous files and keep their
@@ -253,7 +253,7 @@ appears when either executable is present.
 Select PS2 ISOs, POPStarter VCDs, or Ember BIN/CUE images to create an 8 MiB
 APA launcher for each game.
 
-With Internet access, Launchstation uses the game ID read from the disc image
+With Internet access, R3LaunchELF uses the game ID read from the disc image
 to look up the display title, HDD Browser icon, and PSBBN cover. The title
 comes from the PSBBN Definitive Project, with icons and covers from its
 [HDD-OSD Icon Database](https://github.com/CosmicScale/HDD-OSD-Icon-Database)
@@ -292,8 +292,8 @@ reload. No test opens a physical disk. PS2 hardware validation is still needed.
 
 Native HTTPS builds offer software installation as part of formatting. All
 application binaries, icons and system resources are downloaded; none are
-bundled in Launchstation. A working network connection is required. Launchstation
-uses its embedded HTTPS CA bundle unless `LAUNCHSTATION-CA.PEM` is beside the ELF.
+bundled in R3LaunchELF. A working network connection is required. R3LaunchELF
+uses its embedded HTTPS CA bundle unless `R3LAUNCHELF-CA.PEM` is beside the ELF.
 After the two erase confirmations, the installer formats the HDD. APA-Jail
 downloads installer files to `ata0:/tmp` automatically.
 Pure APA downloads to `hdd0:__common:pfs:/PSBBN_DP_TEMP`, mounted on `pfs2:`.
@@ -364,7 +364,7 @@ the installer resolves the DP Git revision and reads its language choices and
 English display names from the upstream installer and UI data. It offers only
 languages with a published pack in the Archive.org item referenced by that
 installer. English is selected initially when available. New language entries
-in the same upstream format appear without rebuilding Launchstation; unavailable
+in the same upstream format appear without rebuilding R3LaunchELF; unavailable
 packs are omitted. A network or metadata failure stops before formatting.
 Downloaded scripts are parsed as data and are never executed.
 
@@ -591,7 +591,7 @@ The lower bar tracks the current file or operation independently. Extracted
 files show their names and uncompressed write progress. Operations whose size
 is unknown show an animated segment rather than a misleading percentage.
 
-The log records the Launchstation build, disk layout and LBAs, Git revision,
+The log records the R3LaunchELF build, disk layout and LBAs, Git revision,
 downloaded files, partition creation, filesystem setup, archive completion,
 MBR activation, recovery and errors. Byte counters and transient DNS/TLS/header
 status update the live display without adding history entries or disk checkpoints.
@@ -681,7 +681,7 @@ queuing reset, matching the SDK's full reboot preparation, while retaining old
 client/DMA storage until boot is acknowledged. It does not release buffers
 that the old IOP might still reference or enter an unlimited reset loop.
 IOP retries keep their checkpoints in EE memory. Starting with this version,
-durable checkpoints also permit resuming after restarting Launchstation or the
+durable checkpoints also permit resuming after restarting R3LaunchELF or the
 console, as described below.
 
 `tests/test_hdd_installer_recovery.py` exercises returned faults, stalled calls
@@ -758,7 +758,7 @@ or **Show in HOSDMenu HDD Browser**. These append or remove the exact uppercase
 `.HIDDEN` suffix documented by [HOSDMenu](https://github.com/pcm720/OSDMenu/blob/main/patcher/README.md).
 Appending it requires an existing name of at most 25 characters; a longer name
 must be shortened explicitly first. Hidden partitions remain visible and
-manageable in Launchstation. Managed app updates recognize their hidden
+manageable in R3LaunchELF. Managed app updates recognize their hidden
 launcher partition and preserve its visibility and ownership markers.
 
 Visibility here controls HOSDMenu's HDD Browser. PSBBN DP uses separate app and
@@ -798,7 +798,7 @@ writes `selected.list` and remembers deselected titles in the exFAT root's
 then creates 8 MiB launcher partitions only for selected titles. The original
 game/application payloads on exFAT remain available in the other launchers.
 This collection-selection mechanism is different from HOSDMenu's `.HIDDEN`
-suffix and is not implemented by Launchstation's Hide/Show partition action.
+suffix and is not implemented by R3LaunchELF's Hide/Show partition action.
 
 The File Browser header displays HDD partition paths in launcher syntax, for
 example `hdd0:__common:pfs:/APPS/` or `hdd1:+APPS:pfs:/`. Device roots remain

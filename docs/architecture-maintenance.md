@@ -1,4 +1,4 @@
-# Launchstation Maintainer Notes
+# R3LaunchELF Maintainer Notes
 
 This project is now organized around two maintenance goals:
 

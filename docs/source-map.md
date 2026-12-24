@@ -1,4 +1,4 @@
-# Launchstation source map
+# R3LaunchELF source map
 
 Current ownership map, updated November 19, 2026. This describes the existing tree; proposed extractions are in the [refactoring and ELF-size plan](plans/2026-10-25-refactor-and-elf-size.md). The DS34 variant substitutes `pad_ds34.c` for the standard target's `pad.c`.
 
@@ -20,7 +20,7 @@ Current ownership map, updated November 19, 2026. This describes the existing tr
 
 ## Boundaries to preserve
 
-- Use [saildot4k/wLaunchELF_R3Z 4.80](https://github.com/saildot4k/wLaunchELF_R3Z/tree/4.80) as the compatibility baseline for copying, moving, pasting, PSU creation/restoration and VMC browsing/transfers. Exact reuse of its working code is authorized where appropriate. Preserve native device contracts and the UDPFS final-byte fix; compare changes with that baseline before adding filesystem assumptions. See the [device-transfer audit](plans/2026-10-26-device-transfer-audit.md) for Launchstation-specific integration fixes and test limits.
+- Use [saildot4k/wLaunchELF_R3Z 4.80](https://github.com/saildot4k/wLaunchELF_R3Z/tree/4.80) as the compatibility baseline for copying, moving, pasting, PSU creation/restoration and VMC browsing/transfers. Exact reuse of its working code is authorized where appropriate. Preserve native device contracts and the UDPFS final-byte fix; compare changes with that baseline before adding filesystem assumptions. See the [device-transfer audit](plans/2026-10-26-device-transfer-audit.md) for R3LaunchELF-specific integration fixes and test limits.
 - UI thread owns drawing, input and application state. IO jobs execute serially; completion callbacks apply results on the UI thread. Read `dash_worker.c` before adding background work.
 - IO worker and UI must respect libmc/fileXio/PAD barriers. A path resolver can load a driver and reboot the IOP; it is not necessarily a pure string helper.
 - IOP reset generation invalidates mounts, clipboard assumptions, device caches and audio state. Worker shutdown/parking and launch handoff order are observable behavior.
@@ -93,7 +93,7 @@ and the HOST ioctl.
 
 | Existing file | Responsibility |
 | --- | --- |
-| [config.c](../src/config.c) | LAUNCHSTATION.CNF defaults, parsing, serialization and save destinations. |
+| [config.c](../src/config.c) | R3LAUNCHELF.CNF defaults, parsing, serialization and save destinations. |
 | [config_network.c](../src/config_network.c) | IPCONFIG snapshot writes. |
 | [gui.c](../src/gui.c) | Classic yes/no, message and keyboard dialogs, including replacement UI hooks. |
 | [gui_colors.c](../src/gui_colors.c) | Legacy GUI color configuration parsing and serialization. |
@@ -200,7 +200,7 @@ and the HOST ioctl.
 | `iop/ata_bd/`, `iop/pccf/`, `iop/ps2hdd_osd/` | ATA block driver, PC CARD CompactFlash and HDD/APA driver. |
 | `iop/mmceman/`, `iop/vmcman/`, `iop/usbd-ra/` | Memory-card emulator, virtual memory-card and pinned USB host implementations. |
 | `iop/udpfs_smap/`, `iop/ps2ips_rpc/`, `iop/ps2host/` | Network transport/interface, socket RPC server and host filesystem. |
-| `iop/oldlibs/ps2ftpd/` | On-demand FTP service. [Integration map](../iop/oldlibs/ps2ftpd/LAUNCHSTATION.md) describes device discovery, file operations, connection state and tests. |
+| `iop/oldlibs/ps2ftpd/` | On-demand FTP service. [Integration map](../iop/oldlibs/ps2ftpd/R3LAUNCHELF.md) describes device discovery, file operations, connection state and tests. |
 | `iop/ds34usb/`, `iop/ds34bt/` | Optional controller EE clients and IOP backends. |
 | `iop/AllowDVDV/`, `iop/dev9_poweroff/`, `iop/hdl_info/`, `iop/xparam/` | DVD access, DEV9 shutdown, HDL service and Deckard game parameters. |
 | `iop/__precompiled/`, `packages/` | Embedded prebuilt dependencies and local package fallbacks. Preserve provenance/ABI notices. |

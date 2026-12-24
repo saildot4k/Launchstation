@@ -1,9 +1,9 @@
 # Updater trust bundle
 
-Both controller variants embed `res/LAUNCHSTATION-CA.PEM` in the ELF for
+Both controller variants embed `res/R3LAUNCHELF-CA.PEM` in the ELF for
 HTTPS updates and HDD installer downloads. The ZIP and PSU packages need
 no separate PEM file. To supply your own bundle of public root certificates,
-place `LAUNCHSTATION-CA.PEM` beside the running ELF. This replaces the
+place `R3LAUNCHELF-CA.PEM` beside the running ELF. This replaces the
 embedded bundle for new connections. The old filename is ignored.
 
 Reviewed October 26, 2026. SHA-256 fingerprints below identify the DER
@@ -34,4 +34,4 @@ checks against API, website and actual release redirect hosts, and run
 verification stays required. Do not add an unauthenticated fallback.
 
 The updater leaves a custom CA file untouched. To return to the embedded
-roots, move the override out of the app folder and restart Launchstation.
+roots, move the override out of the app folder and restart R3LaunchELF.

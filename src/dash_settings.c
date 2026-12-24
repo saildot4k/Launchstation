@@ -312,8 +312,8 @@ static const SetItem system_items[] = {
     {ST_PAGE, P_PSU, "Memory card backup files", "PSU naming and overwrite rules used by File Browser operations."},
     {ST_ACTION, S_CLOCK, "Set PS2 Clock", "Set the console's date and time manually or synchronize from the Internet."},
     {ST_CHOICE, S_TEMP_UNITS, "PS2 Temperature Units (50K and later)", "Celsius or Fahrenheit beside the clock. Hidden automatically when the console has no supported temperature sensor."},
-    {ST_PATH, S_CNF_PATH, "Configuration override folder", "Load and save LAUNCHSTATION.CNF in this folder instead of the default places."},
-    {ST_ACTION, S_SAVE_AS, "Save launch & tool settings to...", "Writes LAUNCHSTATION.CNF immediately to another location; dashboard and network settings are saved separately."},
+    {ST_PATH, S_CNF_PATH, "Configuration override folder", "Load and save R3LAUNCHELF.CNF in this folder instead of the default places."},
+    {ST_ACTION, S_SAVE_AS, "Save launch & tool settings to...", "Writes R3LAUNCHELF.CNF immediately to another location; dashboard and network settings are saved separately."},
 };
 
 #define NITEMS(a) ((int)(sizeof(a) / sizeof(a[0])))
@@ -1636,7 +1636,7 @@ static void cfgSaveDone(void *arg)
 
 static int cfgSave(int kind, int target, const char *path);
 
-/* LAUNCHSTATION.CNF now, where it was loaded from (File Browser bookmarks) */
+/* R3LAUNCHELF.CNF now, where it was loaded from (File Browser bookmarks) */
 int dashSettingsSaveCnf(void)
 {
 	return cfgSave(CFG_SAVE_CNF, -2, NULL);
@@ -1661,7 +1661,7 @@ static int cfgSave(int kind, int target, const char *path)
 			j->len = snprintf(j->text, 50, "%s %s %s\n\r", ip, netmask, gw);
 	} else
 		j->text = configBuildSaveText(&j->len);
-	if (j->text == NULL || dashWorkerSubmit(kind == CFG_SAVE_NET ? "Saving network settings" : "Saving Launchstation settings",
+	if (j->text == NULL || dashWorkerSubmit(kind == CFG_SAVE_NET ? "Saving network settings" : "Saving R3LaunchELF settings",
 	                                      DASH_JOB_SAVE | DASH_JOB_VISIBLE, cfgSaveRun, cfgSaveDone, j) < 0) {
 		free(j->text);
 		free(j);
@@ -1886,7 +1886,7 @@ static int settingsLeave(void)
 	if (dash_dirty || ((session_saves & SESSION_SAVE_DASH) && dashStoreSettingsFailed()))
 		n += snprintf(what + n, sizeof(what) - n, "Dashboard");
 	if (classic_dirty || ((session_saves & SESSION_SAVE_CNF) && cfg_failed[CFG_SAVE_CNF]))
-		n += snprintf(what + n, sizeof(what) - n, "%sLaunchstation", n ? ", " : "");
+		n += snprintf(what + n, sizeof(what) - n, "%sR3LaunchELF", n ? ", " : "");
 	if (net_dirty || ((session_saves & SESSION_SAVE_NET) && cfg_failed[CFG_SAVE_NET]))
 		n += snprintf(what + n, sizeof(what) - n, "%snetwork", n ? ", " : "");
 	snprintf(what + n, sizeof(what) - n, " settings changed");
@@ -1907,7 +1907,7 @@ static int settingsLeave(void)
 	return 0;
 }
 
-/* "Save Launchstation settings to...": the classic save-location choice. */
+/* "Save R3LaunchELF settings to...": the classic save-location choice. */
 typedef struct
 {
 	char o[MAX_PATH], c[MAX_PATH], s[MAX_PATH];
@@ -1960,7 +1960,7 @@ static void saveClassicAs(void)
 	targets[n] = CONFIG_SAVE_TARGET_CWD, paths[n++] = j->c;
 	items[n].icon = DI_MC, items[n].label = j->s, items[n].detail = "memory card", items[n].disabled = 0;
 	targets[n] = CONFIG_SAVE_TARGET_SYSCONF, paths[n++] = j->s;
-	r = dashModalMenu("Save Launchstation settings to", LoadedConfigPath[0] ? LoadedConfigPath : "not loaded from a file yet", items, n, 0);
+	r = dashModalMenu("Save R3LaunchELF settings to", LoadedConfigPath[0] ? LoadedConfigPath : "not loaded from a file yet", items, n, 0);
 	if (r >= 0 && cfgSave(CFG_SAVE_CNF, targets[r], paths[r])) {
 		/* the classic settings portion of the session is saved now */
 		memcpy(&snap_classic, setting, sizeof(snap_classic));

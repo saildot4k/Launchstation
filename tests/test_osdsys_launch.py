@@ -57,7 +57,7 @@ typedef struct {
  const char *Misc_OSDSYS,*Misc_PS2Disc,*Misc_PS2Browser,*Misc_PS2PowerOff,*Misc_Reboot_IOP;
 } Settings;
 static Settings stored,*setting=&stored;
-static char LaunchElfDir[MAX_PATH]="usb0:/Launchstation/";
+static char LaunchElfDir[MAX_PATH]="usb0:/R3LaunchELF/";
 static int vmcMounted[2]={1,1},mx4sio_driver_running=1,BootDiscType,cdmode;
 static char SystemCnf_BOOT2[MAX_PATH],SystemCnf_BOOT[MAX_PATH],SystemCnf_VER[16];
 static int ordinary_result,encrypted_result,ordinary_entry,encrypted_entry,header_kind,card_slot;
@@ -209,10 +209,10 @@ int main(void) {
   }
  }
  // DVRFILE owns the fixed volumes. Validate the exact loader path before pad shutdown.
- const char *dvr="dvr_hdd0:/__xdata/APP_LAUNCHSTATION/LAUNCHSTATION.ELF";
+ const char *dvr="dvr_hdd0:/__xdata/APP_R3LAUNCHELF/R3LAUNCHELF.ELF";
  for(int reboot=0;reboot<2;reboot++) {
   reset();run(dvr,0,reboot,0,message);
-  assert(exec_calls==1 && !strcmp(checked,"dvr_pfs1:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF"));
+  assert(exec_calls==1 && !strcmp(checked,"dvr_pfs1:/APP_R3LAUNCHELF/R3LAUNCHELF.ELF"));
   assert(!strcmp(loaded,checked) && !strcmp(selected,dvr) && !strcmp(sidecar,dvr));
   reset();run("dvr_hdd0:/__xcontents/APP.ELF",0,reboot,0,message);
   assert(exec_calls==1 && !strcmp(checked,"dvr_pfs0:/APP.ELF") && !strcmp(loaded,checked));
@@ -221,7 +221,7 @@ int main(void) {
   reset();run("dvr_hdd0:/unknown/APP.ELF",0,reboot,0,message);
   assert(!checked[0] && !loader_calls && !cleanups && !keep_cleanups && strstr(message,"unknown"));
   reset();header_kind=-1;run(dvr,0,reboot,0,message);
-  assert(!loader_calls && !cleanups && !keep_cleanups && strstr(message,"LAUNCHSTATION.ELF"));
+  assert(!loader_calls && !cleanups && !keep_cleanups && strstr(message,"R3LAUNCHELF.ELF"));
  }
  // Even a maximum-length DVR path must leave room for the translated error.
  char deep[MAX_PATH]="dvr_hdd0:/__xdata/";
@@ -241,7 +241,7 @@ int main(void) {
  reset();prepare_ok=0;run("usb0:/APP.ELF",1,0,0,message);assert(!loader_calls && !cleanups && !keep_cleanups);
  // Resolve uLE-relative overrides and preserve pending launch arguments.
  reset();args_pending=1;run("uLE:/APP.ELF",1,0,0,message);
- assert(exec_calls==1 && !strcmp(selected,"usb0:/Launchstation/APP.ELF") && !args_clears && !sidecars);
+ assert(exec_calls==1 && !strcmp(selected,"usb0:/R3LaunchELF/APP.ELF") && !args_clears && !sidecars);
  // A manually edited config cannot redirect OSDSYS back into a TOOLS command.
  reset();run("TOOLS/OSDSYS",1,0,0,message);assert(!legacy_calls && !loader_calls && strstr(message,"executable file"));
  // Screen commands clear pending launch args and return through the dashboard.

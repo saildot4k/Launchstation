@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Launchstation static documentation site and optional offline ZIP."""
+"""Build the R3LaunchELF static documentation site and optional offline ZIP."""
 from __future__ import annotations
 
 import argparse
@@ -42,7 +42,7 @@ def page_map(manifest):
 
 def nav_html(manifest, active):
     rows = [
-        '<div class="sidebar-brand-sub">PLAYSTATION 2 // Launchstation</div>'
+        '<div class="sidebar-brand-sub">PLAYSTATION 2 // R3LaunchELF</div>'
     ]
     for section in manifest["sections"]:
         rows.append(f'<h4>{html.escape(section["name"])}</h4>')
@@ -59,8 +59,7 @@ def topbar(manifest):
     s = manifest["site"]
     return f'''<header class="topbar">
   <button class="menu-btn" aria-label="Menu">☰</button>
-  <a class="brand" href="index.html">
-    <img class="brand-logo" src="assets/launchstation-logo.avif" alt="{html.escape(s["brand"])}" width="116" height="58"></a>
+  <a class="brand" href="index.html">{html.escape(s["brand"])}</a>
   <div class="topbar-actions">
     <button id="orb-toggle" class="topbar-btn orb-toggle" type="button" aria-pressed="false" aria-label="Toggle cursor orbs" title="Toggle cursor orbs"><span class="orb-toggle-symbol" aria-hidden="true">✧</span><span class="orb-toggle-label">Orbs</span></button>
     <a class="topbar-btn primary" href="releases.html"><span class="icon icon-releases"></span>Downloads</a>
@@ -103,8 +102,8 @@ def render(manifest, slug, meta, fragment):
   <aside class="toc"><div class="toc-h">On this page</div><nav id="toc-nav"></nav></aside>
 </div>
 <footer>
-  <p><b>Launchstation Documentation</b> — PlayStation 2 dashboard and file manager maintained by Ripto / NathanNeurotic. This documentation is generated from the same repository as the software.</p>
-  <p class="prov-inline">Launchstation descends from the LaunchELF/uLaunchELF/wLaunchELF family and incorporates work by the wider PS2 homebrew community. See <a href="credits.html">Credits &amp; Licenses</a>.</p>
+  <p><b>R3LaunchELF Documentation</b> — PlayStation 2 dashboard and file manager maintained by Ripto / NathanNeurotic. This documentation is generated from the same repository as the software.</p>
+  <p class="prov-inline">R3LaunchELF descends from the LaunchELF/uLaunchELF/wLaunchELF family and incorporates work by the wider PS2 homebrew community. See <a href="credits.html">Credits &amp; Licenses</a>.</p>
 </footer>
 <script src="data/search-index.js"></script>
 <script src="assets/app.js"></script>
@@ -173,7 +172,7 @@ def make_zip(out: Path, zip_path: Path):
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for p in sorted(out.rglob("*")):
             if p.is_file():
-                z.write(p, Path("Launchstation-Documentation") / p.relative_to(out))
+                z.write(p, Path("R3LaunchELF-Documentation") / p.relative_to(out))
 
 def main():
     ap = argparse.ArgumentParser()

@@ -1,5 +1,5 @@
 /* DESR repartitioning adapted from pcm720's psxrepart (AFL-3.0).
- * Launchstation validates the APA layout before changing the boundary and
+ * R3LaunchELF validates the APA layout before changing the boundary and
  * snapshots partition names so deletion cannot invalidate a directory cursor. */
 #include "launchelf.h"
 #include "init.h"

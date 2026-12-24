@@ -110,7 +110,7 @@ int main(void) {
 compiler = shutil.which("gcc") or shutil.which("clang")
 if compiler is None:
     raise SystemExit("host compiler required")
-with tempfile.TemporaryDirectory(prefix="launchstation-bg-hotkeys-") as t:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-bg-hotkeys-") as t:
     src = Path(t) / "hotkeys.c"
     binary = Path(t) / "hotkeys"
     src.write_text(code)

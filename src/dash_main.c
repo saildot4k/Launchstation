@@ -1209,7 +1209,7 @@ void DashRun(const MainExecuteContext *ctx, int from_boot)
 
 		/* first run: short introduction once the dashboard has faded in */
 		if (!dashCfg.intro_done && boot_phase != 1 && fade_in > 0.95f) {
-			dashModalMessage(DI_APP, "Welcome to Launchstation",
+			dashModalMessage(DI_APP, "Welcome to R3LaunchELF",
 			                 "HOME contains Continue, your full application library and Last folder. "
 			                 "Use the confirm button to open and Triangle for options, including Favorites. "
 			                 "L1/R1 switch sections; FILES opens File Browser and TOOLS provides built-in utilities.",

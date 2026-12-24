@@ -921,8 +921,8 @@ static void test_memory_card_browsing(void)
 		setup();
 		if (extended)
 			mc.type |= IOP_DT_FSEXT;
-		add(&mc, 0, "/APP_LAUNCHSTATION", 1, NULL, 0);
-		add(&mc, 0, "/APP_LAUNCHSTATION/LAUNCHSTATION.ELF", 0, payload, 23);
+		add(&mc, 0, "/APP_R3LAUNCHELF", 1, NULL, 0);
+		add(&mc, 0, "/APP_R3LAUNCHELF/R3LAUNCHELF.ELF", 0, payload, 23);
 		add(&mc, 1, "/", 1, NULL, 0);
 		add(&mc, 1, "/other card.txt", 0, payload, 13);
 		FtpServer server;
@@ -941,27 +941,27 @@ static void test_memory_card_browsing(void)
 		command(second, "CWD /mc1");
 		assert(reply(11) == 250);
 		passive_listing(first, 21);
-		assert(strstr((char *)sockets[21].output, " APP_LAUNCHSTATION\r\n") &&
+		assert(strstr((char *)sockets[21].output, " APP_R3LAUNCHELF\r\n") &&
 			   strstr((char *)sockets[21].output, " file.elf\r\n") &&
 			   !strstr((char *)sockets[21].output, " other card.txt\r\n"));
 		passive_listing(second, 22);
 		assert(strstr((char *)sockets[22].output, " other card.txt\r\n") &&
 			   !strstr((char *)sockets[22].output, " file.elf\r\n"));
-		command(first, "CWD APP_LAUNCHSTATION");
+		command(first, "CWD APP_R3LAUNCHELF");
 		assert(reply(10) == 250);
 		passive_listing(first, 23);
-		assert(strstr((char *)sockets[23].output, " LAUNCHSTATION.ELF\r\n"));
+		assert(strstr((char *)sockets[23].output, " R3LAUNCHELF.ELF\r\n"));
 		command(first, "PWD");
-		assert(strstr((char *)sockets[10].output, "/mc0/APP_LAUNCHSTATION/"));
-		command(first, "SIZE LAUNCHSTATION.ELF");
+		assert(strstr((char *)sockets[10].output, "/mc0/APP_R3LAUNCHELF/"));
+		command(first, "SIZE R3LAUNCHELF.ELF");
 		assert(!strcmp((char *)sockets[10].output, "213 23\r\n"));
-		assert(!FileSystem_OpenFile(&first->m_kContext, "LAUNCHSTATION.ELF", FM_READ, 0));
+		assert(!FileSystem_OpenFile(&first->m_kContext, "R3LAUNCHELF.ELF", FM_READ, 0));
 		start_data(first, 24, DATAACTION_RETR);
 		while (first->m_iDataSocket >= 0)
 			FtpClient_OnDataWrite(first);
 		assert(reply(10) == 226 && sockets[24].out == 23 && !memcmp(sockets[24].output, payload, 23));
 		command(first, "CWD /mc0/missing");
-		assert(reply(10) == 550 && !strcmp(first->m_kContext.m_Path, "/mc0/APP_LAUNCHSTATION/"));
+		assert(reply(10) == 550 && !strcmp(first->m_kContext.m_Path, "/mc0/APP_R3LAUNCHELF/"));
 		command(first, "CDUP");
 		assert(reply(10) == 250 && !strcmp(first->m_kContext.m_Path, "/mc0/"));
 		command(first, "CDUP");

@@ -147,8 +147,8 @@ int main(void) {
  for(int unit=0;unit<2;unit++)for(int reboot=0;reboot<2;reboot++) {
   char party[32],path[MAX_PATH],live[MAX_PATH];
   snprintf(party,sizeof(party),"dvr_hdd0:%s",volumes[unit]);
-  snprintf(path,sizeof(path),"dvr_hdd0:/%s/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",volumes[unit]);
-  snprintf(live,sizeof(live),"dvr_pfs%d:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF",unit);
+  snprintf(path,sizeof(path),"dvr_hdd0:/%s/APP_R3LAUNCHELF/R3LAUNCHELF.ELF",volumes[unit]);
+  snprintf(live,sizeof(live),"dvr_pfs%d:/APP_R3LAUNCHELF/R3LAUNCHELF.ELF",unit);
   assert(getDVRPPartyMountIndex(party)==unit);
   int calls=loader_calls;
   RunLoaderElf(live,party,path,1,reboot);

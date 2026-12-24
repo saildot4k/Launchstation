@@ -1,5 +1,5 @@
-#ifndef LAUNCHSTATION_FTP_SESSION_H
-#define LAUNCHSTATION_FTP_SESSION_H
+#ifndef R3LAUNCHELF_FTP_SESSION_H
+#define R3LAUNCHELF_FTP_SESSION_H
 #include "ftp_protocol.h"
 #ifdef ETH
 /* Main thread only. Caller drains background IO before beginning. */

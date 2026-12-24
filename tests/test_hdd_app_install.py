@@ -41,7 +41,7 @@ code = r'''
 #define MAX_PATH 1025
 #define MAX_RECURSE 16
 #define APP_MAX_ASSET (512*1024)
-#define APP_TEMP "ata0:/LAUNCHSTATION_APP_TEMP"
+#define APP_TEMP "ata0:/R3LAUNCHELF_APP_TEMP"
 #define MOUNT_LIMIT 4
 #define FIO_O_RDONLY O_RDONLY
 #define FIO_O_WRONLY O_WRONLY

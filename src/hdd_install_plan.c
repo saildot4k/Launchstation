@@ -477,7 +477,7 @@ int hddInstallConfig(const HddInstall *in, int mbr, char *out, size_t capacity)
     int used, n;
     if (mbr) {
         used = snprintf(out, capacity,
-            "# Installed by Launchstation from PSBBN DP %.7s\n"
+            "# Installed by R3LaunchELF from PSBBN DP %.7s\n"
             "boot_auto = %s\n%sboot_cross = %s\n"
             "cdrom_skip_ps2logo = 0\ncdrom_disable_gameid = 0\ncdrom_use_dkwdrv = 0\n"
             "ps1drv_enable_fast = 0\nps1drv_enable_smooth = 0\nps1drv_use_ps1vn = 1\n"
@@ -513,7 +513,7 @@ int hddInstallConfig(const HddInstall *in, int mbr, char *out, size_t capacity)
     }
 
     used = snprintf(out, capacity,
-        "# Installed by Launchstation from PSBBN DP %.7s\n"
+        "# Installed by R3LaunchELF from PSBBN DP %.7s\n"
         "boot_auto = $HOSDSYS\nOSDSYS_video_mode = AUTO\n"
         "OSDSYS_selected_color = 0x10,0x80,0xE0,0x80\nOSDSYS_unselected_color = 0x33,0x33,0x33,0x80\n"
         "OSDSYS_scroll_menu = 1\nOSDSYS_menu_x = 320\nOSDSYS_menu_y = 110\n"

@@ -1,7 +1,7 @@
-# Standalone hardware self-test. Does not read or write Launchstation settings.
-project: launchstation-vu-probe
+# Standalone hardware self-test. Does not read or write R3LaunchELF settings.
+project: r3launchelf-vu-probe
 targets:
-  - name: launchstation-vu-probe
+  - name: r3launchelf-vu-probe
     type: ee
     sources:
       - main.c

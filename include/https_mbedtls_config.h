@@ -3,8 +3,8 @@
  * Keep authenticated TLS 1.2/1.3, ECDHE RSA/ECDSA, AES and ChaCha20, SHA-2,
  * PEM trust anchors, SNI, certificate dates and verification diagnostics.
  */
-#ifndef LAUNCHSTATION_HTTPS_MBEDTLS_CONFIG_H
-#define LAUNCHSTATION_HTTPS_MBEDTLS_CONFIG_H
+#ifndef R3LAUNCHELF_HTTPS_MBEDTLS_CONFIG_H
+#define R3LAUNCHELF_HTTPS_MBEDTLS_CONFIG_H
 
 /* The PS2 transport, clock and entropy collector live in https_client.c. */
 #undef MBEDTLS_NET_C

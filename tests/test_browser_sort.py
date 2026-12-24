@@ -143,7 +143,7 @@ int main(void) {
 '''
 compiler = shutil.which("gcc") or shutil.which("cc")
 assert compiler, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-browser-sort-") as folder:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-browser-sort-") as folder:
     source, binary = Path(folder) / "sort.c", Path(folder) / "sort"
     source.write_text(code)
     subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",

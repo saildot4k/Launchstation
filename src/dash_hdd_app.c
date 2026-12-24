@@ -15,7 +15,7 @@
 #include <malloc.h>
 #include <zlib.h>
 
-#define APP_TEMP "ata0:/LAUNCHSTATION_APP_TEMP"
+#define APP_TEMP "ata0:/R3LAUNCHELF_APP_TEMP"
 #define APP_MAX_ASSET (512 * 1024)
 typedef struct {
     SaveArchive save;

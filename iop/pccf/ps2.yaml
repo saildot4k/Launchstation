@@ -1,4 +1,4 @@
-project: launchstation_pccf
+project: r3launchelf_pccf
 targets:
   - name: pccf
     type: iop

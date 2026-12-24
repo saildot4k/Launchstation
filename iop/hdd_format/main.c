@@ -17,7 +17,7 @@
 #endif
 #include "hdd_format_rpc.h"
 
-IRX_ID("LaunchstationFormat", 1, 2);
+IRX_ID("R3LaunchELFFormat", 1, 2);
 
 static SifRpcDataQueue_t queue;
 static SifRpcServerData_t server;

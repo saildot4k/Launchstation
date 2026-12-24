@@ -1,4 +1,4 @@
-# Launchstation issue triage, October 17, 2026
+# R3LaunchELF issue triage, October 17, 2026
 
 Baseline: `ec3723f26c43e04cbfa7227e970302684aed4bbc` on master. Reports #167-175 cite that build and SCPH-30001R. Existing PRs #176 and #177 retain separate branches. This PR contains the related UI and clock work.
 
@@ -14,7 +14,7 @@ Baseline: `ec3723f26c43e04cbfa7227e970302684aed4bbc` on master. Reports #167-175
 | 3 | #170 MASS path shown as USB | Browser breadcrumb displays `massN:` for internal `usbN:` paths. Filesystem paths and device identity remain unchanged. | Both USB units and long nested paths. |
 | 3 | #169 exit label overflow | Exit confirmations use `Leave`; descriptive title/body remain intact. | Console confirmation layout. |
 | 4 | #125 dead-battery clock | Optional software clock with saved local checkpoint in DASHBOARD.CNF; no RTC read needed for a valid seed, existing Save/Discard controls, switch back to hardware clock. | Power-cycle persistence on the configured writable storage. Unpowered elapsed time cannot be inferred without a working RTC or an external time source. It resumes the last saved checkpoint, not a claim of correct wall time after unplugging. |
-| 4 | #138 boot checks | Boot diagnostics remain gated; automatic driver startup uses branded `Starting Launchstation` feedback with driver details suppressed. Actual initialization is preserved. | Reporter confirmation that this meets desired boot presentation. |
+| 4 | #138 boot checks | Boot diagnostics remain gated; automatic driver startup uses branded `Starting R3LaunchELF` feedback with driver details suppressed. Actual initialization is preserved. | Reporter confirmation that this meets desired boot presentation. |
 | Deferred | #160 stock PS2 effects | User explicitly requested skipping sound asset changes during this task. | No stock sound pack added; audio effort remains on reset recovery and latency evidence. |
 
 ## Existing PR #177

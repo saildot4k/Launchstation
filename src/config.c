@@ -494,7 +494,7 @@ char *preloadCNF(char *path)
 }
 //------------------------------
 //endfunc preloadCNF
-// Save LAUNCHSTATION.CNF
+// Save R3LAUNCHELF.CNF
 //---------------------------------------------------------------------------
 /* Capture on the UI thread before queuing a save. No device access. */
 char *configBuildSaveText(int *out_size)
@@ -697,7 +697,7 @@ void initConfig(void)
 //------------------------------
 //endfunc initConfig
 //---------------------------------------------------------------------------
-// Load LAUNCHSTATION.CNF
+// Load R3LAUNCHELF.CNF
 // Return value: 0==OK, -1==failure
 //---------------------------------------------------------------------------
 int loadConfig(char *mainMsg, char *CNF)

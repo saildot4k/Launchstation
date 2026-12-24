@@ -2840,7 +2840,7 @@ static void drawDetails(float scroll)
 	} else if (p->type == HP_SYSTEM)
 		dashTextWrap(x + 16, y, w - 32, 3, "Reserved for the system. It cannot be changed.", DASH_FS_CAPTION, DASH_C_TEXT3, 17);
 	else
-		dashTextWrap(x + 16, y, w - 32, 3, "Not a PFS or HDL partition; Launchstation cannot open it.", DASH_FS_CAPTION, DASH_C_TEXT3, 17);
+		dashTextWrap(x + 16, y, w - 32, 3, "Not a PFS or HDL partition; R3LaunchELF cannot open it.", DASH_FS_CAPTION, DASH_C_TEXT3, 17);
 }
 
 static void hddScene(void)

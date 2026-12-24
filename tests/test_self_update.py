@@ -39,23 +39,23 @@ assert '"Install update"' in tools
 assert "SHA-256 verified and installed in place" in tools
 
 assert "src/self_update.c" in yaml
-assert "sha256sum Launchstation.ELF > Launchstation.ELF.sha256" not in workflow
-assert "artifacts/Launchstation.ELF.sha256#SHA-256" not in workflow
+assert "sha256sum R3LAUNCHELF.ELF > R3LAUNCHELF.ELF.sha256" not in workflow
+assert "artifacts/R3LAUNCHELF.ELF.sha256#SHA-256" not in workflow
 assert "scripts/package_apps.py" in workflow
 
 print("PASS: native updater verifies GitHub release digests, checks space, verifies and replaces without backups")
 
-assert '#embed "../res/LAUNCHSTATION-CA.PEM"' in http_c
-assert "LAUNCHSTATION-CA.PEM" in tools and "WLE-UPDATE-CA.PEM" not in tools
+assert '#embed "../res/R3LAUNCHELF-CA.PEM"' in http_c
+assert "R3LAUNCHELF-CA.PEM" in tools and "WLE-UPDATE-CA.PEM" not in tools
 assert ".PEM" not in update
-update_ca = (root / "res/LAUNCHSTATION-CA.PEM").read_text()
+update_ca = (root / "res/R3LAUNCHELF-CA.PEM").read_text()
 assert update_ca.count("-----BEGIN CERTIFICATE-----") >= 2
 
 # Controller variants select matching package and ELF names.
 header = (root / "include/self_update.h").read_text()
 assert '#ifdef DS34' in header
-assert '"APP_LAUNCHSTATION-DS"' in header and '"APP_LAUNCHSTATION"' in header
-assert '"LAUNCHSTATION-DS.ELF"' in header and '"LAUNCHSTATION.ELF"' in header
+assert '"APP_R3LAUNCHELF-DS"' in header and '"APP_R3LAUNCHELF"' in header
+assert '"R3LAUNCHELF-DS.ELF"' in header and '"R3LAUNCHELF.ELF"' in header
 assert 'releaseAssetDigest(response.body, SELF_UPDATE_ASSET' in tools
 
 assert '.BAK' not in update

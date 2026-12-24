@@ -1,4 +1,4 @@
-# Launchstation FTP integration
+# R3LaunchELF FTP integration
 
 The standard PS2BUILD target embeds this directory as `ps2ftpd.irx`.
 FTP is an exclusive file-transfer mode. It has its own filesystem adapter;

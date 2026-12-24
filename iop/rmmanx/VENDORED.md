@@ -1,6 +1,6 @@
 # PSX remote receiver
 
-Launchstation builds the DVRP variant of [PS2SDK's remote driver](https://github.com/ps2dev/ps2sdk/tree/329e2bb43287e16af16c4dde1c614e2662c24468/iop/input/rmman).
+R3LaunchELF builds the DVRP variant of [PS2SDK's remote driver](https://github.com/ps2dev/ps2sdk/tree/329e2bb43287e16af16c4dde1c614e2662c24468/iop/input/rmman).
 The upstream revision is `329e2bb43287e16af16c4dde1c614e2662c24468`.
 The [upstream Makefile](https://github.com/ps2dev/ps2sdk/blob/329e2bb43287e16af16c4dde1c614e2662c24468/iop/input/rmmanx/Makefile) selects this variant with
 `BUILDING_RMMAN2` and `BUILDING_RMMANX`. The PS2BUILD project uses the same
