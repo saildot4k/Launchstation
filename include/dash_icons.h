@@ -66,6 +66,9 @@ enum DashIcon {
 	DI_BOOT_FLAG_ENABLED,
 	DI_CDVD_RIPPER,
 	DI_INJECT_APA_HEADER,
+	DI_REPAIR_APA_PASSWORDS,
+	DI_BACKUP_PARTITION,
+	DI_RESTORE_PARTITION,
 	DI_CUT,     /* first small icon in the atlas margin, after the grid icons */
 	DI_COPY,
 	DI_PASTE_RENAME, /* pencil with a small upper-right plus */

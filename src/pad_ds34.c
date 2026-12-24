@@ -29,6 +29,9 @@ static volatile int recovery_alarm_id = -1;
 
 void clearPadPressState(void)
 {
+#ifdef DVRP
+	psxRemoteClear();
+#endif
 	memset(old_pad_t, 0, sizeof(old_pad_t));
 	memset(new_pad_t, 0, sizeof(new_pad_t));
 	memset(paddata_t, 0, sizeof(paddata_t));
@@ -198,6 +201,9 @@ int readpad_noKBnoRepeat(void)
 	}                                                                     // ends for
 	new_pad = new_pad_t[0] | new_pad_t[1] | new_pad_t[2] | new_pad_t[3];  // This has only new button bits
 	paddata = paddata_t[0] | paddata_t[1] | paddata_t[2] | paddata_t[3];  // This has all pressed button bits
+#ifdef DVRP
+	if (psxRemoteMerge(&paddata, &new_pad, 0)) return 1;
+#endif
 	return (ret[0] | ret[1] | ret[2] | ret[3]);
 }
 //------------------------------
@@ -272,6 +278,9 @@ int readpad_no_KB(void)
 
 	new_pad = new_pad_t[0] | new_pad_t[1] | new_pad_t[2] | new_pad_t[3];
 	paddata = paddata_t[0] | paddata_t[1] | paddata_t[2] | paddata_t[3];  // This has all pressed button bits
+#ifdef DVRP
+	if (psxRemoteMerge(&paddata, &new_pad, 1)) return 1;
+#endif
 	return (ret[0] | ret[1] | ret[2] | ret[3]);
 }
 //------------------------------
@@ -510,6 +519,9 @@ int setupPad(void)
 
 	padtype_t[2] = 2;
 	padtype_t[3] = 2;
+#ifdef DVRP
+	psxRemoteStart();
+#endif
 	padPollingInit();
 	return 1;
 }

@@ -8,6 +8,9 @@ void setStartupDriverStatusQuiet(int quiet);
 void closeKeyboardIfOpened(void);
 
 void Reset(void);
+#ifdef DVRP
+int loadPsxRemoteModules(void);
+#endif
 /* Installer fault recovery: stop the old IOP first, rebuild clients only after
  * the worker has unwound its old RPC stack. Both run on the UI thread. */
 int resetInstallerIopTransport(void);
@@ -42,6 +45,9 @@ int isMemoryCardRpcReady(void);
 void ensureMemoryCardPortAccessible(int port);
 void rebootIopAndReloadCoreStack(void);
 void rebootIopAndReloadCoreStackSilent(void);
+#if defined(DVRP) && !defined(NO_IOP_RESET)
+int resetPsxFormatIop(int reload);
+#endif
 /* Healthy UI-thread reset, suppressing optional UDP debug networking. */
 void rebootInstallerIopForExtraction(void);
 int loadSecrSifModule(void);

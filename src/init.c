@@ -77,6 +77,8 @@ IMPORT_BIN2C(ds34bt_irx);
 #ifdef DVRP
 IMPORT_BIN2C(ps2atad_irx);
 IMPORT_BIN2C(dvrdrv_irx);
+IMPORT_BIN2C(dvrmisc_irx);
+IMPORT_BIN2C(rmmanx_irx);
 IMPORT_BIN2C(dvrfile_irx);
 #endif
 
@@ -186,6 +188,8 @@ static u8 have_mx4sio = 0;
 static u8 have_DVRP_HDD_modules = 0;
 static u8 have_ps2atad = 0;
 static u8 have_dvrdrv = 0;
+static u8 have_dvrmisc = 0;
+static u8 have_rmmanx = 0;
 static u8 have_dvrfile = 0;
 #endif
 
@@ -270,6 +274,21 @@ enum network_stack_mode {
 	NETWORK_STACK_CLIENT,
 };
 static int network_stack_mode = NETWORK_STACK_NONE;
+
+/* The IP drivers consume their arguments once, when the IOP loads them.
+ * if_conf contains all three NUL-terminated fields with zeroed padding.
+ * Compare the actual values so reverting an edit needs no reset. */
+static char resident_ip_config[IPCONF_MAX_LEN];
+
+static int networkConfigCurrent(void)
+{
+#ifdef UDPFS
+	if (have_udpfs_ministack)
+		return !memcmp(resident_ip_config, if_conf, sizeof(resident_ip_config));
+#endif
+	return !have_ps2ip || !memcmp(resident_ip_config, if_conf, sizeof(resident_ip_config));
+}
+
 #ifdef UDPTTY
 /* Do not reload the debug IP stack into a session reserved for another mode. */
 static int network_stack_switching = 0;
@@ -583,6 +602,7 @@ static int load_ps2ip(void)
 		ip_args_len = if_conf_len;
 		ip_args = &if_conf[0];
 #endif
+		memcpy(resident_ip_config, if_conf, sizeof(resident_ip_config));
 		ID = SifExecModuleBuffer(ps2ip_irx, size_ps2ip_irx, ip_args_len, ip_args, &ret);
 		DPRINTF(" [PS2IP]: ID=%d, ret=%d\n", ID, ret);
 		have_ps2ip = (ID >= 0 && ret == 0);
@@ -673,6 +693,39 @@ static int load_ps2hdd_stack(int with_ata_bd)
 //endfunc load_ps2hdd_stack
 //---------------------------------------------------------------------------
 #ifdef DVRP
+static int psxModuleResident(int status)
+{
+	/* 0 = resident, 2 = removable. 1 means the module did not stay loaded. */
+	return status == 0 || status == 2;
+}
+
+static int loadPsxModule(u8 *loaded, u8 *image, int size)
+{
+	if (!*loaded) {
+		int status = -1;
+		*loaded = SifExecModuleBuffer(image, size, 0, NULL, &status) >= 0 && psxModuleResident(status);
+	}
+	return *loaded;
+}
+
+static int loadDvrDriver(void)
+{
+	return loadPsxModule(&have_dvrdrv, dvrdrv_irx, size_dvrdrv_irx);
+}
+
+static int loadDvrControl(void)
+{
+	return loadDvrDriver() && loadPsxModule(&have_dvrmisc, dvrmisc_irx, size_dvrmisc_irx);
+}
+
+/* The built-in receiver needs DEV9 and DVR control, independent of the
+ * ATA/HDD stack, partition mounts and the DVR file service. */
+int loadPsxRemoteModules(void)
+{
+	return console_is_PSX && load_ps2dev9() && loadDvrControl() &&
+	       loadPsxModule(&have_rmmanx, rmmanx_irx, size_rmmanx_irx);
+}
+
 static int __attribute__((unused)) load_ps2atad_stack(void)
 {
 	int ret, ID __attribute__((unused));
@@ -703,7 +756,7 @@ static int __attribute__((unused)) load_ps2atad_stack(void)
 	if (!have_ps2atad) {
 		ID = SifExecModuleBuffer(ps2atad_irx, size_ps2atad_irx, 0, NULL, &ret);
 		DPRINTF(" [PS2ATAD]: ID=%d, ret=%d\n", ID, ret);
-		have_ps2atad = (ID >= 0 && ret >= 0);
+		have_ps2atad = (ID >= 0 && psxModuleResident(ret));
 	}
 	if (!have_ps2atad)
 		return 0;
@@ -711,12 +764,12 @@ static int __attribute__((unused)) load_ps2atad_stack(void)
 	if (!have_ps2hdd) {
 		ID = SifExecModuleBuffer(ps2hdd_irx, size_ps2hdd_irx, sizeof(hddarg), hddarg, &ret);
 		DPRINTF(" [PS2HDD]: ID=%d, ret=%d\n", ID, ret);
-		have_ps2hdd = (ID >= 0 && ret >= 0);
+		have_ps2hdd = (ID >= 0 && psxModuleResident(ret));
 	}
 	if (have_ps2hdd && !have_ps2fs) {
 		ID = SifExecModuleBuffer(ps2fs_irx, size_ps2fs_irx, sizeof(pfsarg), pfsarg, &ret);
 		DPRINTF(" [PS2FS]: ID=%d, ret=%d\n", ID, ret);
-		have_ps2fs = (ID >= 0 && ret >= 0);
+		have_ps2fs = (ID >= 0 && psxModuleResident(ret));
 	}
 	if (have_ps2hdd && have_ps2fs)
 		prepareDev9Poweroff();
@@ -764,6 +817,9 @@ int prepareExploitSignerIop(void)
 
 #ifdef DS34
 	stopDs34Input();
+#endif
+#ifdef DVRP
+	psxRemoteStop();
 #endif
 	closeKeyboardIfOpened();
 	unmountAll();
@@ -925,6 +981,7 @@ static void load_udpfs_stack(void)
 	}
 
 	if (!have_udpfs_ministack) {
+		memcpy(resident_ip_config, if_conf, sizeof(resident_ip_config));
 		snprintf(ministack_arg, sizeof(ministack_arg), "ip=%s", ip);
 		ID = SifExecModuleBuffer(udpfs_ministack_irx, size_udpfs_ministack_irx,
 		                         (int)strlen(ministack_arg) + 1, ministack_arg, &ret);
@@ -944,7 +1001,7 @@ static void load_udpfs_stack(void)
 int load_udpfs(void)
 {
 	load_udpfs_stack();
-	return have_udpfs_ioman;
+	return have_udpfs_ioman && networkConfigCurrent();
 }
 //------------------------------
 //endfunc load_udpfs
@@ -960,7 +1017,7 @@ int reloadUdpfsModules(void)
 	if (getIopResetGeneration() == generation)
 		return 0;
 	load_udpfs_stack();
-	return have_udpfs_ioman;
+	return have_udpfs_ioman && networkConfigCurrent();
 #endif
 }
 //------------------------------
@@ -970,8 +1027,6 @@ int reloadUdpfsModules(void)
 #ifdef DVRP
 static void load_ps2dvr(void)
 {
-	int ret, ID __attribute__((unused));
-
 	if (!have_dvrdrv || !have_dvrfile || !have_ps2hdd || !have_ps2fs)
 		showLoadingModulesMsg("dvr");
 
@@ -980,16 +1035,8 @@ static void load_ps2dvr(void)
 		return;
 	}
 
-	if (!have_dvrdrv) {
-		ID = SifExecModuleBuffer(dvrdrv_irx, size_dvrdrv_irx, 0, NULL, &ret);
-		DPRINTF(" [DVRDRV]: ID=%d, ret=%d\n", ID, ret);
-		have_dvrdrv = (ID >= 0 && ret >= 0);
-	}
-	if (have_dvrdrv && !have_dvrfile) {
-		ID = SifExecModuleBuffer(dvrfile_irx, size_dvrfile_irx, 0, NULL, &ret);
-		DPRINTF(" [DVRFILE]: ID=%d, ret=%d\n", ID, ret);
-		have_dvrfile = (ID >= 0 && ret >= 0);
-	}
+	if (loadDvrDriver())
+		loadPsxModule(&have_dvrfile, dvrfile_irx, size_dvrfile_irx);
 }
 //------------------------------
 //endfunc load_ps2dvr
@@ -2021,14 +2068,14 @@ int reloadInstallerCoreAfterReset(void)
 
 int (*iopResetBlocked)(void) = NULL;
 
-static void resetRuntimeDeviceState(int show_status)
+static int suspendRuntimeDevices(int show_status)
 {
 	/* A stack switch that needs an IOP reboot is refused where it is not
 	 * safe (the dashboard's background worker): the device access that
 	 * wanted it fails instead of hanging the console. */
 	if (iopResetBlocked != NULL && iopResetBlocked()) {
 		DPRINTF("IOP reset refused on this thread\n");
-		return;
+		return 0;
 	}
 	/* A dashboard root-card presence poll uses asynchronous libmc RPC on
 	 * the same SIO2/PADMAN IOP session. Drain it before closing PAD ports
@@ -2051,6 +2098,9 @@ static void resetRuntimeDeviceState(int show_status)
 	 * hardware and is one cause of the "UI alive, controller dead" state.
 	 */
 	closeKeyboardIfOpened();
+#ifdef DVRP
+	psxRemoteStop();
+#endif
 	padPortClose(1, 0);
 	padPortClose(0, 0);
 	padEnd();
@@ -2058,18 +2108,94 @@ static void resetRuntimeDeviceState(int show_status)
 	if (show_status)
 		showRebootingIopMsg();
 	unmountAll();
-	Reset();
+	return 1;
+}
+
+static int resumeRuntimeDevices(int keyboard)
+{
 #ifdef DS34
 	loadDs34InputModules();
 #endif
-	if (!setupPad())
+	int ready = setupPad();
+	if (!ready)
 		DPRINTF("PAD setup failed after IOP reset\n");
 	clearPadPressState();
-	DPRINTF("Starting keyboard\n");
-	startKbd();
+	if (keyboard) startKbd();
 	if (iopResetNotify != NULL)
 		iopResetNotify(1);
+	return ready;
 }
+
+static void resetRuntimeDeviceState(int show_status)
+{
+	if (!suspendRuntimeDevices(show_status)) return;
+	Reset();
+	resumeRuntimeDevices(TRUE);
+}
+
+#if defined(DVRP) && !defined(NO_IOP_RESET)
+/* pcm720's psxrepart uses OSDCNF's PSX-specific RPC 0x2f. The SDK's
+ * sceCdNoticeGameStart uses a different request and reply layout. */
+static int enterPsxMode(void)
+{
+	extern int _CdCheckSCmd(int cmd), sCmdSemaId;
+	extern SifRpcClientData_t clientSCmd;
+	extern u8 sCmdSendBuff[], sCmdRecvBuff[];
+	int result = -ETIMEDOUT;
+
+	SifInitRpc(0);
+	while (!SifIopReset("rom0:UDNL rom0:OSDCNF", 0)) {}
+	while (!SifIopSync()) {}
+	SifInitRpc(0);
+	sceCdInit(SCECdINoD);
+	for (int retry = 0; retry < 100; retry++) {
+		if (_CdCheckSCmd(0x2f)) {
+			memset(sCmdSendBuff, 0, 4);
+			int rc = SifCallRpc(&clientSCmd, 0x2f, 0, sCmdSendBuff, 4, sCmdRecvBuff, 8, NULL, NULL);
+			volatile u32 *reply = (volatile u32 *)UNCACHED_SEG(sCmdRecvBuff);
+			if (rc >= 0 && reply[0] && !(reply[1] & 0x80)) result = 0;
+			SignalSema(sCmdSemaId);
+			if (!result) break;
+		}
+		DelayThread(100000);
+	}
+	sceCdInit(SCECdEXIT);
+	return result;
+}
+
+/* Use ATAD alone for both sides of the boundary change. Never issue
+ * DEV9OFF or IDLE against the old disk geometry after SETMAXLBA28. */
+int resetPsxFormatIop(int reload)
+{
+	int result = 0;
+	if (!console_is_PSX || !suspendRuntimeDevices(FALSE)) return -EBUSY;
+	if (!reload) idleDev9StorageBeforeReset();
+	if (have_cdvd) sceCdInit(SCECdEXIT);
+	fileXioExit();
+	SifLoadFileExit();
+	clearIopModuleState();
+	if (!reload) {
+		resetUsbHostControllerBeforeIopReset();
+		result = enterPsxMode();
+	}
+	Reset();
+	/* An external keyboard map can load another storage stack or mount
+	 * a partition. Keep the format session on ATAD exclusively. */
+	int ready = resumeRuntimeDevices(FALSE);
+	if (result < 0) return result;
+	if (!ready && !reload) return -EIO;
+	if (!load_ps2atad_stack()) return -EIO;
+	have_HDD_modules = 1;
+	block_storage_stack_mode |= BLOCK_STACK_HDD;
+	if (!loadDvrControl() || !loadPsxModule(&have_dvrfile, dvrfile_irx, size_dvrfile_irx))
+		return -EIO;
+	have_DVRP_HDD_modules = 1;
+	if (reload && (SifLoadModule("rom0:PFLASH", 0, NULL) < 0 ||
+	               SifLoadModule("rom0:PXFROMMAN", 0, NULL) < 0))
+		return -EIO;
+	return 0;
+}
+#endif
 
 void rebootIopAndReloadCoreStack(void)
 {
@@ -2151,7 +2277,9 @@ static void switchBlockStorageStack(int target_mode)
 #if defined(ETH) || defined(UDPFS)
 static int switchNetworkStack(int target_mode)
 {
-	if (network_stack_mode == target_mode)
+	/* Reconfigure at the next network operation, never inside an editor
+	 * or a background settings write. Reuse the normal guarded reset. */
+	if (network_stack_mode == target_mode && networkConfigCurrent())
 		return 1;
 
 	if (network_stack_mode != NETWORK_STACK_NONE) {
@@ -2596,7 +2724,7 @@ int isFtpServerRunning(void)
 
 int isFtpNetworkReady(void)
 {
-	return network_stack_mode == NETWORK_STACK_FTP && have_NetModules &&
+	return network_stack_mode == NETWORK_STACK_FTP && networkConfigCurrent() && have_NetModules &&
 	       have_ps2ftpd && have_ps2ip && have_ps2smap && ps2dev9_loaded;
 }
 
@@ -2787,6 +2915,8 @@ static void clearIopModuleState(void)
 	have_DVRP_HDD_modules = 0;
 	have_ps2atad = 0;
 	have_dvrdrv = 0;
+	have_dvrmisc = 0;
+	have_rmmanx = 0;
 	have_dvrfile = 0;
 #endif
 	resetUsbMassRuntimeState();
@@ -2867,7 +2997,7 @@ int isPathDeviceStackLoaded(const char *path)
 		return have_HDD_modules && (block_storage_stack_mode & BLOCK_STACK_HDD);
 #ifdef ETH
 	if (!strncmp(path, "host:", 5))
-		return have_ps2host && have_ps2ip && have_ps2smap && ps2dev9_loaded;
+		return have_ps2host && have_ps2ip && have_ps2smap && ps2dev9_loaded && networkConfigCurrent();
 #endif
 #ifdef XFROM
 	if (!strncmp(path, "xfrom", 5))
@@ -2893,7 +3023,7 @@ int isPathDeviceStackLoaded(const char *path)
 #endif
 #ifdef UDPFS
 	if (!strncmp(path, "udpfs", 5))
-		return have_udpfs_ioman;
+		return have_udpfs_ioman && networkConfigCurrent();
 #endif
 	if (!strncmp(path, "cdfs", 4) || !strncmp(path, "cdrom", 5))
 		return have_cdvd;

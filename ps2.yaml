@@ -18,6 +18,16 @@
 project: wLaunchELF
 
 targets:
+  # PS2BUILD packages the SIO2 receiver. Build the PSX DVRP variant here.
+  - name: rmmanx
+    type: iop
+    sources: [iop/rmmanx/rmman.c]
+    include_dirs: [iop/rmmanx]
+    imports_lst: iop/rmmanx/imports.lst
+    exports_tab: iop/rmmanx/exports.tab
+    defines: [BUILDING_RMMAN2, BUILDING_RMMANX]
+    headers: [intrman, iomanx, loadcore, sifcmd, sifman, stdio, threadman, vblank]
+
   - name: udpfs_smap
     type: iop
     sources: [iop/udpfs_smap/src/main.c, iop/udpfs_smap/src/smap.c, iop/udpfs_smap/src/xfer.c]
@@ -340,6 +350,8 @@ targets:
       - src/filer_save_progress.c
       - src/hdd.c
       - src/hdd_filesystem.c
+      - src/hdd_backup.c
+      - src/hdd_backup_ps2.c
       - src/hdd_app.c
       - src/dash_hdd_app.c
       - src/dash_cdvd_rip.c
@@ -352,6 +364,7 @@ targets:
       - src/hdd_format_recovery.c
       - src/hdd_format_upcase.c
       - src/hdd_format_ps2.c
+      - src/hdd_format_psx.c
       - src/hdd_install_plan.c
       - src/hdd_install_log.c
       - src/hdd_install_recovery.c
@@ -383,6 +396,7 @@ targets:
       - src/makeicon.c
       - src/chkesr.c
       - src/pad.c
+      - src/psx_remote.c
       - src/dash_main.c
       - src/dash_clock_sync.c
       - src/dash_ftp.c
@@ -463,7 +477,7 @@ targets:
       - "-Wl,--wrap=saveArchiveBuild"
       - "-L../.https-deps/lib"
     headers: [sior, audsrv]
-    libs: [iopreboot, hdd_ee, gskit, dmakit, png, z, jpeg, mc, kbd, mbedtls, mbedx509, mbedcrypto, ps2ips, cglue, m, cdvd, filexio, patches, poweroff, debug, secr, pad, audsrv]
+    libs: [iopreboot, hdd_ee, gskit, dmakit, png, z, jpeg, mc, kbd, mbedtls, mbedx509, mbedcrypto, ps2ips, cglue, m, cdvd, filexio, patches, poweroff, debug, secr, pad, rm, audsrv]
     embed_irx:
       - udpfs_smap
       - loader:loader_elf
@@ -501,6 +515,8 @@ targets:
       - extflash
       - atad:ps2atad
       - pvrdrv:dvrdrv
+      - dvrmisc
+      - rmmanx
       - dvrfile
       - mmceman
       - mx4sio_bd

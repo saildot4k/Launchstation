@@ -20,6 +20,7 @@ typedef struct
 	u32			post;			// offset/post....
 	u16			nsub;
 	u16			type;
+	u32 pfs_backup, pfs_created;
 	u32 hdl_extent, hdl_sector; /* extent plus one, zero selects normal APA I/O */
 	char		id[APA_IDMAX];
 	apa_sub_t parts[APA_MAXSUB+1];	// Partition data (0 = main partition, 1+ = sub-partition)

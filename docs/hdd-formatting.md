@@ -1,6 +1,6 @@
 # HDD formatting
 
-HDD Manager offers three destructive whole-drive formats. All formats erase
+On a standard PS2, HDD Manager offers three destructive whole-drive formats. All formats erase
 existing partitions and require the existing two confirmations, after the
 format and its capacity summary have been selected.
 
@@ -22,7 +22,70 @@ The formatter uses the ATA driver's existing 32-bit sector capacity. It rejects
 the driver's saturated-capacity sentinel for larger drives; this is not a
 formatter for disks beyond the current 2 TiB addressing limit. Disks whose
 capacity cannot be distinguished from a driver error are also refused.
-PSX/DESR internal-drive formatting remains unavailable.
+
+## APA system passwords on PS2 and PSX
+
+New APA and APA-Jail formats and PSX full rebuilds set the read and full
+access passwords for `__net` and `__system` in their APA headers. These are
+the [documented defaults](https://www.psdevwiki.com/ps2/Hard_Drive#Partitions)
+used by official software. `__sysconf` and `__common` remain password-free.
+Launchstation's own access rules stay the same.
+
+On an existing drive, open **HDD Manager → Options → Repair APA passwords**.
+This also works after choosing **Keep default partitions** on PSX. The
+check reports whether the expected passwords are already present. Review
+the proposed changes and select **Repair** to fill blank password pairs.
+Stop FTP and close any VMCs on these partitions first.
+
+Both partitions must be present. If either has a different or partially set
+password pair, the repair leaves both alone. Launchstation checks the
+headers again before writing, commits the changes together through the APA
+journal and reads them back. Repair preserves files and does not format
+the drive, change the PSX area size or touch DVR recordings. It does not
+install system files or configure a drive's ATA security settings.
+
+## PSX / DESR
+
+On a PSX, **HDD Manager → Options → Format HDD** offers two ways to
+prepare the PS2 area. This requires DVR support and IOP resets.
+
+- **Keep default partitions** is selected by default on compatible APA
+  drives. It keeps `__mbr`, `__net`, `__system`, `__sysconf` and `__common`
+  with their contents intact. It removes user partitions after `__common`.
+  The size picker excludes sizes that would cut into retained partitions.
+- **Erase entire HDD and create default partitions** rebuilds `__mbr`,
+  `__net`, `__system`, `__sysconf` and `__common` from scratch. This
+  erases **all HDD data**, including any XMB system files. The new
+  filesystems are empty. You may need to reinstall the XMB.
+
+For drives without a recognized APA format or with an incompatible layout,
+the menu defaults to **Cancel** and offers the full rebuild. A failed
+partition scan stops the operation. Launchstation never switches from
+preservation to a full rebuild automatically.
+
+**Back up both areas first.** Both options erase all DVR recordings and
+other DVR data. After the size selection, review and final confirmation,
+Launchstation changes the PS2/DVR boundary and reloads the storage drivers.
+Before creating an APA partition table it checks that the PS2 driver sees
+the selected size. It verifies all five new partitions before formatting the
+DVR area, including `__xcontents` and `__xdata`. For XMB 2.x, Launchstation
+writes `BIEXEC-SYSTEM/bootflag.txt` to internal flash to request restoration
+of DVR system files. It then returns to the PSX menu. Interrupting the
+operation can leave the disk partially formatted.
+
+The picker starts at 40 GB. Left/right change the selection by 1 GB,
+up/down or L1/R1 by 10 GB, and L2/R2 by 100 GB. The review shows the
+actual allocation in MiB. As in pcm720's psxrepart, ordinary steps use
+decimal GB, the minimum allocates 2 GiB, and the largest choice uses
+the entire available sector range after reserving 2 GiB for the DVR.
+
+The DVRP capacity request (`dvr_misc:` command `0x5691`) enables the
+LBA48 range when supported. The fallback uses the LBA28 ceiling of
+`0x0fffffff` sectors. After the reserve, that gives a maximum choice
+of 135 GB. On this screen Launchstation explains the DVR reserve and links
+to [DVRPwned by PCM720](https://github.com/pcm720/dvrpwned/releases) for
+users who want to go beyond 137 GB or use a non-Sony HDD. The notice follows
+the capacity probe, so a smaller drive with LBA48 support does not trigger it.
 
 ## Driver lifetime
 
@@ -230,7 +293,7 @@ reload. No test opens a physical disk. PS2 hardware validation is still needed.
 Native HTTPS builds offer software installation as part of formatting. All
 application binaries, icons and system resources are downloaded; none are
 bundled in Launchstation. A working network connection is required. Launchstation
-uses its embedded HTTPS CA bundle unless `WLE-UPDATE-CA.PEM` is beside the ELF.
+uses its embedded HTTPS CA bundle unless `LAUNCHSTATION-CA.PEM` is beside the ELF.
 After the two erase confirmations, the installer formats the HDD. APA-Jail
 downloads installer files to `ata0:/tmp` automatically.
 Pure APA downloads to `hdd0:__common:pfs:/PSBBN_DP_TEMP`, mounted on `pfs2:`.
@@ -243,10 +306,10 @@ available space. The `__contents` extraction target uses `pfs3:`, which keeps
 the cache mounted on `pfs2:` when resuming an older APA-Jail install staged in
 `__common`. Installed APA-Jail apps and launcher runtimes go to their configured
 `ata0:` destinations.
-No USB or MMCE download folder is needed. The CA bundle is held in EE memory
-before erasing and written to the new temporary folder, so it also works when
-the original CA file was on the formatted HDD. Use the matching release CA
-bundle; it includes the Go Daddy G2 root required by Archive.org.
+No USB or MMCE download folder is needed. The installer saves the active CA
+bundle in EE memory before erasing the drive, then writes `INSTALL_CA.PEM`
+in the temporary folder so an interrupted install can resume. The embedded
+bundle includes the Go Daddy G2 root for Archive.org.
 
 Installer file downloads make up to three attempts for transient TCP/TLS
 transport failures, interrupted responses, and HTTP 408/502/503/504. Delays are

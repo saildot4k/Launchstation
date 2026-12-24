@@ -241,7 +241,8 @@ static void dashModalMessage(int icon,const char *title,const char *body,const c
     notices++;
 }
 '''
-manual += job_source[job_source.index("static int runBootFlagJob("):job_source.index("static void partitionMenu(")]
+boot_end = job_source.index("\n}", job_source.index("static void actEnableBootFlag(")) + 2
+manual += job_source[job_source.index("static int runBootFlagJob("):boot_end]
 manual += r'''
 int main(void){
     int result;

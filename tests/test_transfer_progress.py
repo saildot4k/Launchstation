@@ -6,6 +6,14 @@ import subprocess
 import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root/'src/dash_ui.c').read_text()
+manager = (root/'src/dash_hdd.c').read_text()
+partition_job = manager[manager.index('static int runPartitionJob('):manager.index('static void actBackup(')]
+assert 'dashWorkerSubmit("Preparing...", 0,' in partition_job
+assert 'dashLoadingPartitionBegin(title, path, action == HDD_BACKUP_SAVE)' in partition_job
+backup = manager[manager.index('static void actBackup('):manager.index('static void partitionMenu(')]
+assert backup.index('runPartitionJob(j, HDD_BACKUP_ESTIMATE, path)') < backup.index('dashModalConfirmTable(title, rows, 5') < backup.index('runPartitionJob(j, HDD_BACKUP_SAVE, path)')
+for label in ('Capacity','Used space','Est. backup size','Save to','Backup size: %s'):
+    assert label in backup
 a=source.index('static void loadingTransferBytes(')
 b=source.index('void dashLoadingFrame(',a)
 header=(root/'include/dash.h').read_text()
@@ -16,6 +24,7 @@ render_source=source[source.index('static void loadingBegin('):source.index('voi
 globals_source=source[source.index('static int loading_active;'):source.index('DashLoadingView dashLoadingSetView(')]
 label_gap=next(line for line in source.splitlines() if line.startswith('#define STACKED_LABEL_GAP '))
 redraw=source[source.index('void dashLoadingRedraw('):source.index('void dashLoadingSetCancel(')]
+progress=source[source.index('static void loadingProgress('):source.index('void dashLoadingStatus(')]
 code=label_gap+'\n'+r'''
 #include <assert.h>
 #include <stdint.h>
@@ -31,6 +40,7 @@ static void dashGfxSetPopup(int value){popup=value;}
 static int dashGfxPopupActive(void){return popup;}
 static u64 tick;
 static int DashIsActive(void){return active;}
+static int isStartupDriverStatusQuiet(void){return 0;}
 static int dashWorkerOnThread(void){return worker;}
 static u64 Timer(void){return tick;}
 static void dashStrCopy(char *a,const char *b,int cap){snprintf(a,cap,"%s",b);}
@@ -86,7 +96,7 @@ static void dashGfxPopAlpha(void){}
 static void dashGfxPresent(void){draws++;}
 static void dashLoadingBegin(const char *s){loading_active=1;snprintf(loading_title,sizeof(loading_title),"%s",s);}
 static void dashLoadingEnd(void){loading_active=0;}
-'''+stats_type+'\n'+render_source+redraw+source[a:b]+r'''
+'''+stats_type+'\n'+render_source+redraw+progress+source[a:b]+r'''
 int main(void){
  loading_active=1;
  assert(DashFileProgress("Pasting file","BOOT.ELF",8ULL<<30,8ULL<<30));
@@ -212,6 +222,30 @@ int main(void){
  dashLoadingTransferFrame("Ripping disc",destination,25,100,&stats,1);
  assert(!hint[0] && !strcmp(texts[4].text,"Cancelling..."));
  assert(!strcmp(loading_status,destination) && loading_fraction==0.25f);
+ dashLoadingEnd();
+ dashLoadingPartitionBegin("Backing up: +OPL","usb0:/backups/+OPL.BIN",1);
+ assert(!strcmp(texts[0].text,"Backing up: +OPL"));
+ assert(!strcmp(texts[1].text,"Destination: usb0:/backups/+OPL.BIN") && scrolled==2);
+ loadingProgress("Checking backup size",8192,8192); loadingDraw();
+ assert(loading_fraction==1.0f && !strcmp(texts[3].text,"8192 / 8192 MiB"));
+ assert(text_count==5 && !strcmp(texts[4].text,"Checking backup size"));
+ loadingProgress("Backup size: 1.32 KiB",0,8192);assert(loading_fraction==0);
+ loadingProgress("Backup size: 1.24 MiB",123,8192);loadingDraw();
+ assert(text_count==5 && bars==2 && !hint[0]);
+ assert(!strcmp(texts[4].text,"Backup size: 1.24 MiB") && texts[4].y>texts[3].y+16);
+ assert(!strcmp(texts[2].text,"Processed") && !strcmp(texts[3].text,"123 / 8192 MiB"));
+ assert(texts[1].y+16<bar_y && bar_y+8<texts[2].y && texts[3].y==texts[2].y);
+ assert(texts[3].right && texts[2].x+texts[2].w<texts[3].x);
+ dashLoadingRedraw();
+ assert(!strcmp(texts[1].text,"Destination: usb0:/backups/+OPL.BIN"));
+ dashLoadingEnd();
+ dashLoadingPartitionBegin("Restoring: +OPL","udpfs:/a.bin",0);
+ assert(!strcmp(texts[1].text,"Source: udpfs:/a.bin"));
+ loadingProgress("Written",42,8192);loadingDraw();
+ assert(text_count==4 && !strcmp(texts[2].text,"Written"));
+ dashLoadingEnd();loadingBegin("Checking HDD");loadingDraw();
+ assert(text_count==2&&!scrolled&&!loading_partition_path[0]);
+ puts("PASS: partition transfer popup, MiB below the bar and independent size check");
  puts("PASS: numbered file title, filename, bounded rounded bar and advancing size labels matching the tab icon/text gap, average/ETA order, sizes through 64-bit and modal ownership");
 }
 '''

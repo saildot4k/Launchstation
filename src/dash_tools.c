@@ -358,7 +358,7 @@ void dashHttpsCaPath(char *path, int path_size)
     if (path_size <= 0) return;
     if (dir[0]) {
         size_t len = strlen(dir);
-        int n = snprintf(path, path_size, "%s%sWLE-UPDATE-CA.PEM", dir,
+        int n = snprintf(path, path_size, "%s%sLAUNCHSTATION-CA.PEM", dir,
                          dir[len - 1] == '/' ? "" : "/");
         if (n > 0 && n < path_size && ensurePathDeviceStackReady(path)) {
             iox_stat_t stat;

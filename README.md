@@ -14,9 +14,9 @@ The full Launchstation reference is published as a PS2-styled GitHub Pages site:
 - **Offline:** generate locally with `python docs-site/build.py --out build/docs --zip build/Launchstation-Documentation.zip`
 - **Source:** `docs-site/` in this repository
 
-**Release packages:** Standard builds ship as `APP_LAUNCHSTATION.psu` and `APP_LAUNCHSTATION.zip`, containing `APP_LAUNCHSTATION/LAUNCHSTATION.ELF`, `title.cfg`, `WLE-UPDATE-CA.PEM`, `BGM.ADP`, `icon.sys`, `list.icn`, `copy.icn`, `del.icn` and `APPINFO.PBT`. DualShock builds ship as `APP_LAUNCHSTATION-DS.psu` and `APP_LAUNCHSTATION-DS.zip`, containing `APP_LAUNCHSTATION-DS/LAUNCHSTATION-DS.ELF` and those same eight companion files. APPINFO.PBT identifies each variant and uses the seven-character commit plus its UTC timestamp as the version. Both executables are packed. PSU folders and all files within them carry the SAS timestamp (`2098-12-31 18:00:27`). Extract a ZIP to install on a filesystem, or use PSU Paste to install a PSU on a memory card. Builds whose updater only accepts older two-/four-file PSUs need a manual installation once to accept these expanded packages.
+**Release packages:** Standard builds ship as `APP_LAUNCHSTATION.psu` and `APP_LAUNCHSTATION.zip`, containing `APP_LAUNCHSTATION/LAUNCHSTATION.ELF`, `title.cfg`, `BGM.ADP`, `icon.sys`, `list.icn`, `copy.icn`, `del.icn` and `APPINFO.PBT`. DualShock builds ship as `APP_LAUNCHSTATION-DS.psu` and `APP_LAUNCHSTATION-DS.zip`, containing `APP_LAUNCHSTATION-DS/LAUNCHSTATION-DS.ELF` and those same seven companion files. APPINFO.PBT identifies each variant and uses the seven-character commit plus its UTC timestamp as the version. Both executables are packed. PSU folders and all files within them carry the SAS timestamp (`2098-12-31 18:00:27`). Extract a ZIP to install on a filesystem, or use PSU Paste to install a PSU on a memory card.
 
-**Upgrading older builds:** Updaters that accept only standalone ELFs or two-/four-file PSUs need one manual installation of the matching complete ZIP/PSU package. The updated native updater verifies GitHub commit ancestry and the matching PSU's SHA-256 digest, stages all nine release files, then replaces the ELF, metadata, CA bundle, BGM and icons. This refreshes existing bundled assets, including custom BGM; configuration files are outside the release manifest. APPINFO.PBT retains the actual installed folder and ELF names. Download and copy stages show byte progress; installation shows completed files. Legacy two-/four-file packages refresh only files present in those packages. Existing `.UPDATE` and `.PACKAGE` recovery artifacts are not overwritten by a retry; resolve them before retrying. A stale, divergent or unverifiable release is not offered as an automatic upgrade.
+**Native updates** require the matching ELF and `title.cfg`. The updater verifies GitHub commit ancestry and the matching PSU's SHA-256 digest, then stages all included files before installation. It accepts any combination of the six optional files listed above. It leaves omitted files alone and replaces included files, so back up custom music and icons first. If an older updater rejects the full PSU, install the matching ZIP or PSU manually once. Settings and any local CA override are left alone. APPINFO.PBT retains the installed folder and ELF names. Download and copy progress show bytes, and installation progress shows completed files. Resolve existing `.UPDATE` and `.PACKAGE` recovery files before retrying. The updater skips stale, divergent or unverifiable releases.
 
 The site covers installation, dashboard controls, File Browser, Apps, Text Editor, storage/device support, APA/PFS, MMCE, networking, POPStarter VCD launching, Ember PS1 image launching, Neutrino ISO launching, settings, configuration files, troubleshooting and developer notes.
 
@@ -76,9 +76,21 @@ executable uses the same settings and optional sidecars as the standard build.
 The DS34 variant still needs console validation with USB/Bluetooth controllers
 and concurrent storage access.
 
-Background music is **not embedded** in either ELF. Both installable ZIP/PSU variants include `BGM.ADP` beside the boot ELF by default. For standalone/local ELF builds, music is optional: copy `res/music.sad` unchanged beside the ELF under the name `BGM.ADP`, or omit it for a music-free installation. Native HTTPS builds include the CA bundle in the ELF. A `WLE-UPDATE-CA.PEM` beside the running ELF takes precedence over the embedded bundle.
+Background music is **not embedded** in either ELF. Both installable ZIP/PSU variants include `BGM.ADP` beside the boot ELF by default. For standalone/local ELF builds, music is optional: copy `res/music.sad` unchanged beside the ELF under the name `BGM.ADP`, or omit it for a music-free installation. Both ELFs embed the HTTPS root certificates. To override the embedded bundle, place `LAUNCHSTATION-CA.PEM` beside the running ELF. The old filename is ignored.
 Interface sound effects remain embedded. See
 [background music](docs/dashboard.md#optional-background-music).
+
+## PSX remote control
+
+Both builds automatically enable the built-in infrared receiver on PSX DESR
+consoles. You can navigate with the remote from startup, with or without a
+controller. The arrows and controller buttons work like the equivalent pad
+buttons. Enter confirms and Return cancels, following the configured Cross
+and Circle preference. Launchstation ignores recording, power and eject keys.
+
+The receiver starts again with the controllers after an IOP reset. It needs
+no DVR partition mounted. If the receiver driver fails to start, controller
+input remains available.
 
 ## Supported devices:
 | Device | Description | Visibility |
@@ -165,6 +177,27 @@ Line endings are stripped; other characters on the line are preserved.
 The target receives the normal selected/handoff path as `argv[0]`, followed by the cached line arguments.
 
 </details>
+
+### HDD partition backups
+
+On PS2 and PSX, select a PFS partition under **HDD Manager → Options → Backup partition**.
+Choose a file destination and a name for the single `.BIN` file. The backup uses
+the PFSAPA v2 format from the pfsshell patch. Free zones are treated as zeros,
+and all-zero 1 MiB chunks are omitted. The archive retains APA metadata,
+passwords, creation dates and the PFS layout across all subpartitions.
+
+Choose **Restore partition** on a formatted APA drive and select a trusted
+backup. Launchstation verifies the archive, shows the original name and
+required capacity, then asks for confirmation. Restore creates a new
+partition with the original extent sizes. It refuses existing names.
+Keep the source connected until the second pass finishes.
+
+USB, ATA file volumes, MMCE, MX4SIO, HOST and UDPFS are supported when
+available alongside the internal HDD. Enable network writes to back up over
+the network. Memory cards and VMCs are excluded. FAT32 backups must be
+smaller than 4 GiB. Use a confirmed exFAT volume or a large-file-capable
+server for larger archives. Keep a separate copy off the console before
+formatting a drive that also holds an ATA backup.
 
 ### HDD APA header injection
 

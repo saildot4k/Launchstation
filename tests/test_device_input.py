@@ -420,6 +420,7 @@ static int getPcCardCfCapacitySectors(u32 *s) { (void)s; return -1; }
 static int loadPcCardCfModules(void) { return 0; }
 """
 devcode += re.sub(r"^#include[^\n]*\n", "", devices, flags=re.M)
+devcode += function(read("src/dash_hdd.c"), "static int partitionUdpfsReady(")
 devcode += library_icon
 # Compile the browser's real root-list assembly to catch duplicate VMCs and capacity loss.
 browser = read("src/dash_browser.c")
@@ -725,6 +726,28 @@ int main(void) {
     before_reloads=udpfs_reloads;reset_generation++;resident=0;media=S_UDPFS;
     udp_gen=reset_generation;probe("udpfs:");
     assert(result && reset_generation==udp_gen && udpfs_reloads==before_reloads);
+    /* HDD Manager must notice a dead session even while both modules are
+     * resident. The retry restores APA/PFS even when the server stays down. */
+    reset_generation++;resident=0;media=S_HDD|S_UDPFS;
+    udp_gen=reset_generation;
+    assert(partitionUdpfsReady() && reset_generation==udp_gen);
+    assert(state("hdd0:")==DASH_DEV_READY && state("udpfs:")==DASH_DEV_READY);
+    udpfs_server_seen=0;
+    assert(partitionUdpfsReady() && reset_generation==++udp_gen);
+    assert((resident&(S_UDPFS|S_HDD))==(S_UDPFS|S_HDD));
+    media=S_HDD;
+    assert(!partitionUdpfsReady() && reset_generation==++udp_gen);
+    assert(state("udpfs:")==DASH_DEV_ABSENT && state("hdd0:")==DASH_DEV_READY);
+    media=S_HDD|S_UDPFS;worker_allowed=0;before=opens;
+    assert(!partitionUdpfsReady() && reset_generation==udp_gen && opens==before);
+    worker_allowed=1;reset_refused=1;
+    assert(!partitionUdpfsReady() && reset_generation==udp_gen && opens==before);
+    reset_refused=0;
+    assert(partitionUdpfsReady() && reset_generation==++udp_gen);
+    dashDevicesUdpfsUnavailable();
+    assert(state("udpfs:")==DASH_DEV_ABSENT && reset_generation==udp_gen);
+    assert(partitionUdpfsReady() && reset_generation==++udp_gen);
+    puts("PASS: partition transfers reconnect stale UDPFS once, reload HDD even offline and respect cancelled/refused resets");
     puts("PASS: offline UDPFS stays selectable; explicit retry reloads after failure, respects worker/reset refusal, reuses healthy sessions and forgets failures after reboot");
 }
 """

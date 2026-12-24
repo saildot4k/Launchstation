@@ -100,7 +100,7 @@ typedef struct { int unused; } iox_stat_t;
 static int source_ready,source_reads,snapshot_ready;
 static void dashSoundMaintain(void){assert(!source_ready&&snapshot_ready);}
 static int ensurePathDeviceStackReady(const char *p){assert(strstr(p,"udpfs:")||strstr(p,"mc0:"));source_ready=1;return 1;}
-static int wleExists(const char *p){assert(source_ready&&strstr(p,"WLE-UPDATE-CA.PEM"));return 1;}
+static int wleExists(const char *p){assert(source_ready&&strstr(p,"LAUNCHSTATION-CA.PEM"));return 1;}
 static int genGetStat(const char *p,iox_stat_t *s){(void)p;(void)s;return -ENOENT;}
 
 '''

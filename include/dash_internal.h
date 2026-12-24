@@ -712,6 +712,10 @@ void dashDevicesRefreshMemoryCards(DashDevice *devices, int count);
 typedef void (*DashProbeDone)(const char *mount, int ok, void *user);
 int dashDevicesStart(const DashDevice *dev, DashProbeDone cb, void *user);
 void dashDevicesStartForPath(const char *path);  /* driver for a path's device */
+#ifdef UDPFS
+void dashDevicesUdpfsUnavailable(void);
+int dashDevicesEnsureUdpfs(void); /* UI thread, -1 if the wait was cancelled */
+#endif
 const char *dashDiscStatus(void);
 int dashMcPresent(int port);
 int dashDevicePathReady(const char *path);
@@ -864,6 +868,7 @@ enum {
 void dashHttpsCaPath(char *path, int path_size);
 int dashPickPath(const char *title, const char *start_dir, int mode, const char *ext, char *out, int out_size);
 /* A filter returns 0 to hide a path, 1 to browse it, or 2 to use it as the destination. */
+int dashPickFileFiltered(const char *title, const char *ext, int (*filter)(const char *), char *out, int out_size);
 int dashPickFolderFiltered(const char *title, int (*filter)(const char *), char *out, int out_size);
 /* A space-separated extension list is accepted. Caller frees each path and the array. */
 int dashPickFiles(const char *title, const char *start_dir, const char *ext, char ***paths);
@@ -885,6 +890,7 @@ int dashModalSelect(const char *title, const char *const *options, int n, int in
 typedef void (*DashLoadingView)(const char *title);
 DashLoadingView dashLoadingSetView(DashLoadingView view);
 void dashLoadingBegin(const char *title);
+void dashLoadingPartitionBegin(const char *title, const char *path, int saving);
 void dashLoadingStatus(const char *status, int done, int total);
 void dashLoadingFrame(const char *status, int done, int total); /* always draws */
 /* Draw a transfer with a destination, rate, remaining time and Cancel. */

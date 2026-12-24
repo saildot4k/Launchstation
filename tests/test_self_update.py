@@ -45,7 +45,10 @@ assert "scripts/package_apps.py" in workflow
 
 print("PASS: native updater verifies GitHub release digests, checks space, verifies and replaces without backups")
 
-update_ca = (root / "res/WLE-UPDATE-CA.PEM").read_text()
+assert '#embed "../res/LAUNCHSTATION-CA.PEM"' in http_c
+assert "LAUNCHSTATION-CA.PEM" in tools and "WLE-UPDATE-CA.PEM" not in tools
+assert ".PEM" not in update
+update_ca = (root / "res/LAUNCHSTATION-CA.PEM").read_text()
 assert update_ca.count("-----BEGIN CERTIFICATE-----") >= 2
 
 # Controller variants select matching package and ELF names.
@@ -61,7 +64,7 @@ assert 'reserve_update_space(reserve)' in update
 assert 'free_bytes < (u64)package_size' in update
 assert 'dashWorkerSubmit(title, 0,' in tools
 
-for name in ("title.cfg", "WLE-UPDATE-CA.PEM", "BGM.ADP", "icon.sys", "list.icn", "copy.icn", "del.icn", "APPINFO.PBT"):
+for name in ("title.cfg", "BGM.ADP", "icon.sys", "list.icn", "copy.icn", "del.icn", "APPINFO.PBT"):
     assert f'"{name}"' in update
 assert "selfUpdateExtractPsuAppInfo" in update
 assert "publish_update_file" in update and "DashStorageProgress" in update

@@ -10,6 +10,19 @@
 - **[techwritescode](https://github.com/techwritescode)** — development collaboration; **TnA** — insight and support; **oMrRexD** — remote/FTP PC-side ecosystem reference and collaboration; **zackcage6 and FitthFox** — dashboard and file browser testing and UX feedback.
 - **[ps2dev community](https://github.com/ps2dev)** — historical driver, graphics and filesystem foundations. Additional contributors retain credit through original source comments, Git history, and upstream notices.
 
+## APA system partition compatibility
+
+The supplied patch for [AKuHAK/pfsshell](https://github.com/AKuHAK/pfsshell) and pcm720's explanation informed the system password repair feature. The [PS2 Developer Wiki partition table](https://www.psdevwiki.com/ps2/Hard_Drive#Partitions) provides the expected on-disk values used by the driver tests.
+
+## PSX remote control
+
+- **pcm720** shared the NHDDL remote implementation in [695efaf](https://github.com/pcm720/nhddl/commit/695efaf1532722f037c657e8e5005254092b0e31) and [39389aa](https://github.com/pcm720/nhddl/commit/39389aa3d42a385eef3ffa92eaa0390f8f45a339). These changes informed the receiver setup and button mappings.
+- **ps2dev** supplies the PS2SDK EE remote library and [RMMANX driver source](../iop/rmmanx/VENDORED.md), distributed under the [Academic Free License 2.0](../iop/rmmanx/PS2SDK_LICENSE.txt).
+
+## PSX HDD formatting
+
+- **psxrepart** by pcm720, [Academic Free License 3.0](licenses/psxrepart-LICENSE.txt). Launchstation adapts the supplied source snapshot's PSX mode switch, DVRP capacity query, partitioning sequence and XMB restore flag in `src/init.c` and `src/hdd_format_psx.c`. The dashboard adds its own size picker, confirmations and checks before changing the disk.
+
 ## Build SDK
 
 Launchstation is built and validated with the **PS2BUILD SDK by [TechWritesCode](https://github.com/techwritescode)**. It provides our EE/IOP toolchains, SDK packages and `ps2.yaml` build workflow, locally and in CI. Start with the [official PS2BUILD installation and guide](https://ps2.techwritescode.dev/guide/getting-started).
@@ -42,6 +55,8 @@ Upstream PS2SDK, ps2dev and ps2homebrew references below identify component auth
 | Support icon — Magnific / Flaticon | `src/dash_icons.c`, Tools tab | [Original icon](https://www.flaticon.com/free-icon/support_807303); Flaticon License, attribution required | Crossed wrench and screwdriver adapted into the shared theme-tinted icon atlas. |
 | Finish icon — Smashicons / Flaticon | `src/dash_icons.c`, HDD Manager boot flag | [Original icon](https://www.flaticon.com/free-icon/finish_2164609); Flaticon License, attribution required | Adapted into the theme-tinted icon atlas with a checkmark cutout for the enabled state. |
 | Disc icon — Flaticon | CDVD Ripper | [Original icon](https://www.flaticon.com/free-icon/disc_8263330); Flaticon License | Resampled as alpha coverage for the shared theme-tinted icon atlas. |
+| Pie Chart Partition — Freepik on Flaticon | `src/dash_icon_partition_backup.inc`, Backup and Restore partition | [Original icon](https://www.flaticon.com/free-icon/pie-chart-partition_16201) | Adapted with up and down arrows for the theme-tinted icon atlas. |
+| Reset password icon — Flaticon | `src/dash_icon_repair_apa_passwords.inc`, Repair APA passwords | [Original icon](https://www.flaticon.com/free-icon/reset-password_6726852) | Resampled for the shared theme-tinted icon atlas. |
 | Syringe icon — Flaticon | `src/dash_icon_inject_apa_header.inc`, Inject APA header | [Original icon](https://www.flaticon.com/free-icon/syringe_9583035) | Resampled for the shared theme-tinted icon atlas. |
 | PS1 and PS2 covers — CosmicScale | `res/hdd/game-mini-ps1.png`, `res/hdd/game-mini-ps2.png` | [PSBBN Definitive Project artwork](https://github.com/CosmicScale/PSBBN-Definitive-Project/tree/main/icons/art) | Bundled generic covers for game mini partitions |
 | libpng / libjpeg | `src/dash_png.c`, `src/dash_jpeg.c` | [libpng](http://www.libpng.org/pub/png/libpng.html), [Independent JPEG Group](https://www.ijg.org/) and active SDK/port terms | Image decoding sources and interfaces; inspect exact linked versions |

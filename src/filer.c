@@ -1391,15 +1391,20 @@ static int initUDPFS(void)
 #endif
 
 #ifdef ETH
-void initHOST(void)
+int initHOST(void)
 {
 	int fd;
 
 	load_ps2host();
+	if (!isPathDeviceStackLoaded("host:")) {
+		host_error = 1;
+		return 0;
+	}
 	fd = fileXioDopen("host:");
 	host_error = fd < 0;
 	if (fd >= 0)
 		fileXioDclose(fd);
+	return !host_error;
 }
 #endif
 #ifdef ETH
@@ -1411,7 +1416,8 @@ int readHOST(const char *path, FILEINFO *info, int max)
 
 	if (max <= 0)
 		return 0;
-	initHOST();
+	if (!initHOST())
+		return -ENODEV;
 	snprintf(host_path, sizeof(host_path), "%s", path);
 	if ((hfd = fileXioDopen(makeHostPath(host_path, host_path))) < 0)
 		return hfd;

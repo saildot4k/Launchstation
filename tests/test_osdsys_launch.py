@@ -8,6 +8,7 @@ root = Path(__file__).resolve().parents[1]
 actions = (root / "src/main_actions.c").read_text()
 loader = (root / "loader/loader.c").read_text()
 fileops = (root / "src/main_fileops.c").read_text()
+mounts = (root / "src/filer_mount.c").read_text()
 
 
 def function(source, signature):
@@ -41,6 +42,14 @@ code = r'''
 #define MMCE
 #define MX4SIO
 #define EXFAT
+#define DVRP
+#define MOUNT_LIMIT 4
+#define MAX_NAME 256
+#define sceMcFileAttrSubdir 1
+typedef struct {char name[MAX_NAME];struct {int AttrFile;} stats;} FILEINFO;
+static char mountedDVRPParty[MOUNT_LIMIT][MAX_NAME];
+static int latestDVRPMount,console_is_PSX=1,dvr_ready=1;
+static int loadDVRPHddModules(void) {return dvr_ready;}
 
 enum {SETTING_LK_OSDSYS, SETTING_LK_ESR};
 typedef struct {
@@ -94,7 +103,10 @@ static void LaunchArgsClear(void) {args_pending=0;args_clears++;}
 static int LaunchArgsLoadSidecarForExec(const char *path,char *msg,int size) {
  (void)msg;(void)size;sidecars++;snprintf(sidecar,sizeof(sidecar),"%s",path);return 0;
 }
+static char checked[MAX_PATH];
 static int checkELFheader(char *path) {
+ assert(!cleanups && !keep_cleanups);
+ strcpy(checked,path);
  if(!strncmp(path,"mc0:",4) && card_slot==1)return 0;
  return header_kind;
 }
@@ -141,6 +153,9 @@ static void ExecOSD(int argc,char **argv) {(void)argc;(void)argv;assert(0);}
 #define loadCdModules() ((void)0)
 '''
 for source, signature in (
+    (mounts, "int getDVRPPartyMountIndex("),
+    (mounts, "int mountDVRPParty("),
+    ((root / "src/gui_hdd0_format.c").read_text(), "int getHddDVRPParty("),
     (fileops, "int uLE_related("),
     (actions, "static int isHddLaunchPath("),
     (actions, "static const char *getLaunchArgsSidecarBasePath("),
@@ -158,7 +173,7 @@ static void reset(void) {
  iop_resets=chooser_calls=sidecars=args_pending=args_clears=screen_calls=0;order_count=0;call_order[0]=0;
  ordinary_result=encrypted_result=0;ordinary_entry=encrypted_entry=0x100000;
  header_kind=1;card_slot=0;prepare_ok=legacy_available=1;last_mode=last_kind=-1;
- selected[0]=loaded[0]=partition[0]=sidecar[0]=legacy_arg[0]=0;
+ dvr_ready=1;checked[0]=selected[0]=loaded[0]=partition[0]=sidecar[0]=legacy_arg[0]=0;
 }
 static void run(const char *path,int override,int saved,int forced,char *message) {
  char input[MAX_PATH];snprintf(input,sizeof(input),"%s",override?"TOOLS/OSDSYS":path);
@@ -193,6 +208,27 @@ int main(void) {
    }
   }
  }
+ // DVRFILE owns the fixed volumes. Validate the exact loader path before pad shutdown.
+ const char *dvr="dvr_hdd0:/__xdata/APP_LAUNCHSTATION/LAUNCHSTATION.ELF";
+ for(int reboot=0;reboot<2;reboot++) {
+  reset();run(dvr,0,reboot,0,message);
+  assert(exec_calls==1 && !strcmp(checked,"dvr_pfs1:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF"));
+  assert(!strcmp(loaded,checked) && !strcmp(selected,dvr) && !strcmp(sidecar,dvr));
+  reset();run("dvr_hdd0:/__xcontents/APP.ELF",0,reboot,0,message);
+  assert(exec_calls==1 && !strcmp(checked,"dvr_pfs0:/APP.ELF") && !strcmp(loaded,checked));
+  reset();dvr_ready=0;args_pending=1;run(dvr,0,reboot,0,message);
+  assert(!checked[0] && !loader_calls && !cleanups && !keep_cleanups && !args_pending && strstr(message,dvr));
+  reset();run("dvr_hdd0:/unknown/APP.ELF",0,reboot,0,message);
+  assert(!checked[0] && !loader_calls && !cleanups && !keep_cleanups && strstr(message,"unknown"));
+  reset();header_kind=-1;run(dvr,0,reboot,0,message);
+  assert(!loader_calls && !cleanups && !keep_cleanups && strstr(message,"LAUNCHSTATION.ELF"));
+ }
+ // Even a maximum-length DVR path must leave room for the translated error.
+ char deep[MAX_PATH]="dvr_hdd0:/__xdata/";
+ for(size_t i=strlen(deep);i<sizeof(deep)-9;i++)deep[i]=(i%100)?'a':'/';
+ strcpy(deep+sizeof(deep)-9,"/APP.ELF");
+ reset();header_kind=-1;run(deep,0,0,0,message);
+ assert(!cleanups && !keep_cleanups && strstr(message,"This_file_isnt_an_ELF") && strlen(message)<MAX_PATH);
  // No entry point counts as a failed ordinary load and triggers the encrypted fallback.
  reset();ordinary_entry=0;run("usb0:/APP.ELF",1,0,0,message);
  assert(regular_calls==1 && encrypted_calls==1 && exec_calls==1);

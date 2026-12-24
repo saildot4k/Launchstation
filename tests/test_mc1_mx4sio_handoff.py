@@ -132,6 +132,11 @@ end = widgets.index("\t\t\t\telse if (d->state", start)
 code += 'typedef struct {int state,icon;const char *browse;} DashDevice;\n'
 code += 'static void choosePickerDevice(const DashDevice *d) {\n' + widgets[start:end] + '}\n'
 code += function(widgets, 'static int pickMatchesExtension(')
+code += r'''
+#define UDPFS
+static int udpfs_failed;
+static void dashDevicesUdpfsUnavailable(void){udpfs_failed++;}
+'''
 code += function(widgets, 'static void pickListDone(')
 code += r'''
 static void reset_case(int mode,int running) {
@@ -200,6 +205,16 @@ int main(void) {
         assert(picker_roots==roots_before+1&&toasts==warnings_before+1&&!pk.loading&&!pk.n);
         free(pk.entries);pk.entries=NULL;pk.active=0;
     }
+    pk.active=pk.loading=1;pk.entries=calloc(PICK_MAX,sizeof(PickEntry));assert(pk.entries);
+    int before=picker_roots;
+    for(int stale=1;stale>=0;stale--){
+        PickListJob *failed=calloc(1,sizeof(*failed));assert(failed);
+        strcpy(failed->path,"udpfs:/backups/");failed->gen=pk.gen-stale;failed->n=-1;
+        pickListDone(failed);
+        assert(udpfs_failed==1-stale && picker_roots==before+1-stale && pk.loading==stale);
+    }
+    free(pk.entries);
+    puts("PASS: failed UDPFS listing returns to devices for a fresh retry, stale completions are ignored");
     puts("PASS: failed physical-card listings return the picker to devices with a read error");
     puts("PASS: stale absent/unknown card snapshots trigger foreground checks in either slot; picker accepts all cached card states");
     puts("PASS: mc1 resets before browser/picker reads; mc0 unchanged, cancel/refused resets safe, workers never probe MX4SIO-owned mc1");

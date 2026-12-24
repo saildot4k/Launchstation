@@ -18,10 +18,12 @@ def function(sig):
     return source[begin:pos] + "\n"
 
 
-body = function("static void resetRuntimeDeviceState(int show_status)\n{")
+body = (function("static int suspendRuntimeDevices(int show_status)\n{") +
+        function("static int resumeRuntimeDevices(int keyboard)\n{") +
+        function("static void resetRuntimeDeviceState(int show_status)\n{"))
 assert body.index("filerRootMcPollIdle();") < body.index("padPortClose(1, 0)")
 assert body.index("filerRootMcPollIdle();") < body.index("Reset();")
-assert body.index("padEnd();") < body.index("Reset();") < body.index("setupPad()")
+assert body.index("padEnd();") < body.index("Reset();") < body.index("resumeRuntimeDevices(TRUE);")
 assert body.index("iopResetNotify(0)") < body.index("dashSoundShutdown();") < body.index("Reset();")
 assert "iopResetBlocked()" in body
 assert "clearPadPressState()" in body

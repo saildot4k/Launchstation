@@ -46,6 +46,7 @@ static int entries=4;
 static int host_loads,host_use_Bsl=1;
 static char last_open[MAX_PATH];
 static void load_ps2host(void){host_loads++;}
+static int isPathDeviceStackLoaded(const char *path){assert(!strcmp(path,"host:"));return loaded;}
 static int load_udpfs(void){return loaded;}
 static int fileXioDopen(const char *path){
  assert(!strncmp(path,"udpfs:/",7)||!strncmp(path,"vmc0:/",6)||!strncmp(path,"host:",5));
@@ -62,7 +63,7 @@ static int fileXioDread(int fd,iox_dirent_t *out){
 }
 static void clearMcTable(McStat *s){memset(s,0,sizeof(*s));}
 '''
-for signature in ('char *makeHostPath(', 'void initHOST(', 'int readHOST(', 'static int initUDPFS(', 'int readUDPFS('):
+for signature in ('char *makeHostPath(', 'int initHOST(', 'int readHOST(', 'static int initUDPFS(', 'int readUDPFS('):
     code += function(signature) + '\n'
 code += function('int readGENERIC(const char *path, FILEINFO *info, int max)\n{') + function('int readVMC(')
 code += r'''
@@ -107,6 +108,7 @@ int main(void){
  reset();assert(readHOST("host:/",info,0)==0&&!opens);
  reset();strcpy(info[1].name,"untouched");assert(readHOST("host:/",info,1)==1);
  assert(!strcmp(last_open,"host:")&&!strcmp(info[1].name,"untouched"));
+ reset();loaded=0;assert(readHOST("host:/",info,4)==-ENODEV&&host_error&&!opens);
  reset();fail_open_call=1;initHOST();assert(host_error&&!closes);
  reset();fail_open_call=2;assert(readHOST("host:/",info,4)==-ENOENT&&closes==1);
  reset();fail_read_at=3;assert(readHOST("host:/",info,4)==-ETIMEDOUT&&closes==2);

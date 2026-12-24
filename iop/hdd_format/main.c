@@ -77,6 +77,32 @@ static int installBoundary(HddFormatPacket *p)
     return 0;
 }
 
+#ifdef EXFAT
+/* The BDM ioctl identifies the device, not the partition. If there are
+ * multiple FAT volumes, allow large files only when all are exFAT. */
+static int probeExfat(HddFormatPacket *p)
+{
+    struct block_device *devices[32];
+    char driver[16];
+    int found = 0;
+    memcpy(driver, p->data, sizeof(driver));
+    driver[15] = 0;
+    memset(devices, 0, sizeof(devices));
+    bdm_get_bd(devices, 32);
+    for (unsigned i = 0; i < 32; i++) {
+        struct block_device *bd = devices[i];
+        if (!bd || !bd->name || bd->devNr != p->lba || strcmp(driver, bd->name)) continue;
+        if (bd->sectorSize < 512 || bd->sectorSize > sizeof(p->data) ||
+            bd->read(bd, 0, p->data, 1) != 1) return 0;
+        const unsigned char *b = p->data;
+        if (b[510] != 0x55 || b[511] != 0xaa) continue;
+        if (get32(b + 3) == 0x41465845 && get32(b + 7) == 0x20202054) found = 1;
+        else if ((b[0] == 0xeb || b[0] == 0xe9) && b[13] && b[16]) return 0;
+    }
+    return found;
+}
+#endif
+
 static void *command(int cmd, void *data, int size)
 {
     HddFormatPacket *p = data;
@@ -86,6 +112,12 @@ static void *command(int cmd, void *data, int size)
     int ret = -EINVAL;
     if (size < 64) { p->result = -EINVAL; return p; }
     p->timeout.stage = 0;
+#ifdef EXFAT
+    if (cmd == HF_EXFAT_PROBE) {
+        p->result = !active && size >= 80 && probeExfat(p);
+        return p;
+    }
+#endif
     if (cmd == HF_BEGIN || cmd == HF_INSTALL_BEGIN) {
         ata_devinfo_t *info;
         if (active) { p->result = -EBUSY; return p; }
