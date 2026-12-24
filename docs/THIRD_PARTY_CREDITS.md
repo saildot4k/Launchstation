@@ -14,6 +14,11 @@
 
 The supplied patch for [AKuHAK/pfsshell](https://github.com/AKuHAK/pfsshell) and pcm720's explanation informed the system password repair feature. The [PS2 Developer Wiki partition table](https://www.psdevwiki.com/ps2/Hard_Drive#Partitions) provides the expected on-disk values used by the driver tests.
 
+## PSX remote control
+
+- **pcm720** shared the NHDDL remote implementation in [695efaf](https://github.com/pcm720/nhddl/commit/695efaf1532722f037c657e8e5005254092b0e31) and [39389aa](https://github.com/pcm720/nhddl/commit/39389aa3d42a385eef3ffa92eaa0390f8f45a339). These changes informed the receiver setup and button mappings.
+- **ps2dev** supplies the PS2SDK EE remote library and [RMMANX driver source](../iop/rmmanx/VENDORED.md), distributed under the [Academic Free License 2.0](../iop/rmmanx/PS2SDK_LICENSE.txt).
+
 ## PSX HDD formatting
 
 - **psxrepart** by pcm720, [Academic Free License 3.0](licenses/psxrepart-LICENSE.txt). Launchstation adapts the supplied source snapshot's PSX mode switch, DVRP capacity query, partitioning sequence and XMB restore flag in `src/init.c` and `src/hdd_format_psx.c`. The dashboard adds its own size picker, confirmations and checks before changing the disk.

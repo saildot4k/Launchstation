@@ -22,7 +22,11 @@ if __name__ == "__main__":
         raise SystemExit(f"Standard ELF unexpectedly contains DS34: {required & standard}")
     if required - enabled:
         raise SystemExit(f"DS34 ELF is missing controller components: {required - enabled}")
+    remote = {"psxRemoteStart", "psxRemoteStop", "psxRemoteMerge", "RMMan_Read",
+              "rmmanx_irx", "size_rmmanx_irx", "dvrdrv_irx", "dvrmisc_irx"}
     for variant in (standard, enabled):
+        if remote - variant:
+            raise SystemExit(f"Missing PSX remote components: {remote - variant}")
         if not {"setupPad", "clearPadPressState"} <= variant:
             raise SystemExit("Controller lifecycle API missing from a variant")
-    print("PASS: standard excludes DS34; enabled ELF links polling, USB/BT clients and embedded drivers")
+    print("PASS both ELFs link PSX remote support and only the DS34 build links USB/BT controller drivers")

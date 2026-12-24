@@ -480,6 +480,12 @@ extern int semRunning,semFinish;
 extern int isRunning;
 #endif
 int setupPad(void);
+#ifdef DVRP
+void psxRemoteStart(void);
+void psxRemoteStop(void);
+void psxRemoteClear(void);
+int psxRemoteMerge(u32 *held, u32 *pressed, int repeat);
+#endif
 void padSuspendForRecovery(void);
 void padForgetAfterRecovery(void);
 int readpad(void);

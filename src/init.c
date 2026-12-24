@@ -78,6 +78,7 @@ IMPORT_BIN2C(ds34bt_irx);
 IMPORT_BIN2C(ps2atad_irx);
 IMPORT_BIN2C(dvrdrv_irx);
 IMPORT_BIN2C(dvrmisc_irx);
+IMPORT_BIN2C(rmmanx_irx);
 IMPORT_BIN2C(dvrfile_irx);
 #endif
 
@@ -187,6 +188,8 @@ static u8 have_mx4sio = 0;
 static u8 have_DVRP_HDD_modules = 0;
 static u8 have_ps2atad = 0;
 static u8 have_dvrdrv = 0;
+static u8 have_dvrmisc = 0;
+static u8 have_rmmanx = 0;
 static u8 have_dvrfile = 0;
 #endif
 
@@ -696,6 +699,33 @@ static int psxModuleResident(int status)
 	return status == 0 || status == 2;
 }
 
+static int loadPsxModule(u8 *loaded, u8 *image, int size)
+{
+	if (!*loaded) {
+		int status = -1;
+		*loaded = SifExecModuleBuffer(image, size, 0, NULL, &status) >= 0 && psxModuleResident(status);
+	}
+	return *loaded;
+}
+
+static int loadDvrDriver(void)
+{
+	return loadPsxModule(&have_dvrdrv, dvrdrv_irx, size_dvrdrv_irx);
+}
+
+static int loadDvrControl(void)
+{
+	return loadDvrDriver() && loadPsxModule(&have_dvrmisc, dvrmisc_irx, size_dvrmisc_irx);
+}
+
+/* The built-in receiver needs DEV9 and DVR control, independent of the
+ * ATA/HDD stack, partition mounts and the DVR file service. */
+int loadPsxRemoteModules(void)
+{
+	return console_is_PSX && load_ps2dev9() && loadDvrControl() &&
+	       loadPsxModule(&have_rmmanx, rmmanx_irx, size_rmmanx_irx);
+}
+
 static int __attribute__((unused)) load_ps2atad_stack(void)
 {
 	int ret, ID __attribute__((unused));
@@ -787,6 +817,9 @@ int prepareExploitSignerIop(void)
 
 #ifdef DS34
 	stopDs34Input();
+#endif
+#ifdef DVRP
+	psxRemoteStop();
 #endif
 	closeKeyboardIfOpened();
 	unmountAll();
@@ -994,8 +1027,6 @@ int reloadUdpfsModules(void)
 #ifdef DVRP
 static void load_ps2dvr(void)
 {
-	int ret, ID __attribute__((unused));
-
 	if (!have_dvrdrv || !have_dvrfile || !have_ps2hdd || !have_ps2fs)
 		showLoadingModulesMsg("dvr");
 
@@ -1004,16 +1035,8 @@ static void load_ps2dvr(void)
 		return;
 	}
 
-	if (!have_dvrdrv) {
-		ID = SifExecModuleBuffer(dvrdrv_irx, size_dvrdrv_irx, 0, NULL, &ret);
-		DPRINTF(" [DVRDRV]: ID=%d, ret=%d\n", ID, ret);
-		have_dvrdrv = (ID >= 0 && ret >= 0);
-	}
-	if (have_dvrdrv && !have_dvrfile) {
-		ID = SifExecModuleBuffer(dvrfile_irx, size_dvrfile_irx, 0, NULL, &ret);
-		DPRINTF(" [DVRFILE]: ID=%d, ret=%d\n", ID, ret);
-		have_dvrfile = (ID >= 0 && ret >= 0);
-	}
+	if (loadDvrDriver())
+		loadPsxModule(&have_dvrfile, dvrfile_irx, size_dvrfile_irx);
 }
 //------------------------------
 //endfunc load_ps2dvr
@@ -2075,6 +2098,9 @@ static int suspendRuntimeDevices(int show_status)
 	 * hardware and is one cause of the "UI alive, controller dead" state.
 	 */
 	closeKeyboardIfOpened();
+#ifdef DVRP
+	psxRemoteStop();
+#endif
 	padPortClose(1, 0);
 	padPortClose(0, 0);
 	padEnd();
@@ -2141,7 +2167,7 @@ static int enterPsxMode(void)
  * DEV9OFF or IDLE against the old disk geometry after SETMAXLBA28. */
 int resetPsxFormatIop(int reload)
 {
-	int result = 0, status;
+	int result = 0;
 	if (!console_is_PSX || !suspendRuntimeDevices(FALSE)) return -EBUSY;
 	if (!reload) idleDev9StorageBeforeReset();
 	if (have_cdvd) sceCdInit(SCECdEXIT);
@@ -2161,13 +2187,9 @@ int resetPsxFormatIop(int reload)
 	if (!load_ps2atad_stack()) return -EIO;
 	have_HDD_modules = 1;
 	block_storage_stack_mode |= BLOCK_STACK_HDD;
-	if (SifExecModuleBuffer(dvrdrv_irx, size_dvrdrv_irx, 0, NULL, &status) < 0 || !psxModuleResident(status))
+	if (!loadDvrControl() || !loadPsxModule(&have_dvrfile, dvrfile_irx, size_dvrfile_irx))
 		return -EIO;
-	have_dvrdrv = 1;
-	if (SifExecModuleBuffer(dvrmisc_irx, size_dvrmisc_irx, 0, NULL, &status) < 0 || !psxModuleResident(status) ||
-	    SifExecModuleBuffer(dvrfile_irx, size_dvrfile_irx, 0, NULL, &status) < 0 || !psxModuleResident(status))
-		return -EIO;
-	have_dvrfile = have_DVRP_HDD_modules = 1;
+	have_DVRP_HDD_modules = 1;
 	if (reload && (SifLoadModule("rom0:PFLASH", 0, NULL) < 0 ||
 	               SifLoadModule("rom0:PXFROMMAN", 0, NULL) < 0))
 		return -EIO;
@@ -2893,6 +2915,8 @@ static void clearIopModuleState(void)
 	have_DVRP_HDD_modules = 0;
 	have_ps2atad = 0;
 	have_dvrdrv = 0;
+	have_dvrmisc = 0;
+	have_rmmanx = 0;
 	have_dvrfile = 0;
 #endif
 	resetUsbMassRuntimeState();

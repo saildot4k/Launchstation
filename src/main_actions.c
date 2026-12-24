@@ -35,6 +35,9 @@ static void cleanUpForExecInternal(int end_pad_rpc)
 	 * On USB, its launcher then rebuilds a launcHER-compatible storage IOP
 	 * without PADMAN and performs no further reset before ExecPS2.
 	 */
+#ifdef DVRP
+	psxRemoteStop();
+#endif
 	padPortClose(1, 0);
 	padPortClose(0, 0);
 	if (end_pad_rpc)

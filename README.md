@@ -80,6 +80,18 @@ Background music is **not embedded** in either ELF. Both installable ZIP/PSU var
 Interface sound effects remain embedded. See
 [background music](docs/dashboard.md#optional-background-music).
 
+## PSX remote control
+
+Both builds automatically enable the built-in infrared receiver on PSX DESR
+consoles. You can navigate with the remote from startup, with or without a
+controller. The arrows and controller buttons work like the equivalent pad
+buttons. Enter confirms and Return cancels, following the configured Cross
+and Circle preference. Launchstation ignores recording, power and eject keys.
+
+The receiver starts again with the controllers after an IOP reset. It needs
+no DVR partition mounted. If the receiver driver fails to start, controller
+input remains available.
+
 ## Supported devices:
 | Device | Description | Visibility |
 |---|---|---|
