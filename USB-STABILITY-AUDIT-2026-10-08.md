@@ -280,20 +280,20 @@ inside the first USB stat RPC, which remains an unresolved console issue.
 ## 2026-10-11 regression isolation: normal USB module initialization diverged from wLE_R3Z
 
 The user confirms original wLE_R3Z and RiptOPL support their two physical USB
-devices, while Launchstation intermittently hangs inside the first
+devices, while R3LaunchELF intermittently hangs inside the first
 `fileXioGetStat("usb0:/")`. The observed failure cannot be attributed to the
 user's devices simply because they coexist.
 
 Direct source comparison against `saildot4k/wLaunchELF_R3Z` at
 `src/init.c::loadUsbModules` found a concrete change introduced in
-Launchstation's **ordinary EXFAT USB startup**:
+R3LaunchELF's **ordinary EXFAT USB startup**:
 
 - Working wLE_R3Z: `USBD -> BDM -> BDMFS_FATFS -> USBMASS_BD`.
-- Launchstation before this correction:
+- R3LaunchELF before this correction:
   `BDM -> BDMFS_FATFS -> USBD -> USBMASS_BD`.
 
 The three checked-in BDM/BDMFS_FATFS/USBMASS_BD IRX blobs have identical
-Git object hashes between the repositories. Launchstation additionally uses
+Git object hashes between the repositories. R3LaunchELF additionally uses
 the older `usbd-ra` host implementation also vendored by RiptOPL.
 This does **not** establish that initialization order is the only difference,
 but it provides a specific regression that can be restored without swapping

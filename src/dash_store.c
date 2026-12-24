@@ -2,7 +2,7 @@
 //File name:   dash_store.c
 //Dashboard persistence.
 //
-//The dashboard never modifies LAUNCHSTATION.CNF on its own. Its state lives in
+//The dashboard never modifies R3LAUNCHELF.CNF on its own. Its state lives in
 //separate files in the configured override or loaded main-config folder:
 //  DASHBOARD.CNF  settings and application scan locations
 //  DASHAPPS.CNF   favorites, pinned/recent apps and hidden paths
@@ -450,7 +450,7 @@ char *dashStoreSettingsText(const DashSettings *c, int *out_len)
 	if (buf == NULL)
 		return NULL;
 	len += snprintf(buf + len, cap - len,
-	                "# Launchstation dashboard settings (LAUNCHSTATION.CNF is not modified)\r\n"
+	                "# R3LaunchELF dashboard settings (R3LAUNCHELF.CNF is not modified)\r\n"
 	                "Dash_Enabled = %d\r\n"
 	                "Dash_StartSection = %d\r\n"
 	                "Dash_View = %d\r\n"
@@ -497,7 +497,7 @@ static char *buildLists(int *out_len)
 	buf = (char *)malloc(cap);
 	if (buf == NULL)
 		return NULL;
-	len += snprintf(buf + len, cap - len, "# Launchstation dashboard: favorites, pinned and recent apps\r\n");
+	len += snprintf(buf + len, cap - len, "# R3LaunchELF dashboard: favorites, pinned and recent apps\r\n");
 	for (i = 0; i < dashLists.npin; i++)
 		len += snprintf(buf + len, cap - len, "Pinned = %s\r\n", dashLists.pin[i]);
 	for (i = 0; i < dashLists.nfav; i++)

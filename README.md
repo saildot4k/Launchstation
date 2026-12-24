@@ -1,26 +1,30 @@
+# __R3LaunchELF__
+
+**R3LaunchELF** is a maintained PlayStation 2 file manager, executable launcher, dashboard and device toolkit built from **wLaunchELF_R3Z** and the wider wLaunchELF/uLaunchELF/LaunchELF lineage. It extends that base with the dashboard interface, modern storage/device workflows, Neutrino, POPStarter and Ember handoffs, networking tools and additional hardware support.
+
 <p align="center">
-  <img src="docs-site/static/assets/launchstation-logo.avif" alt="Launchstation — PlayStation 2 dashboard and file manager" width="800">
+  <img src="docs-site/static/assets/r3launchelf-files.png" alt="R3LaunchELF Files tab showing available devices with Memory Card Slot 1 selected" width="960">
 </p>
-
-# __Launchstation__
-
-**Launchstation** is a maintained PlayStation 2 file manager, executable launcher, dashboard and device toolkit built from **wLaunchELF_R3Z** and the wider wLaunchELF/uLaunchELF/LaunchELF lineage. It extends that base with the dashboard interface, modern storage/device workflows, Neutrino, POPStarter and Ember handoffs, networking tools and additional hardware support.
 
 ## Documentation
 
-The full Launchstation reference is published as a PS2-styled GitHub Pages site:
+The full R3LaunchELF reference is published as a PS2-styled GitHub Pages site:
 
-- **Online:** https://saildot4k.github.io/Launchstation/
-- **Offline:** generate locally with `python docs-site/build.py --out build/docs --zip build/Launchstation-Documentation.zip`
+- **Online:** https://saildot4k.github.io/R3LaunchELF/
+- **Offline:** generate locally with `python docs-site/build.py --out build/docs --zip build/R3LaunchELF-Documentation.zip`
 - **Source:** `docs-site/` in this repository
 
-**Release packages:** Standard builds ship as `APP_LAUNCHSTATION.psu` and `APP_LAUNCHSTATION.zip`, containing `APP_LAUNCHSTATION/LAUNCHSTATION.ELF`, `title.cfg`, `WLE-UPDATE-CA.PEM`, `BGM.ADP`, `icon.sys`, `list.icn`, `copy.icn`, `del.icn` and `APPINFO.PBT`. DualShock builds ship as `APP_LAUNCHSTATION-DS.psu` and `APP_LAUNCHSTATION-DS.zip`, containing `APP_LAUNCHSTATION-DS/LAUNCHSTATION-DS.ELF` and those same eight companion files. APPINFO.PBT identifies each variant and uses the seven-character commit plus its UTC timestamp as the version. Both executables are packed. PSU folders and all files within them carry the SAS timestamp (`2098-12-31 18:00:27`). Extract a ZIP to install on a filesystem, or use PSU Paste to install a PSU on a memory card. Builds whose updater only accepts older two-/four-file PSUs need a manual installation once to accept these expanded packages.
+**Release packages:** Standard builds ship as `APP_R3LAUNCHELF.psu` and `APP_R3LAUNCHELF.zip`, containing `APP_R3LAUNCHELF/R3LAUNCHELF.ELF`, `title.cfg`, `BGM.ADP`, `icon.sys`, `list.icn`, `copy.icn`, `del.icn` and `APPINFO.PBT`. DualShock builds ship as `APP_R3LAUNCHELF-DS.psu` and `APP_R3LAUNCHELF-DS.zip`, containing `APP_R3LAUNCHELF-DS/R3LAUNCHELF-DS.ELF` and those same seven companion files. APPINFO.PBT identifies each variant and uses the seven-character commit plus its UTC timestamp as the version. Both executables are packed. PSU folders and all files within them carry the SAS timestamp (`2098-12-31 14:30:58`). Extract a ZIP to install on a filesystem, or use PSU Paste to install a PSU on a memory card.
 
-**Upgrading older builds:** Updaters that accept only standalone ELFs or two-/four-file PSUs need one manual installation of the matching complete ZIP/PSU package. The updated native updater verifies GitHub commit ancestry and the matching PSU's SHA-256 digest, stages all nine release files, then replaces the ELF, metadata, CA bundle, BGM and icons. This refreshes existing bundled assets, including custom BGM; configuration files are outside the release manifest. APPINFO.PBT retains the actual installed folder and ELF names. Download and copy stages show byte progress; installation shows completed files. Legacy two-/four-file packages refresh only files present in those packages. Existing `.UPDATE` and `.PACKAGE` recovery artifacts are not overwritten by a retry; resolve them before retrying. A stale, divergent or unverifiable release is not offered as an automatic upgrade.
+**Upgrading from an earlier app name**
+
+Install the matching ZIP or PSU manually once. Copy your existing launch and tool configuration to `R3LAUNCHELF.CNF` in the same settings folder. If you use a custom CA bundle, place it beside the new ELF as `R3LAUNCHELF-CA.PEM`. Update any boot shortcuts to point to the new ELF.
+
+**Native updates** require the matching ELF and `title.cfg`. The updater verifies GitHub commit ancestry and the matching PSU's SHA-256 digest, then stages all included files before installation. It accepts any combination of the six optional files listed above. It leaves omitted files alone and replaces included files, so back up custom music and icons first. If an older updater rejects the full PSU, install the matching ZIP or PSU manually once. Settings and any local CA override are left alone. APPINFO.PBT retains the installed folder and ELF names. Download and copy progress show bytes, and installation progress shows completed files. Resolve existing `.UPDATE` and `.PACKAGE` recovery files before retrying. The updater skips stale, divergent or unverifiable releases.
 
 The site covers installation, dashboard controls, File Browser, Apps, Text Editor, storage/device support, APA/PFS, MMCE, networking, POPStarter VCD launching, Ember PS1 image launching, Neutrino ISO launching, settings, configuration files, troubleshooting and developer notes.
 
-**Neutrino per-game profiles (optional):** Valid PS2 ISO Game IDs can load a separately saved Neutrino compatibility/video preset from Launchstation's dashboard settings directory. Use **Save for this game** in the launch dialog; ordinary Run never persists edits. Two verified per-title slots preserve the last valid settings if writing is interrupted. Missing, corrupt or inaccessible profiles fall back to launch-only defaults, without rewriting any ISO, VMC or `LAUNCHSTATION.CNF`. The console may skip profile I/O when MMCE/MX4SIO currently owns incompatible memory-card access.
+**Neutrino per-game profiles (optional):** Valid PS2 ISO Game IDs can load a separately saved Neutrino compatibility/video preset from R3LaunchELF's dashboard settings directory. Use **Save for this game** in the launch dialog; ordinary Run never persists edits. Two verified per-title slots preserve the last valid settings if writing is interrupted. Missing, corrupt or inaccessible profiles fall back to launch-only defaults, without rewriting any ISO, VMC or `R3LAUNCHELF.CNF`. The console may skip profile I/O when MMCE/MX4SIO currently owns incompatible memory-card access.
 
 ## Dashboard
 
@@ -41,7 +45,7 @@ icons and clock, plus shareable theme folders. See
 
 ## Building with TechWritesCode's PS2BUILD SDK
 
-Launchstation is built and validated with the **PS2BUILD SDK by [TechWritesCode](https://github.com/techwritescode)**. It provides our EE/IOP toolchains, SDK packages and `ps2.yaml` build workflow, locally and in CI. Start with the [official PS2BUILD installation and guide](https://ps2build.dev/guide/installation).
+R3LaunchELF is built and validated with the **PS2BUILD SDK by [TechWritesCode](https://github.com/techwritescode)**. It provides our EE/IOP toolchains, SDK packages and `ps2.yaml` build workflow, locally and in CI. Start with the [official PS2BUILD installation and guide](https://ps2build.dev/guide/installation).
 
 ```
 python3 scripts/gen_githash.py
@@ -76,9 +80,21 @@ executable uses the same settings and optional sidecars as the standard build.
 The DS34 variant still needs console validation with USB/Bluetooth controllers
 and concurrent storage access.
 
-Background music is **not embedded** in either ELF. Both installable ZIP/PSU variants include `BGM.ADP` beside the boot ELF by default. For standalone/local ELF builds, music is optional: copy `res/music.sad` unchanged beside the ELF under the name `BGM.ADP`, or omit it for a music-free installation. Native HTTPS builds include the CA bundle in the ELF. A `WLE-UPDATE-CA.PEM` beside the running ELF takes precedence over the embedded bundle.
+Background music is **not embedded** in either ELF. Both installable ZIP/PSU variants include `BGM.ADP` beside the boot ELF by default. For standalone/local ELF builds, music is optional: copy `res/music.sad` unchanged beside the ELF under the name `BGM.ADP`, or omit it for a music-free installation. Both ELFs embed the HTTPS root certificates. To override the embedded bundle, place `R3LAUNCHELF-CA.PEM` beside the running ELF. The old filename is ignored.
 Interface sound effects remain embedded. See
 [background music](docs/dashboard.md#optional-background-music).
+
+## PSX remote control
+
+Both builds automatically enable the built-in infrared receiver on PSX DESR
+consoles. You can navigate with the remote from startup, with or without a
+controller. The arrows and controller buttons work like the equivalent pad
+buttons. Enter confirms and Return cancels, following the configured Cross
+and Circle preference. R3LaunchELF ignores recording, power and eject keys.
+
+The receiver starts again with the controllers after an IOP reset. It needs
+no DVR partition mounted. If the receiver driver fails to start, controller
+input remains available.
 
 ## Supported devices:
 | Device | Description | Visibility |
@@ -87,10 +103,10 @@ Interface sound effects remain embedded. See
 | __usb:/__ | Fat/exFAT (BDM) USB | Always |
 | __mmce:/__[^1] | Multi Purpose Memory Card Emulator IE SD2PSX, PSxMemCard Gen2 or MemCard Pro 2. | Always |
 | __mx4sio:/__[^1] | SD card interface over memory card port. | Always |
-| __hdd:/__[^2] | APA formatted internal HDD | Hidden on deckard |
+| __hdd:/__[^2] | APA formatted internal HDD, including the PS2 side of a PSX at `hdd0:/` | Hidden on Deckard and subject to the HDD visibility setting |
 | __ata:/__[^2] | BDM hard drive, exFAT for now till more are supported | Hiddon on deckard |
 | __cf:/__[^3] | PC CARD CompactFlash (early PS2 models) | Early retail JP models (SCPH-10000/15000/18000) or when show-all enabled |
-| __xfrom:/__ | PSX DESR-XXXX flash storage | Hidden on non-PSX |
+| __xfrom0:/__ | PSX DESR-XXXX flash storage (also accessible as `xfrom:/`) | Hidden on non-PSX |
 | __dvr_hdd0:/__ | PSX DESR-XXXX digital video recorder hdd partition/side | Hidden on non-PSX |
 | __cdfs:/__ | CD/DVD File System | Always |
 | __udpfs:/__ | Network interface used with [PCM720s UDPFSD Server](https://github.com/pcm720/udpfsd) | Always |
@@ -110,7 +126,7 @@ Drivers load on demand for maximum compatibility and initial boot speed.
 - Launch PS1 VCDs through POPStarter with an optional custom POPStarter path and device-specific fallbacks.
 - Launch PS1 CUE/BIN/EXE images through Ember from any save-safe `<Ember directory>/games/<Game>/` umbrella. The umbrella name/location is configurable, and the configured Ember ELF path can supply `ember.elf` to a target device that lacks it. POPStarter remains the independent VCD path; format selects the core automatically.
 - Launch PS2 ISO images through Neutrino with custom or discovered loader paths, and R3Z per-launch compatibility (modes 0/2/3/5/7), GSM video, debug-colors and PS2-logo options. A valid ISO `SYSTEM.CNF` Game ID is used for RetroGem, and for best-effort MMCE card switching with on-demand initialization that preserves the mounted source and excludes MX4SIO. Each Ember/POPStarter/Neutrino path menu includes a Disabled choice; all three loaders are enabled by default.
-- HTTPS update checks in Tools, directly below About Launchstation
+- HTTPS update checks in Tools, directly below About R3LaunchELF
 - Writes to history file for disc launches for mmce vmc change
 - Applies deckard disc patches
 - X/0 applied per region if no config file is found so O is only default for Japan
@@ -124,7 +140,7 @@ Drivers load on demand for maximum compatibility and initial boot speed.
 - HDD Manager can inject APA partition headers
 - View/edit APA partiion header `system.cnf`
 - All drivers besides core lazy loading for faster boot and support of all devices.
-- Tools > FTP Server opens an exclusive transfer screen with memory cards 0/1, USB units 0/1, HDD0 PFS partitions and ATA0. Required drivers load at FTP startup; Confirm or Back stops the service and returns to Launchstation.
+- Tools > FTP Server opens an exclusive transfer screen with memory cards 0/1, USB units 0/1, HDD0 PFS partitions and ATA0. Required drivers load at FTP startup; Confirm or Back stops the service and returns to R3LaunchELF.
 - Create and Extract PSU options so user knows what will happen
 - Native dashboard image viewer for PNG, JPG and JPEG files opened directly from the File Browser, with previous/next browsing, rotation, zoom/pan, fullscreen and slideshow controls.
 - Extra file extensions for Text Editor ShortCuts
@@ -143,13 +159,13 @@ Drivers load on demand for maximum compatibility and initial boot speed.
 <details>
 
 In FileBrowser, select a TextEditor-supported file, press `R1`, then choose `LaunchELF with Args`.
-Launchstation parses the file immediately, caches the args in memory, and leaves you in FileBrowser to select the target `ELF`.
+R3LaunchELF parses the file immediately, caches the args in memory, and leaves you in FileBrowser to select the target `ELF`.
 
 The same action is available from TextEditor's `R1` menu for the active opened file.
 From TextEditor the current in-memory buffer is parsed, so unsaved edits are used.
-After caching args, Launchstation returns to FileBrowser so you can choose the target executable.
+After caching args, R3LaunchELF returns to FileBrowser so you can choose the target executable.
 
-For normal executable launches, Launchstation also checks for a sidecar arg file named `<elf name>.arg` in the same folder, for example `BOOT.arg` for `BOOT.ELF`.
+For normal executable launches, R3LaunchELF also checks for a sidecar arg file named `<elf name>.arg` in the same folder, for example `BOOT.arg` for `BOOT.ELF`.
 Sidecar args use the same parser and limits.
 If args were already cached through `R1` -> `LaunchELF with Args`, the sidecar `.arg` file is ignored.
 
@@ -165,6 +181,27 @@ Line endings are stripped; other characters on the line are preserved.
 The target receives the normal selected/handoff path as `argv[0]`, followed by the cached line arguments.
 
 </details>
+
+### HDD partition backups
+
+On PS2 and PSX, select a PFS partition under **HDD Manager → Options → Backup partition**.
+Choose a file destination and a name for the single `.BIN` file. The backup uses
+the PFSAPA v2 format from the pfsshell patch. Free zones are treated as zeros,
+and all-zero 1 MiB chunks are omitted. The archive retains APA metadata,
+passwords, creation dates and the PFS layout across all subpartitions.
+
+Choose **Restore partition** on a formatted APA drive and select a trusted
+backup. R3LaunchELF verifies the archive, shows the original name and
+required capacity, then asks for confirmation. Restore creates a new
+partition with the original extent sizes. It refuses existing names.
+Keep the source connected until the second pass finishes.
+
+USB, ATA file volumes, MMCE, MX4SIO, HOST and UDPFS are supported when
+available alongside the internal HDD. Enable network writes to back up over
+the network. Memory cards and VMCs are excluded. FAT32 backups must be
+smaller than 4 GiB. Use a confirmed exFAT volume or a large-file-capable
+server for larger archives. Keep a separate copy off the console before
+formatting a drive that also holds an ATA backup.
 
 ### HDD APA header injection
 
@@ -379,13 +416,13 @@ MG_CHALLENGE_IV=11569b681f98ebe5c9fab2cf670ee97e380a94ee9d85e69d99aa32d6ab2471b7
 
 ## Documentation, Wiki, and Release Reference
 
-- [Current documentation and searchable Wiki/Guide index](https://nathanneurotic.github.io/Launchstation/wiki.html)
+- [Current documentation and searchable Wiki/Guide index](https://saildot4k.github.io/R3LaunchELF/wiki.html)
 - [Version-controlled Markdown wiki](docs/wiki/Home.md)
-- [Current dashboard tabs and Applications library](https://nathanneurotic.github.io/Launchstation/dashboard.html)
+- [Current dashboard tabs and Applications library](https://saildot4k.github.io/R3LaunchELF/dashboard.html)
 - [Rolling releases and update/rollback policy](docs/wiki/Releases-and-Recovery.md)
 - [Full external project and third-party license inventory](docs/THIRD_PARTY_CREDITS.md)
 
-The four current dashboard tabs are **Home, Files, Tools, Settings**. The Applications library is nested under Home; Files is the persistent native browser; the MISC command folder is under Tools. This documentation is authored on `master` and generated to `gh-pages` by CI.
+The four current dashboard tabs are **Home, Files, Tools, Settings**. The Applications library is nested under Home; Files is the persistent native browser. The launch-target pickers list built-in commands in `TOOLS/`, in Tools menu order. This documentation is authored on `master` and generated to `gh-pages` by CI.
 
 ## Credits & Acknowledgments
 
@@ -397,9 +434,9 @@ The four current dashboard tabs are **Home, Files, Tools, Settings**. The Applic
 
 **PC CARD CompactFlash driver reference:** [mihhru](https://github.com/mihhru) and [PS2CF](https://github.com/mihhru/PS2CF) supplied the early-PS2 CF PIO/ATA foundation and host tests. The driver port is currently an isolated development target; native CF browsing and console compatibility are not yet verified.
 
-**External launcher and reference projects:** [Neutrino](https://github.com/rickgaiser/neutrino), [POPStarter](https://www.psx-place.com/threads/popstarter.19139/), [Ember by Gageformer](https://github.com/Gageformer/Ember/releases), [PS2Link](https://github.com/ps2dev/ps2link), [UDPFSD](https://github.com/pcm720/udpfsd), [OSDMenu](https://github.com/pcm720/OSDMenu), [KELFTool](https://github.com/xfwcfw/kelftool), [CosmicScale's HDD-OSD icon generator](https://github.com/CosmicScale/HDD-OSD-Icon-Generator), [PixelFX RetroGem](https://www.pixelfx.co/hdmi-retro-gem) and the MMCE/PS2 homebrew ecosystem. External programs are **not** automatically bundled merely because Launchstation can launch or reference them.
+**External launcher and reference projects:** [Neutrino](https://github.com/rickgaiser/neutrino), [POPStarter](https://www.psx-place.com/threads/popstarter.19139/), [Ember by Gageformer](https://github.com/Gageformer/Ember/releases), [PS2Link](https://github.com/ps2dev/ps2link), [UDPFSD](https://github.com/pcm720/udpfsd), [OSDMenu](https://github.com/pcm720/OSDMenu), [KELFTool](https://github.com/xfwcfw/kelftool), [CosmicScale's HDD-OSD icon generator](https://github.com/CosmicScale/HDD-OSD-Icon-Generator), [PixelFX RetroGem](https://www.pixelfx.co/hdmi-retro-gem) and the MMCE/PS2 homebrew ecosystem. External programs are **not** automatically bundled merely because R3LaunchELF can launch or reference them.
 
-For each project's exact role, paths, credit, bundled/unbundled status and license caveats, read [Third-Party Credits & License Inventory](docs/THIRD_PARTY_CREDITS.md) and the [website Credits page](https://nathanneurotic.github.io/Launchstation/credits.html). Original file-level notices remain authoritative; there is currently no single root LICENSE in the repository.
+For each project's exact role, paths, credit, bundled/unbundled status and license caveats, read [Third-Party Credits & License Inventory](docs/THIRD_PARTY_CREDITS.md) and the [website Credits page](https://saildot4k.github.io/R3LaunchELF/credits.html). Original file-level notices remain authoritative; there is currently no single root LICENSE in the repository.
 
 ### PS2 hardware clock
 
@@ -410,6 +447,6 @@ four-digit year; Up increments it and Down decrements it. L1/R1 changes the
 selected field by ten. Confirm applies the local date and 24-hour time;
 Back cancels. No virtual keyboard is needed.
 Internet synchronization is available in Ethernet builds.
-Launchstation writes the hardware RTC, verifies the result, and refreshes the
+R3LaunchELF writes the hardware RTC, verifies the result, and refreshes the
 displayed clock immediately. A dead CMOS battery may require setting the date
 and time again after power loss.

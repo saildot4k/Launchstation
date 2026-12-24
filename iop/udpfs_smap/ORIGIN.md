@@ -19,7 +19,7 @@ Local modifications:
   bounded failure; test the SMAP capability bit before touching its hardware.
 - PS2SDK Makefile and ps2build target for reproducible source builds.
 
-The old upstream wLaunchELF_R3Z / Launchstation precompiled SMAP is 8,216 bytes,
+The old upstream wLaunchELF_R3Z / R3LaunchELF precompiled SMAP is 8,216 bytes,
 SHA-256 `4b81d9bf0c176d3291258eb97f6188a2bb935a69ae4cba13546b51d603ee1a09`.
 Its MIPS disassembly at `.text+0x10bc` tests for two trailing bytes, stores
 one halfword and returns at `0x10d8`; it has no one-byte tail. Retain that

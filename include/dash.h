@@ -67,8 +67,16 @@ void DashStopUiForExec(void);
  * Does not edit configuration; callers retain the returned mode per launch. */
 int DashChooseElfIopMode(int configured);
 
-/* Path of the MISC pseudo-command that opens the dashboard. */
-const char *DashMiscCommandName(void);
+#define DASH_TOOLS_NAME "TOOLS"
+#define DASH_TOOLS_DIR DASH_TOOLS_NAME "/"
+
+/* Visible commands in Tools menu order, without section headings. */
+const char *DashToolName(unsigned index);
+/* Recognize saved tool paths even when the command is unavailable. */
+int DashIsToolPath(const char *path);
+int DashRunToolPath(const char *path);
+/* Dispatch built-in screen commands from the common launch path. */
+int DashRunScreenCommand(const char *path);
 
 /* Legacy-screen theming (dash_theme.c). */
 int DashThemeLegacyEnabled(void);

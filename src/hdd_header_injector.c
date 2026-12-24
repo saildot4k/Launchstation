@@ -819,10 +819,7 @@ int HddPartitionHeaderSystemCnfExists(const char *partition_name)
 	return (ret < 0) ? ret : 1;
 }
 
-/* The editor used for SYSTEM.CNF; the dashboard points it at its own. */
-int (*hddHeaderTextEditor)(char *path) = TextEditor;
-
-int EditHddPartitionHeaderSystemCnf(const char *partition_name)
+int EditHddPartitionHeaderSystemCnf(const char *partition_name, int (*edit_file)(char *path))
 {
 	HddHeaderAttributeAreaHeader header;
 	unsigned char original[APA_HEADER_SYSTEM_CNF_MAX_SIZE];
@@ -852,7 +849,7 @@ int EditHddPartitionHeaderSystemCnf(const char *partition_name)
 		return ret;
 	}
 
-	hddHeaderTextEditor(temp_path);
+	edit_file(temp_path);
 
 	ret = hddHeaderReadTempFile(temp_path, edited, sizeof(edited), &edited_size);
 	hddHeaderRemoveTempFile(temp_path);

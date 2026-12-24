@@ -1,4 +1,4 @@
-# Launchstation memory card drivers
+# R3LaunchELF memory card drivers
 
 This directory vendors the PS2SDK `mcman`/`vmcman` source used to build the
 embedded physical `mcman.irx` and virtual `vmcman.irx` modules.

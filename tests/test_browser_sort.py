@@ -111,9 +111,8 @@ int main(void) {
             assert((ab<0)==(ba>0) && (ab==0)==(ba==0));
         }
     }
-    const char *text[]={"TXT","CHT","CFG","INI","CNF","PBT","JS","LUA","XML","TOML","YAML","YML","ARG"};
-    for(unsigned i=0;i<sizeof(text)/sizeof(text[0]);i++) {
-        char name[32];snprintf(name,sizeof(name),"settings.%s",text[i]);
+    for(const char *const *ext=textEditorFileExtensions();*ext;ext++) {
+        char name[32];snprintf(name,sizeof(name),"settings.%s",*ext);
         FILEINFO f=entry(name,0);assert(fbFileType(&f)==FB_TYPE_TEXT);
     }
     /* Keep the established Name and extension sort behavior, including
@@ -144,7 +143,7 @@ int main(void) {
 '''
 compiler = shutil.which("gcc") or shutil.which("cc")
 assert compiler, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-browser-sort-") as folder:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-browser-sort-") as folder:
     source, binary = Path(folder) / "sort.c", Path(folder) / "sort"
     source.write_text(code)
     subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",

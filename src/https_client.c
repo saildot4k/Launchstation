@@ -1,5 +1,5 @@
 //--------------------------------------------------------------
-// Native HTTPS transport for the Launchstation updater.
+// Native HTTPS transport for the R3LaunchELF updater.
 // Original implementation against public HTTPS/TLS interfaces.
 //--------------------------------------------------------------
 #include "launchelf.h"
@@ -333,7 +333,7 @@ static void set_error(char *error, int error_size, const char *where, int code)
 /* Keep the PEM as a tracked compiler dependency so bundle changes rebuild
  * the native HTTPS client. The final byte terminates it for Mbed TLS. */
 static const unsigned char embedded_ca[] = {
-#embed "../res/WLE-UPDATE-CA.PEM" suffix(, 0)
+#embed "../res/R3LAUNCHELF-CA.PEM" suffix(, 0)
 };
 _Static_assert(sizeof(embedded_ca) > 1 && sizeof(embedded_ca) <= 256 * 1024 + 1,
                "Invalid embedded HTTPS CA bundle size");
@@ -425,7 +425,7 @@ static void tls_verify_error(HttpsTls *tls, const char *host,
     }
     if (flags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) {
         snprintf(error, error_size,
-                 "TLS certificate is not trusted for %.80s; install the current WLE-UPDATE-CA.PEM beside the ELF", host);
+                 "TLS certificate is not trusted for %.80s. Update R3LaunchELF or check your R3LAUNCHELF-CA.PEM override.", host);
         return;
     }
 #if !defined(MBEDTLS_X509_REMOVE_INFO)
@@ -450,7 +450,7 @@ void httpsSetCaBundle(const unsigned char *data, unsigned size)
 static int tls_open(HttpsTls *tls, const char *host, const char *ca_path,
                     char *error, int error_size)
 {
-    static const unsigned char personal[] = "Launchstation HTTPS";
+    static const unsigned char personal[] = "R3LaunchELF HTTPS";
     unsigned char *ca_data = NULL;
     unsigned ca_len = 0;
     u32 network_start;
@@ -804,7 +804,7 @@ static int request_open(HttpsTls *tls, const char *method, const char *host,
     len = snprintf(request, cap,
                    "%s %s HTTP/1.1\r\n"
                    "Host: %s\r\n"
-                   "User-Agent: Launchstation/HTTPS\r\n"
+                   "User-Agent: R3LaunchELF/HTTPS\r\n"
                    "Accept: application/json\r\n"
                    "Connection: close\r\n"
                    "%s"
@@ -1151,7 +1151,7 @@ static int downloadOnce(const char *url, int fd, void *memory, const char *ca_pa
         r = snprintf(request, sizeof(request),
                      "GET %s HTTP/1.1\r\n"
                      "Host: %s\r\n"
-                     "User-Agent: Launchstation/Updater\r\n"
+                     "User-Agent: R3LaunchELF/Updater\r\n"
                      "Accept: application/octet-stream\r\n"
                      "Connection: %s\r\n\r\n",
                      path, host, download_batch ? "keep-alive" : "close");

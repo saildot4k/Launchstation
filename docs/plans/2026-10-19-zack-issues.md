@@ -1,6 +1,6 @@
 # Zack's October 19 follow-up
 
-All changes in this checklist belong to one branch and [PR #188](https://github.com/NathanNeurotic/Launchstation/pull/188):
+All changes in this checklist belong to one branch and upstream PR #188:
 `fix/zack-issues-20261019`, based on `82082b6`. Keep follow-up commits here.
 The user explicitly excluded #160 (stock PS2 sound effects).
 

@@ -39,6 +39,7 @@ int hddApaLimit(HddFsReadSector read, void *context, uint32_t sectors, uint32_t 
 int hddApaCanAllocate(HddFsReadSector read, void *context, uint32_t sectors, uint32_t size);
 /* EE adapter. Call only with the HDD stack loaded. */
 int hddCheckAllocation(uint32_t sectors);
+int hddBackupExfat(const char *path);
 int hddGetApaCapacity(uint32_t *sectors);
 int hddFormatLoad(void);
 const char *hddFormatRawStage(void);
@@ -54,6 +55,7 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
 
 /* Validate the on-disk A2 and exFAT geometry before an in-place update. */
 int hddInstallUpdateDisk(HddFormatPlan *plan);
+int hddInstallExistingDisk(HddFormatPlan *plan);
 int hddInstallUpdateMbrPresent(void);
 int hddInstallFinishExisting(const HddFormatPlan *plan, const char *mbr, int *started,
                              HddInstallPopulate populate, void *context);

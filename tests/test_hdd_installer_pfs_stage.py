@@ -33,7 +33,9 @@ code = r'''
 static int network=1,hdd=1,free_zones=131072,zone_size=8192;
 static int cached,checks,stats;
 static char last_log[256];
+static int clock_checks;
 static int ensureDashboardIpNetworkReady(void){return network;}
+static int dashPrepareHttpsNetwork(void){clock_checks++;return network;}
 static const char *dashboardIpNetworkError(void){return "network failed";}
 static int loadHddModules(void){return hdd;}
 void hddInstallLog(const char *fmt,...){va_list args;va_start(args,fmt);vsnprintf(last_log,sizeof(last_log),fmt,args);va_end(args);}
@@ -61,10 +63,13 @@ int main(void){
  for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++)assert(launcherStageName(bad[i],name)==-EINVAL);
  char longpath[256];memset(longpath,'a',sizeof(longpath));memcpy(longpath,"scripts/assets/neutrino/",24);longpath[255]=0;
  assert(launcherStageName(longpath,name)==-ENAMETOOLONG);
+ HddInstall app={.jail=1};
+ assert(!dashHddInstallPrepareStorage(&app)&&clock_checks==1);
  HddInstall in={.flags=7,.jail=1};
  assert(!dashHddInstallPrepareStorage(&in)&&in.stage_on_ata&&!strcmp(in.stage,"ata0:/tmp"));
  assert(strstr(last_log,"ata0:/tmp"));
- in.resumed=1;assert(!dashHddInstallPrepareStorage(&in)&&in.stage_on_ata&&!strcmp(in.stage,"ata0:/tmp"));
+ assert(clock_checks==1);
+ in.resumed=1;assert(!dashHddInstallPrepareStorage(&in)&&clock_checks==2&&in.stage_on_ata&&!strcmp(in.stage,"ata0:/tmp"));
  in.stage_on_ata=0;assert(!dashHddInstallPrepareStorage(&in)&&!in.stage_on_ata&&!strcmp(in.stage,"pfs2:/tmp"));
  assert(strstr(last_log,"hdd0:__common:pfs:/tmp"));
  HddInstall apa={.flags=HDD_INSTALL_HOSD|HDD_INSTALL_APPS};

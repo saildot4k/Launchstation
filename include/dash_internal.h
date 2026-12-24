@@ -410,6 +410,7 @@ void dashFontRebuild(void);
 void dashFontShutdown(void);
 float dashTextWidth(const char *s, float scale);
 float dashTextWidthN(const char *s, int n, float scale);
+void dashTextWrapMetrics(float scale, float advance[256], float right[256]);
 float dashTextLineH(float scale);
 float dashText(float x, float y, const char *s, float scale, DashColor c);
 float dashTextS(float x, float y, const char *s, float scale, DashColor c); /* with drop shadow */
@@ -702,6 +703,8 @@ const char *dashDeviceDisplayMount(const DashDevice *d, char *buf, int size);
 /* Browser device rows: mount and description in two left-aligned columns. */
 void dashDrawDeviceRow(const DashDevice *d, float x, float y, float w, int selected);
 int dashDevicesList(DashDevice *out, int max);
+int dashDevicesHiddenSlots(void);
+int dashDevicesCardLayoutChanged(int hidden_slots, int modal);
 /* Refresh physical card rows from cached detection, without device I/O. */
 void dashDevicesRefreshMemoryCards(DashDevice *devices, int count);
 /* Starts a device's drivers (UI thread, loading overlay); `cb` is called
@@ -709,6 +712,10 @@ void dashDevicesRefreshMemoryCards(DashDevice *devices, int count);
 typedef void (*DashProbeDone)(const char *mount, int ok, void *user);
 int dashDevicesStart(const DashDevice *dev, DashProbeDone cb, void *user);
 void dashDevicesStartForPath(const char *path);  /* driver for a path's device */
+#ifdef UDPFS
+void dashDevicesUdpfsUnavailable(void);
+int dashDevicesEnsureUdpfs(void); /* UI thread, -1 if the wait was cancelled */
+#endif
 const char *dashDiscStatus(void);
 int dashMcPresent(int port);
 int dashDevicePathReady(const char *path);
@@ -855,12 +862,13 @@ int dashModalIp(const char *title, const char *help, char *ip_str, int size);
 enum {
 	DASH_PICK_FILE = 0,
 	DASH_PICK_FOLDER,
-	DASH_PICK_LAUNCH /* ELF files plus the built-in MISC commands */
+	DASH_PICK_LAUNCH /* ELF files plus the built-in Tools commands */
 };
 /* An empty path selects the embedded HTTPS CA bundle. */
 void dashHttpsCaPath(char *path, int path_size);
 int dashPickPath(const char *title, const char *start_dir, int mode, const char *ext, char *out, int out_size);
 /* A filter returns 0 to hide a path, 1 to browse it, or 2 to use it as the destination. */
+int dashPickFileFiltered(const char *title, const char *ext, int (*filter)(const char *), char *out, int out_size);
 int dashPickFolderFiltered(const char *title, int (*filter)(const char *), char *out, int out_size);
 /* A space-separated extension list is accepted. Caller frees each path and the array. */
 int dashPickFiles(const char *title, const char *start_dir, const char *ext, char ***paths);
@@ -882,6 +890,7 @@ int dashModalSelect(const char *title, const char *const *options, int n, int in
 typedef void (*DashLoadingView)(const char *title);
 DashLoadingView dashLoadingSetView(DashLoadingView view);
 void dashLoadingBegin(const char *title);
+void dashLoadingPartitionBegin(const char *title, const char *path, int saving);
 void dashLoadingStatus(const char *status, int done, int total);
 void dashLoadingFrame(const char *status, int done, int total); /* always draws */
 /* Draw a transfer with a destination, rate, remaining time and Cancel. */
@@ -994,14 +1003,17 @@ float dashSectionAnim(void); /* 0..1 section-transition clock */
 #define DASH_LAUNCH_PENDING_ARGS 2
 void dashLaunchApp(DashApp *app, int with_args_prompt);
 void dashRunMisc(const char *misc_path);
+void dashRunConfiguredCommand(const char *path);
 /* Native HDD Manager (dash_hdd.c) */
 void dashHddManager(void);
+void dashHddExploitInstaller(void);
 /* Native information screens (dash_info.c) */
 void dashShowAbout(void);
 void dashShowBuildInfo(void);
 void dashShowSystemInfo(void);
 /* Pure cached identity string; never starts hardware probes during drawing. */
 void dashConsoleIdentityInit(void); /* read once at startup, worker idle */
+const char *dashConsoleModelName(void);
 void dashConsoleSummaryText(char *out, size_t out_size);
 void dashShowFontViewer(void);
 void dashShowTextLines(int icon, const char *title, const char *subtitle, const char *const *lines, int n);
@@ -1026,7 +1038,7 @@ void dashFileBrowser(const char *start_dir);        /* dash_browser.c */
 void dashFileBrowserTabClose(void);                /* release inactive-tab state */
 int dashBrowserPadInputReady(void);              /* global USB fileXio / pad guard */
 void dashFileBrowserTabOpen(const char *start_dir);/* navigate within Files tab */
-int dashSettingsSaveCnf(void);                      /* LAUNCHSTATION.CNF now */
+int dashSettingsSaveCnf(void);                      /* R3LAUNCHELF.CNF now */
 /* classic dialogs (ynDialog/nonDialog/keyboard) as dashboard dialogs */
 void dashClassicUiInstall(int on);
 void dashClassicUiDone(void);
@@ -1043,6 +1055,7 @@ int dashClockSetManualWithSettings(const int fields[6], const struct MenuClockSe
 int dashClockSetManual(int year, int month, int day, int hour, int minute, int second,
                        char *result, int result_size);
 int dashClockSyncInternet(char *result, int result_size);
+int dashPrepareHttpsNetwork(void);
 const MainExecuteContext *dashExecContext(void);
 
 /* Home/Apps shared helpers. */

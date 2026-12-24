@@ -37,7 +37,7 @@ still look soft when enlarged on screen.
 `NathanNeurotic/Open-PS2-Loader`, `src/renderman.c`, uses `gsKit_hires_*`,
 multiple passes, and CT16S for HD modes. Its high-resolution clear ordering
 also matters: an alpha-blended zero-alpha pass clear can preserve stale pixels.
-Launchstation currently uses an ordinary double-buffered ONESHOT renderer.
+R3LaunchELF currently uses an ordinary double-buffered ONESHOT renderer.
 Its 720p CT32 double framebuffers would alone require 7,372,800 bytes, exceeding
 the GS's 4 MiB VRAM before textures. Thus 720p/1080i remain separate renderer
 work, including X/Y layout scaling, aspect handling, pass clearing, texture

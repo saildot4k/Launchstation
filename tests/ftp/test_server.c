@@ -165,8 +165,19 @@ static int drv_seek(iop_file_t *f, int offset, int whence)
 {
 	return drv_seek64(f, offset, whence);
 }
+static int mc_not_ready, usb_not_ready;
 static int drv_dopen(iop_file_t *f, const char *name)
 {
+	if (!f->unit && !strcmp(name, "/")) {
+		if (f->device == &mc && mc_not_ready > 0) {
+			mc_not_ready--;
+			return -EIO;
+		}
+		if (f->device == &usb && usb_not_ready > 0) {
+			usb_not_ready--;
+			return -ENODEV;
+		}
+	}
 	Node *n = find(f->device, f->unit, name);
 	if (!n || !n->dir)
 		return -ENOENT;
@@ -331,9 +342,10 @@ int sceCdReadClock(sceCdCLOCK *clock)
 	*clock = rtc;
 	return rtc_ok;
 }
+static unsigned int probe_wait_us;
 int DelayThread(unsigned int delay)
 {
-	(void)delay;
+	probe_wait_us += delay;
 	return 0;
 }
 int ftp_test_send(int fd, void *data, int length, unsigned int flags)
@@ -478,6 +490,8 @@ static void command(FtpClient *c, const char *text)
 static void setup(void)
 {
 	FileSystem_SetHddEnabled(1);
+	FileSystem_SetXfromEnabled(0);
+	FileSystem_SetDvrEnabled(0);
 	FileSystem_ResetMounts();
 	FtpControl_Init(NULL);
 	for (int i = 0; i < node_count; i++) {
@@ -822,7 +836,7 @@ static void start_data(FtpClient *c, int fd, DataAction action)
 	clear_output(c->m_iControlSocket);
 }
 /* A FileZilla-style passive LIST after CWD, using the production handlers. */
-static void passive_listing(FtpClient *c, int data_fd)
+static void passive_listing_command(FtpClient *c, int data_fd, const char *request)
 {
 	command(c, "PASV");
 	assert(reply(c->m_iControlSocket) == 227);
@@ -833,7 +847,7 @@ static void passive_listing(FtpClient *c, int data_fd)
 	clear_output(data_fd);
 	sockets[data_fd].closed = 0;
 	sockets[data_fd].write_cap = 7;
-	command(c, "LIST");
+	command(c, request);
 	assert(reply(c->m_iControlSocket) == 150);
 	clear_output(c->m_iControlSocket);
 	int steps = 0;
@@ -843,6 +857,40 @@ static void passive_listing(FtpClient *c, int data_fd)
 	}
 	assert(reply(c->m_iControlSocket) == 226 && !c->m_kContext.m_iOpen);
 }
+static void passive_listing(FtpClient *c, int data_fd)
+{
+	passive_listing_command(c, data_fd, "LIST");
+}
+
+static void test_initial_listing(void)
+{
+	setup();
+	FtpServer server;
+	FtpServer_Create(&server);
+	FtpClient *c = client(&server, 10, "/");
+	probe_wait_us = 0;
+	mc_not_ready = 1;
+	usb_not_ready = 2;
+	passive_listing(c, 20);
+	const char *listing = (char *)sockets[20].output;
+	assert(strstr(listing, " mc0\r\n") && strstr(listing, " usb0\r\n"));
+	assert(!strstr(listing, " mc1\r\n"));
+	/* One MC0 retry, two empty MC1 retries, two USB0 retries. */
+	assert(probe_wait_us == 250000);
+	probe_wait_us = 0;
+	passive_listing_command(c, 21, "NLST -al /");
+	assert(!strcmp((char *)sockets[21].output, "mc0\r\nusb0\r\nusb1\r\n"));
+	passive_listing_command(c, 22, "LIST -a");
+	assert(!strcmp(listing, (char *)sockets[22].output));
+	find(&mc, 0, "/")->device = NULL;
+	find(&usb, 0, "/")->device = NULL;
+	passive_listing_command(c, 23, "NLST /");
+	assert(!strcmp((char *)sockets[23].output, "usb1\r\n"));
+	FtpServer_Destroy(&server);
+	assert(!probe_wait_us && open_count == close_count);
+	puts("PASS: initial FTP listing retries settling cards and USB, handles listing flags and detects removal");
+}
+
 static void test_denied_commands(void)
 {
 	setup();
@@ -873,8 +921,8 @@ static void test_memory_card_browsing(void)
 		setup();
 		if (extended)
 			mc.type |= IOP_DT_FSEXT;
-		add(&mc, 0, "/APP_LAUNCHSTATION", 1, NULL, 0);
-		add(&mc, 0, "/APP_LAUNCHSTATION/LAUNCHSTATION.ELF", 0, payload, 23);
+		add(&mc, 0, "/APP_R3LAUNCHELF", 1, NULL, 0);
+		add(&mc, 0, "/APP_R3LAUNCHELF/R3LAUNCHELF.ELF", 0, payload, 23);
 		add(&mc, 1, "/", 1, NULL, 0);
 		add(&mc, 1, "/other card.txt", 0, payload, 13);
 		FtpServer server;
@@ -893,27 +941,27 @@ static void test_memory_card_browsing(void)
 		command(second, "CWD /mc1");
 		assert(reply(11) == 250);
 		passive_listing(first, 21);
-		assert(strstr((char *)sockets[21].output, " APP_LAUNCHSTATION\r\n") &&
+		assert(strstr((char *)sockets[21].output, " APP_R3LAUNCHELF\r\n") &&
 			   strstr((char *)sockets[21].output, " file.elf\r\n") &&
 			   !strstr((char *)sockets[21].output, " other card.txt\r\n"));
 		passive_listing(second, 22);
 		assert(strstr((char *)sockets[22].output, " other card.txt\r\n") &&
 			   !strstr((char *)sockets[22].output, " file.elf\r\n"));
-		command(first, "CWD APP_LAUNCHSTATION");
+		command(first, "CWD APP_R3LAUNCHELF");
 		assert(reply(10) == 250);
 		passive_listing(first, 23);
-		assert(strstr((char *)sockets[23].output, " LAUNCHSTATION.ELF\r\n"));
+		assert(strstr((char *)sockets[23].output, " R3LAUNCHELF.ELF\r\n"));
 		command(first, "PWD");
-		assert(strstr((char *)sockets[10].output, "/mc0/APP_LAUNCHSTATION/"));
-		command(first, "SIZE LAUNCHSTATION.ELF");
+		assert(strstr((char *)sockets[10].output, "/mc0/APP_R3LAUNCHELF/"));
+		command(first, "SIZE R3LAUNCHELF.ELF");
 		assert(!strcmp((char *)sockets[10].output, "213 23\r\n"));
-		assert(!FileSystem_OpenFile(&first->m_kContext, "LAUNCHSTATION.ELF", FM_READ, 0));
+		assert(!FileSystem_OpenFile(&first->m_kContext, "R3LAUNCHELF.ELF", FM_READ, 0));
 		start_data(first, 24, DATAACTION_RETR);
 		while (first->m_iDataSocket >= 0)
 			FtpClient_OnDataWrite(first);
 		assert(reply(10) == 226 && sockets[24].out == 23 && !memcmp(sockets[24].output, payload, 23));
 		command(first, "CWD /mc0/missing");
-		assert(reply(10) == 550 && !strcmp(first->m_kContext.m_Path, "/mc0/APP_LAUNCHSTATION/"));
+		assert(reply(10) == 550 && !strcmp(first->m_kContext.m_Path, "/mc0/APP_R3LAUNCHELF/"));
 		command(first, "CDUP");
 		assert(reply(10) == 250 && !strcmp(first->m_kContext.m_Path, "/mc0/"));
 		command(first, "CDUP");
@@ -924,6 +972,84 @@ static void test_memory_card_browsing(void)
 	puts("PASS: legacy/extended MC, FileZilla-style passive LIST, two slots/clients, nested CWD and ELF "
 		 "download");
 }
+static void test_desr_storage(void)
+{
+	setup();
+	FtpServer server;
+	FtpServer_Create(&server);
+	iop_device_t xfrom = {.name = "xfrom", .type = IOP_DT_FS, .ops = &ops};
+	iop_device_t dvr = {.name = "dvr_pfs", .type = IOP_DT_FS | IOP_DT_FSEXT, .ops = &ops};
+	devices[15] = &xfrom;
+	devices[16] = &dvr;
+	add(&xfrom, 0, "/", 1, NULL, 0);
+	add(&dvr, 1, "/", 1, NULL, 0);
+	add(&mc, 1, "/", 1, NULL, 0);
+	FtpClient *c = client(&server, 10, "/");
+	FSContext *ctx = &c->m_kContext;
+	passive_listing(c, 20);
+	assert(!strstr((char *)sockets[20].output, "xfrom") && !strstr((char *)sockets[20].output, "dvr"));
+	assert(FileSystem_OpenFile(ctx, "/xfrom0/file", FM_WRITE, 0) < 0);
+	assert(FileSystem_CreateDir(ctx, "/dvr_hdd0/__xdata/dir") < 0);
+
+	char *argv[] = {"ps2ftpd", "-anonymous", "-dvr", "-xfrom"};
+	assert(!process_args(&server, 4, argv));
+	FileSystem_ResetMounts();
+	passive_listing(c, 21);
+	const char *listing = (char *)sockets[21].output;
+	assert(strstr(listing, " xfrom0\r\n") && strstr(listing, " dvr_hdd0\r\n"));
+	assert(strstr(listing, " mc0\r\n") && strstr(listing, " mc1\r\n"));
+	command(c, "CWD /dvr_hdd0");
+	assert(reply(10) == 250);
+	passive_listing(c, 22);
+	assert(strstr((char *)sockets[22].output, " __xdata\r\n"));
+	assert(!strstr((char *)sockets[22].output, "__xcontents"));
+	add(&dvr, 0, "/", 1, NULL, 0);
+	const char *paths[] = {"/xfrom0", "/dvr_hdd0/__xcontents", "/dvr_hdd0/__xdata"};
+	for (int i = 0; i < 3; i++) {
+		int up = 23 + 2 * i, down = up + 1;
+		assert(!FileSystem_ChangeDir(ctx, paths[i]));
+		assert(!FileSystem_CreateDir(ctx, "folder"));
+		assert(!FileSystem_OpenFile(ctx, "folder/file", FM_WRITE, 0));
+		start_data(c, up, DATAACTION_STOR);
+		memcpy(sockets[up].input, payload, sizeof(payload));
+		sockets[up].size = sizeof(payload);
+		while (c->m_iDataSocket >= 0)
+			FtpClient_OnDataRead(c);
+		assert(reply(10) == 226 && find(i ? &dvr : &xfrom, i ? i - 1 : 0, "/folder/file"));
+		assert(FileSystem_GetFileSize(ctx, "folder/file") == sizeof(payload));
+		assert(!FileSystem_OpenFile(ctx, "folder/file", FM_READ, 0));
+		start_data(c, down, DATAACTION_RETR);
+		while (c->m_iDataSocket >= 0)
+			FtpClient_OnDataWrite(c);
+		assert(reply(10) == 226 && sockets[down].out == sizeof(payload));
+		assert(!memcmp(sockets[down].output, payload, sizeof(payload)));
+		if (i) {
+			FSRename rename;
+			assert(!FileSystem_PrepareRename(ctx, "folder/file", &rename));
+			assert(FileSystem_Rename(ctx, &rename, i == 1 ? "/dvr_hdd0/__xdata/other" :
+			                         "/dvr_hdd0/__xcontents/other") < 0);
+			assert(!FileSystem_Rename(ctx, &rename, "folder/new"));
+		}
+		assert(!FileSystem_DeleteFile(ctx, i ? "folder/new" : "folder/file"));
+		assert(!FileSystem_DeleteDir(ctx, "folder"));
+		assert(FileSystem_DeleteDir(ctx, paths[i]) < 0);
+	}
+	assert(FileSystem_CreateDir(ctx, "/dvr_hdd0/__other") < 0);
+	assert(FileSystem_OpenFile(ctx, "/dvr_hdd0/__xdata", FM_WRITE, 0) < 0);
+	assert(FileSystem_OpenFile(ctx, "/dvr_pfs0/raw", FM_WRITE, 0) < 0);
+	assert(FileSystem_OpenFile(ctx, "/xfrom1/file", FM_WRITE, 0) < 0);
+	FileSystem_SetHddEnabled(0);
+	assert(FileSystem_OpenDir(ctx, "/dvr_hdd0") < 0);
+	assert(FileSystem_OpenFile(ctx, "/dvr_hdd0/__xcontents/file", FM_WRITE, 0) < 0);
+	assert(!FileSystem_ChangeDir(ctx, "/xfrom0"));
+	devices[15] = devices[16] = NULL;
+	FileSystem_SetHddEnabled(1);
+	assert(FileSystem_OpenDir(ctx, "/xfrom0") < 0 && FileSystem_OpenDir(ctx, "/dvr_hdd0") < 0);
+	FtpServer_Destroy(&server);
+	assert(!mount_calls && !unmount_calls && open_count == close_count);
+	puts("PASS: gated DESR flash and recorder FTP transfers, two cards, volume isolation and protected roots");
+}
+
 static void test_transfers(void)
 {
 	const int caps[][3] = {{32768, 32768, 32768}, {17, 23, 37}, {1, 1, 1}, {4096, 7, 19}};
@@ -1309,8 +1435,10 @@ int main(void)
 	test_ftp_scope();
 	test_hdd_mount_ownership();
 	test_renames();
+	test_initial_listing();
 	test_denied_commands();
 	test_memory_card_browsing();
+	test_desr_storage();
 	test_transfers();
 	test_client_count();
 	test_command_history();

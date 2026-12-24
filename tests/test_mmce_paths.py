@@ -128,7 +128,7 @@ int main(void) {
 '''
 compiler = shutil.which('gcc') or shutil.which('cc')
 assert compiler, 'Host C compiler required'
-with tempfile.TemporaryDirectory(prefix='launchstation-mmce-paths-') as tmp:
+with tempfile.TemporaryDirectory(prefix='r3launchelf-mmce-paths-') as tmp:
     src, exe = Path(tmp) / 'test.c', Path(tmp) / 'test'
     src.write_text(code)
     subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror',

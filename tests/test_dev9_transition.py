@@ -39,7 +39,7 @@ code = r'''
 #ifndef TEST_ETH_ONLY
 #define UDPFS 1
 #endif
-/* NETWORK_MODE_DECLARATIONS */
+#define IPCONF_MAX_LEN (3*16)
 #define TRUE 1
 #define DPRINTF(...) ((void)0)
 typedef unsigned char u8;
@@ -52,7 +52,14 @@ static void dashLoadingFrame(const char *text,int done,int total) { (void)text;(
 static int sntpQuery(const char *host,SntpSample *out) {
     assert(!strcmp(host,"0.pool.ntp.org"));query_calls++;out->unix_ms=1700000000000ULL;out->received_ms=1000;return SNTP_OK;
 }
-static int writePs2Clock(u64 stamp) { assert(stamp==1700000000ULL);clock_writes++;return 1; }
+typedef long long s64;
+static int clockSetThisSession;
+static int refreshRuntimeClock(s64 t){return t==1700000000LL;}
+static int hddInstallLogEnabled(void){return 0;}
+static void hddInstallStatus(const char *s,int i,int n){(void)s;(void)i;(void)n;assert(0);}
+static int dashLoadingActive(void){return 1;}
+static int writePs2Clock(u64 stamp,int automatic) { assert(!automatic&&stamp==1700000000ULL);clock_writes++;return 1; }
+static int menuTitleLoadSavedClockSettings(void){return 1;}
 static int menuTitleUpdateAsync(int force) { assert(force==1);return 0; }
 typedef struct { u32 addr; } DashboardDnsAddress;
 static DashboardDnsAddress dns_servers[2];
@@ -60,7 +67,9 @@ static const char *dashboard_ip_error;
 static int dns_writes, client_result, socket_calls;
 static const void *failed_module;
 static int failed_id, failed_result;
-static char gw[32] = "192.168.1.1";
+static char ip[16], netmask[16], gw[16], netConfig[IPCONF_MAX_LEN+64];
+static int ip_config_cached;
+#define LNG(x) "Network"
 #ifdef WLE_NETMAN_IP
 static int have_netman;
 static u8 netman_irx[1];
@@ -84,14 +93,22 @@ static unsigned int generation;
 static int have_udpfs_smap, have_udpfs_ministack, have_udpfs_ioman;
 static u8 udpfs_smap_irx[1], udpfs_ministack_irx[1], udpfs_ioman_irx[1];
 static int size_udpfs_smap_irx=1, size_udpfs_ministack_irx=1, size_udpfs_ioman_irx=1;
-static char ip[]="192.168.1.10";
+static char ministack_ip[32];
 #endif
-static int console_is_PSX, have_Flash_modules, xfromserv_loaded, power_calls, flash_calls;
+static int console_is_PSX, have_Flash_modules, extflash_loaded, xfromman_loaded, xfromserv_loaded;
+int loadFlashModules(void);
+static int power_calls, flash_calls, bind_calls, bind_result, binding_reset;
+static char flash_start_error[64];
+static u8 extflash_irx[1], xfromman_irx[1], xfromserv_irx[1];
+static int size_extflash_irx=1, size_xfromman_irx=1, size_xfromserv_irx=1;
+#define MC_TYPE_MC 0
 static int hide_hdd_ata_devices=-1;
 static char ROMVER_data[16]="0190AC20030623";
 static void uLE_InitializeRegion(void) {}
 int shouldHideHddAtaDevices(void);
-static char if_conf[1];
+static char if_conf[IPCONF_MAX_LEN];
+/* NETWORK_MODE_DECLARATIONS */
+/* RUNTIME_IP_CONFIGURATION */
 static int ps2dev9_loaded, have_ps2dev9, have_ata_bd;
 static int cf_owned, allow_reset, resets, bdm_live, bdm_ok, bdm_calls, ata_calls, dev9_calls, settle_calls;
 static int module_id=1, module_result;
@@ -101,6 +118,13 @@ static unsigned int getIopResetGeneration(void) { return generation; }
 #endif
 static void showLoadingModulesMsg(const char *name) { (void)name; }
 static int core_ready, usb_live, hdd_prepared, storage_calls, mc_poll_pending, mc_drain_calls;
+#ifdef DVRP
+static int have_DVRP_HDD_modules;
+static int loadDVRPHddModules(void) {
+    assert(console_is_PSX && hdd_prepared && !have_ps2ftpd);
+    return have_DVRP_HDD_modules=1;
+}
+#endif
 static void ensureCoreIoStackReady(void) { core_ready=1; }
 static void loadUsbModules(void) {
     assert(core_ready && network_stack_mode==NETWORK_STACK_FTP && !have_ps2ftpd);
@@ -123,8 +147,12 @@ static int loadAtaModules(void) {
 #endif
 static void filerRootMcPollIdle(void) { mc_poll_pending=0;mc_drain_calls++; }
 static void setupPowerOff(void) { power_calls++; }
-static void load_pflash(void) { flash_calls++; xfromserv_loaded=1; }
-static void getIpConfig(void) {}
+static int xfromReset(void) { binding_reset=1;return 0; }
+static int xfromInit(int type) {
+    assert(type==MC_TYPE_MC && xfromserv_loaded && binding_reset);
+    binding_reset=0;bind_calls++;return bind_result;
+}
+static void getIpConfig(void) { assert(ip_config_cached);refreshIpConfigRuntimeState(); }
 static int ps2ip_init(void) {
     /* Binding without this IOP RPC server can wait forever on hardware. */
     assert(have_ps2ip && have_ps2smap && have_ps2ips);
@@ -149,6 +177,12 @@ static void resetRuntimeDeviceState(int show) {
 static int loadBdmCoreModules(void) { bdm_calls++; bdm_live=bdm_ok; return bdm_live; }
 static int SifExecModuleBuffer(const void *module, int size, int len, const void *args, int *ret) {
     assert(size==1);
+#ifdef UDPFS
+    if(module==udpfs_ministack_irx) {
+        assert(len==(int)strlen(args)+1 && len<=(int)sizeof(ministack_ip));
+        memcpy(ministack_ip,args,len);
+    }
+#endif
     if(module==ps2ip_irx) {
 #ifdef WLE_NETMAN_IP
         assert(have_netman && have_ps2smap && len==if_conf_len && args==if_conf);
@@ -168,6 +202,12 @@ static int SifExecModuleBuffer(const void *module, int size, int len, const void
 #endif
     if (module==ata_bd_irx) { assert(ps2dev9_loaded && have_ps2dev9); ata_calls++; if (!bdm_live) return -1; }
     else if (module==ps2dev9_irx) dev9_calls++;
+    else if (module==extflash_irx || module==xfromman_irx || module==xfromserv_irx) {
+        assert(ps2dev9_loaded && !have_Flash_modules);
+        assert(module==(!extflash_loaded?extflash_irx:!xfromman_loaded?xfromman_irx:xfromserv_irx));
+        assert(!xfromserv_loaded);
+        flash_calls++;
+    }
     else {
         if(module==ps2ips_irx) {
             assert(have_ps2ip && have_ps2smap);
@@ -180,10 +220,24 @@ static int SifExecModuleBuffer(const void *module, int size, int len, const void
         assert(core_ready && usb_live && !!hdd_prepared==!unsupported && !mc_poll_pending);
         assert(mc_drain_calls>0);
         assert(args && !strcmp(args,"-anonymous"));
+        int offset=strlen(args)+1;
         if(unsupported) {
-            int first=strlen(args)+1;
-            assert(len>first && !strcmp((const char *)args+first,"-no-hdd"));
-        } else assert(len==(int)strlen(args));
+            assert(len>offset && !strcmp((const char *)args+offset,"-no-hdd"));
+            offset+=sizeof("-no-hdd");
+        }
+#ifdef DVRP
+        if(console_is_PSX && !unsupported) {
+            assert(have_DVRP_HDD_modules && len>offset && !strcmp((const char *)args+offset,"-dvr"));
+            offset+=sizeof("-dvr");
+        }
+#endif
+#ifdef XFROM
+        if(console_is_PSX && have_Flash_modules) {
+            assert(len>offset && !strcmp((const char *)args+offset,"-xfrom"));
+            offset+=sizeof("-xfrom");
+        }
+#endif
+        assert(len==offset);
     }
     if(module==failed_module) { *ret=failed_result;return failed_id; }
     *ret=module_result; return module_id;
@@ -208,10 +262,12 @@ switch_pos = source.index(switch_source.rstrip())
 switch_guard = source[source.rfind("#if", 0, switch_pos):switch_pos].strip()
 code += switch_guard + "\n" + switch_source + "#endif\n"
 startup = (root / "src/main_startup.c").read_text()
+code = code.replace("/* RUNTIME_IP_CONFIGURATION */",
+                    function("refreshIpConfigRuntimeState", startup) + function("updateIpConfigRuntimeState", startup))
 code += function("getRomverPrefixNumber", startup)
 code += function("shouldHideHddAtaDevices", startup)
 for name in ("load_ps2dev9", "loadAtaBlockDriver", "load_ps2ip", "load_ps2host",
-             "load_ps2ftpd", "loadNetModules", "isFtpServerRunning", "isFtpNetworkReady", "configureDashboardDns", "dashboardIpNetworkError", "ensureDashboardIpNetworkReady", "loadFlashModules"):
+             "load_ps2ftpd", "loadNetModules", "isFtpServerRunning", "isFtpNetworkReady", "configureDashboardDns", "dashboardIpNetworkError", "ensureDashboardIpNetworkReady", "flashStartupError", "startFlashDriver", "load_pflash", "loadFlashModules"):
     code += function(name)
 code += "#ifdef UDPFS\n"
 for name in ("load_udpfs_stack", "load_udpfs", "reloadUdpfsModules"):
@@ -227,6 +283,7 @@ for constant in ("SNTP_ATTEMPTS",):
     query_types += re.search(r"^#define " + constant + r" .+$", clock, re.M).group() + "\n"
 code = code.replace("/* CLOCK_QUERY_DECLARATIONS */", query_types)
 code += function("sntpStatusText", clock)
+code += function("syncInternetClock", clock)
 code += function("dashClockSyncInternet", clock)
 code += r'''
 static void reset(void) {
@@ -239,21 +296,22 @@ static void reset(void) {
     have_udpfs_smap=have_udpfs_ministack=have_udpfs_ioman=0;
 #endif
     client_result=socket_calls=dns_writes=query_calls=clock_writes=0;
-    if_conf_len=1;
+    strcpy(ip,"192.168.1.10");strcpy(netmask,"255.255.255.0");
 #ifdef WLE_NETMAN_IP
     have_netman=0;
 #endif
     failed_module=NULL;failed_id=-1;failed_result=0;
     dashboard_ip_error=NULL;core_ready=usb_live=hdd_prepared=storage_calls=mc_drain_calls=0;mc_poll_pending=1;
     memset(dns_servers,0,sizeof(dns_servers));
-    strcpy(gw,"192.168.1.1");
-    console_is_PSX=have_Flash_modules=xfromserv_loaded=power_calls=flash_calls=0;
+    strcpy(gw,"192.168.1.1");updateIpConfigRuntimeState();
+    console_is_PSX=have_Flash_modules=extflash_loaded=xfromman_loaded=xfromserv_loaded=0;
+    power_calls=flash_calls=bind_calls=bind_result=binding_reset=0;
     strcpy(ROMVER_data,"0190AC20030623");hide_hdd_ata_devices=-1;
 }
 static int startNetworkMode(int mode) {
     switch(mode) {
         case NETWORK_STACK_FTP: loadNetModules();return isFtpNetworkReady();
-        case NETWORK_STACK_HOST: load_ps2host();return have_ps2host;
+        case NETWORK_STACK_HOST: load_ps2host();return have_ps2host && networkConfigCurrent();
 #ifdef UDPFS
         case NETWORK_STACK_UDPFS: return load_udpfs();
 #endif
@@ -382,7 +440,36 @@ int main(void) {
         NETWORK_STACK_UDPFS,
 #endif
     };
+    /* Edit and discard through the real runtime configuration refresh. */
+    char *fields[]={ip,netmask,gw};
+    const char *changed[]={"192.168.1.2","255.255.0.0","192.168.1.254"};
     for(unsigned from=0;from<sizeof(modes)/sizeof(modes[0]);from++) {
+        int mode=modes[from];
+        for(unsigned field=0;field<3;field++) {
+            reset();assert(startNetworkMode(mode));
+            char original[16];strcpy(original,fields[field]);
+            strcpy(fields[field],changed[field]);updateIpConfigRuntimeState();
+            assert(!networkConfigCurrent() && !resets);
+            strcpy(fields[field],original);updateIpConfigRuntimeState();
+            assert(networkConfigCurrent() && startNetworkMode(mode) && !resets);
+            strcpy(fields[field],changed[field]);updateIpConfigRuntimeState();
+            int before=network_calls;
+            allow_reset=0;assert(!startNetworkMode(mode));
+            assert(!networkConfigCurrent() && !generation && network_calls==before);
+            allow_reset=1;assert(startNetworkMode(mode));assertOnlyMode(mode);
+            assert(networkConfigCurrent() && generation==1 && network_calls>before);
+            if(mode==NETWORK_STACK_CLIENT && field==2)
+                assert(!memcmp(&dns_servers[0].addr,"\xc0\xa8\x01\xfe",4));
+#ifdef UDPFS
+            if(mode==NETWORK_STACK_UDPFS && field==0)
+                assert(!strcmp(ministack_ip,"ip=192.168.1.2"));
+#endif
+            before=network_calls;
+            assert(startNetworkMode(mode) && generation==1 && network_calls==before);
+            /* Discard after using a changed value reapplies the original. */
+            strcpy(fields[field],original);updateIpConfigRuntimeState();
+            assert(startNetworkMode(mode) && generation==2 && networkConfigCurrent());
+        }
         for(unsigned to=0;to<sizeof(modes)/sizeof(modes[0]);to++) {
             reset();assert(startNetworkMode(modes[from]));assertOnlyMode(modes[from]);
             assert(!resets);int modules_before=network_calls,dev9_before=dev9_calls;
@@ -410,11 +497,35 @@ int main(void) {
     assert(reloadUdpfsModules() && generation==1);assertOnlyMode(NETWORK_STACK_UDPFS);
     reset();cf_owned=1;assert(!reloadUdpfsModules() && !resets && !network_calls);
 #endif
+#if defined(XFROM) && defined(DVRP)
+    reset();console_is_PSX=1;have_DVRP_HDD_modules=0;
+    assert(startNetworkMode(NETWORK_STACK_FTP) && have_DVRP_HDD_modules && have_Flash_modules);
+    reset();console_is_PSX=1;have_DVRP_HDD_modules=0;failed_module=xfromserv_irx;
+    assert(startNetworkMode(NETWORK_STACK_FTP) && have_DVRP_HDD_modules && !have_Flash_modules);
+    reset();console_is_PSX=1;have_DVRP_HDD_modules=0;hide_hdd_ata_devices=1;
+    assert(startNetworkMode(NETWORK_STACK_FTP) && !have_DVRP_HDD_modules && have_Flash_modules);
+#endif
     /* XFROM boot registers power-off even if DEV9 rejects initialization. */
     reset(); console_is_PSX=1; module_id=-1;
     assert(!loadFlashModules() && power_calls==1 && !flash_calls);
-    reset(); console_is_PSX=1;
-    assert(loadFlashModules() && power_calls==1 && flash_calls==1);
+    assert(strstr(flashStartupError(),"DEV9"));
+    reset();assert(!loadFlashModules() && !flash_calls && !dev9_calls);
+    u8 *drivers[]={extflash_irx,xfromman_irx,xfromserv_irx};
+    const char *stages[]={"EXTFLASH","XFROMMAN","XFROMSERV"};
+    for(int i=0;i<3;i++) {
+        reset();console_is_PSX=1;failed_module=drivers[i];
+        if(i==1){failed_id=5;failed_result=1;} /* non-resident */
+        assert(!loadFlashModules() && !have_Flash_modules && !bind_calls && flash_calls==i+1);
+        assert(strstr(flashStartupError(),stages[i]) && strstr(flashStartupError(),i==1?"(1)":"(-1)"));
+        failed_module=NULL;
+        assert(loadFlashModules() && have_Flash_modules && flash_calls==4 && bind_calls==1);
+    }
+    reset();console_is_PSX=1;bind_result=-120;
+    assert(!loadFlashModules() && !have_Flash_modules && power_calls==1 && flash_calls==3);
+    assert(strstr(flashStartupError(),"xfromInit") && strstr(flashStartupError(),"-120"));
+    bind_result=0;
+    assert(loadFlashModules() && loadFlashModules() && have_Flash_modules);
+    assert(flash_calls==3 && bind_calls==2 && dev9_calls==1);
     puts("PASS: lazy socket-server startup, DNS, module failures, retries, IOP resets, shared DEV9, BDM ordering, dependent services, XFROM power-off and CF ownership");
 }
 '''
@@ -425,7 +536,8 @@ with tempfile.TemporaryDirectory(prefix="dev9-transition-") as folder:
     cc = shutil.which("gcc") or shutil.which("clang")
     assert cc, "Host C compiler required"
     for flags in ([], ["-DWLE_NETMAN_IP"], ["-DTEST_ETH_ONLY"],
-                  ["-DTEST_ETH_ONLY", "-DWLE_NETMAN_IP"], ["-DUDPTTY"], ["-DEXFAT", "-DWLE_NETMAN_IP"]):
+                  ["-DTEST_ETH_ONLY", "-DWLE_NETMAN_IP"], ["-DUDPTTY"], ["-DEXFAT", "-DWLE_NETMAN_IP"],
+                  ["-DEXFAT", "-DXFROM", "-DDVRP"]):
         subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", *flags,
                         str(path / "test.c"), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True, timeout=10)

@@ -21,7 +21,7 @@ assert "0.15f" in case(icons, "DI_BTN_SQUARE") and "0.15f" in case(icons, "DI_BT
 # #127: the scroll D-pad is solid; hairline outlines flickered on interlaced TVs.
 assert "sdBoxOutline" not in case(icons, "DI_DPAD_UD")
 
-# #151: leaving Launchstation uses the red (danger) confirmation, like Power off.
+# #151: leaving R3LaunchELF uses the red (danger) confirmation, like Power off.
 for name in ("PS2 system browser", "OSDSYS", "Reboot IOP", "Power off"):
     line = next(l for l in tools.splitlines() if f'"{name}",' in l and "TA_MISC" in l)
     assert re.search(r", 2, MISC\(", line), name

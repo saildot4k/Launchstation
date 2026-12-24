@@ -120,7 +120,7 @@ static void httpsSetCaBundle(const unsigned char *data,unsigned size) {
     assert((data && size==2 && !current_ca) || (!data && !size && current_ca));
     current_ca=data;
 }
-static int ensureDashboardIpNetworkReady(void) {
+static int dashPrepareHttpsNetwork(void) {
     assert(ca_checks==1 && ca_ready && loading_active);network_checks++;return network_ready;
 }
 static const char *dashboardIpNetworkError(void) { return "Detailed network startup failure"; }
@@ -139,7 +139,7 @@ static const char *wleBootElfPath(void) { return "mc0:/APP_CUSTOM/BOOT.ELF"; }
 static void dashStrCopy(char *out,const char *text,int n) { snprintf(out,n,"%s",text); }
 static void dashLaunchApp(DashApp *app,int with_args) {
     assert(!loading_active && !with_args && !strcmp(app->path,wleBootElfPath()));
-    assert(!strcmp(app->title,"Launchstation"));launches++;
+    assert(!strcmp(app->title,"R3LaunchELF"));launches++;
 }
 static int dashModalConfirm(const char *title,const char *body,const char *action,int danger) {
     assert(!in_worker && !loading_active && !danger);
@@ -169,8 +169,8 @@ static int httpsRequest(const char *method,const char *host,const char *path,
     status_callback("Verifying secure connection",status_arg);
     status_callback("Receiving server response",status_arg);
     if(request_failure) { snprintf(err,err_size,"network timeout");return -1; }
-    assert(!strncmp(path,"/repos/saildot4k/Launchstation/",
-                    strlen("/repos/saildot4k/Launchstation/")));
+    assert(!strncmp(path,"/repos/saildot4k/R3LaunchELF/",
+                    strlen("/repos/saildot4k/R3LaunchELF/")));
     requests++;
     if (strstr(path,"/compare/")) {
         compares++;
@@ -179,7 +179,7 @@ static int httpsRequest(const char *method,const char *host,const char *path,
         snprintf(json,sizeof(json),"{\"status\":\"%s\"}",comparison);
         out->status=response_status;
     } else {
-        assert(!strcmp(path,"/repos/saildot4k/Launchstation/releases/tags/latest"));
+        assert(!strcmp(path,"/repos/saildot4k/R3LaunchELF/releases/tags/latest"));
         snprintf(json,sizeof(json),"{\"target_commitish\":\"%s\",\"published_at\":\"2020-01-01T00:00:00Z\",\"assets\":[{\"name\":\"unrelated.zip\",\"updated_at\":\"2030-01-01T00:00:00Z\"},{\"updated_at\":\"%s\",\"name\":\"%s\",\"digest\":\"sha256:%064d\"}],\"updated_at\":\"2035-01-01T00:00:00Z\"}",
                  release_target,release_stamp,SELF_UPDATE_ASSET,0);
         out->status=200;
@@ -296,7 +296,7 @@ int main(void) {
     reset("ahead","e70d903c7811a1b95b95771fa6fd813f48f5ecd4",200);
     dashToolsCheckUpdates();
     assert(compares==0 && confirmations==0 && installs==0);
-    assert(!strcmp(last_title,"Launchstation is up to date"));
+    assert(!strcmp(last_title,"R3LaunchELF is up to date"));
     assert(loading_begins==1 && loading_ends==1 && !loading_active);
     assert(strstr(last_body,"This build (e70d903) matches the latest release."));
     assert(!updateIsCommitId("local") && !updateIsCommitId("../malformed"));
@@ -306,7 +306,7 @@ int main(void) {
 '''
 compiler=shutil.which("gcc") or shutil.which("clang")
 assert compiler, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-update-order-") as temp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-update-order-") as temp:
     path=Path(temp)/"check.c"
     binary=Path(temp)/"check"
     path.write_text(program)

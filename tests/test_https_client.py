@@ -107,7 +107,7 @@ static void set_error(char *e,int cap,const char *s,int r) {
     (void)r;if(e && cap>0)snprintf(e,cap,"%s",s);
 }
 static int tls_open(HttpsTls *tls,const char *host,const char *ca,char *e,int n) {
-    (void)e;(void)n;assert(ca && !strcmp(ca,"WLE-UPDATE-CA.PEM"));
+    (void)e;(void)n;assert(ca && !strcmp(ca,"R3LAUNCHELF-CA.PEM"));
     assert(connections<8);snprintf(hosts[connections],256,"%s",host);
     tls->ssl=connections++;reply_at=0;return 0;
 }
@@ -168,7 +168,7 @@ c += r'''
 #define FIO_O_WRONLY 1
 #define FIO_O_CREAT 2
 #define FIO_O_TRUNC 4
-#define SELF_UPDATE_ASSET "APP_LAUNCHSTATION.psu"
+#define SELF_UPDATE_ASSET "APP_R3LAUNCHELF.psu"
 static int genOpen(const char *path,int flags) { assert(path && flags==7);return 5; }
 static int genClose(int fd) { assert(fd==5);download_closes++;return fail_close?-1:0; }
 static int genRemove(const char *path) { assert(path);download_removes++;return 0; }
@@ -189,7 +189,7 @@ static void observe_download(int done,int total,void *arg) {
 }
 static int download(int limit,int *size,unsigned char *hash,char *error) {
     progress_calls=progress_done=progress_total=0;
-    return httpsDownloadFd("https://github.com/release",5,"WLE-UPDATE-CA.PEM",
+    return httpsDownloadFd("https://github.com/release",5,"R3LAUNCHELF-CA.PEM",
                            limit,size,hash,observe_download,&progress_calls,error,256);
 }
 static int cancel_download(void *arg) {
@@ -209,10 +209,10 @@ int main(void) {
     httpsSetStatusCallback(observe_status,&status_updates);
     read_step=1;want_read=1;
     assert(!httpsRequest("GET","api.github.com","/latest",NULL,NULL,0,
-                         "WLE-UPDATE-CA.PEM",&response,error,sizeof(error)));
+                         "R3LAUNCHELF-CA.PEM",&response,error,sizeof(error)));
     assert(response.status==200 && response.body_len==2 && !strcmp(response.body,"{}"));
     assert(strstr(requests[0],"GET /latest HTTP/1.1"));
-    assert(strstr(requests[0],"User-Agent: Launchstation/HTTPS"));
+    assert(strstr(requests[0],"User-Agent: R3LaunchELF/HTTPS"));
     httpsResponseFree(&response);assert(!response.body && !response.body_len);
     assert(connections==1 && closed==1 && status_updates==2);
     httpsSetStatusCallback(NULL,NULL);httpsStatus("ignored");assert(status_updates==2);
@@ -222,10 +222,10 @@ int main(void) {
         reset();replies[0]=replies[1]="HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}";
         fail_read=1;
         assert(httpsRequest("GET","api.github.com","/latest",NULL,NULL,0,
-                            "WLE-UPDATE-CA.PEM",&response,error,sizeof(error))<0);
+                            "R3LAUNCHELF-CA.PEM",&response,error,sizeof(error))<0);
         assert(strstr(error,"HTTPS read") && !response.body && closed==1);
         assert(!httpsRequest("GET","api.github.com","/latest",NULL,NULL,0,
-                             "WLE-UPDATE-CA.PEM",&response,error,sizeof(error)));
+                             "R3LAUNCHELF-CA.PEM",&response,error,sizeof(error)));
         assert(response.status==200 && !strcmp(response.body,"{}") && closed==2);
         httpsResponseFree(&response);
     }
@@ -249,13 +249,13 @@ int main(void) {
     replies[1]="HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nDEF\r\n0\r\n\r\n";
     unsigned char asset[4] = {0, 0, 0, 123};
     read_step=1;
-    assert(!httpsDownloadMemory("https://github.com/a",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error)));
+    assert(!httpsDownloadMemory("https://github.com/a",asset,3,&size,"R3LAUNCHELF-CA.PEM",error,sizeof(error)));
     assert(size==3&&!memcmp(asset,"ABC",3)&&asset[3]==123);
-    assert(!httpsDownloadMemory("https://github.com/b",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error)));
+    assert(!httpsDownloadMemory("https://github.com/b",asset,3,&size,"R3LAUNCHELF-CA.PEM",error,sizeof(error)));
     assert(size==3&&!memcmp(asset,"DEF",3)&&asset[3]==123&&!output_at&&connections==1);
     httpsDownloadBatchEnd();assert(closed==1);
     reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nABCD";
-    assert(httpsDownloadMemory("https://github.com/a",asset,3,&size,"WLE-UPDATE-CA.PEM",error,sizeof(error))<0);
+    assert(httpsDownloadMemory("https://github.com/a",asset,3,&size,"R3LAUNCHELF-CA.PEM",error,sizeof(error))<0);
     assert(!size&&asset[3]==123&&!output_at);
     /* Cached peer closes before the next headers: one bounded, fresh GET. */
     reset();httpsDownloadBatchBegin();
@@ -273,7 +273,7 @@ int main(void) {
         replies[1]="HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nDEF";
         assert(!download(100,&size,NULL,error));
         assert(!httpsDownloadFd(kind==2?"https://other.example/file":"https://github.com/release",5,
-                "WLE-UPDATE-CA.PEM",100,&size,NULL,NULL,NULL,error,sizeof(error)));
+                "R3LAUNCHELF-CA.PEM",100,&size,NULL,NULL,NULL,error,sizeof(error)));
         assert(connections==2&&closed==1);httpsDownloadBatchEnd();assert(closed==2);
     }
 
@@ -384,7 +384,7 @@ int main(void) {
 
     reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";read_step=1;
     int cancel_in=3;
-    assert(httpsDownloadFdControlled("https://github.com/release",5,"WLE-UPDATE-CA.PEM",
+    assert(httpsDownloadFdControlled("https://github.com/release",5,"R3LAUNCHELF-CA.PEM",
                                      100,&size,hash,NULL,&cancel_in,cancel_download,error,256)==-ECANCELED);
     assert(closed==1&&size==0&&!httpsFailureRetryable());
 
@@ -401,12 +401,12 @@ int main(void) {
     assert(strstr(error,"HTTPS download timed out") && httpsFailureRetryable());
     reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";
     read_step=3;write_step=2;
-    assert(download_file("https://github.com/release","stage.psu","WLE-UPDATE-CA.PEM",100,hash,error,256)==6);
+    assert(download_file("https://github.com/release","stage.psu","R3LAUNCHELF-CA.PEM",100,hash,error,256)==6);
     assert(ui_calls>3 && ui_done==6 && ui_total==6 && download_closes==1 && !download_removes);
     for(int fault=0;fault<2;fault++) {
         reset();replies[0]="HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nABCDEF";
         if(fault)fail_close=1;else fail_write=1;
-        assert(download_file("https://github.com/release","stage.psu","WLE-UPDATE-CA.PEM",100,hash,error,256)<0);
+        assert(download_file("https://github.com/release","stage.psu","R3LAUNCHELF-CA.PEM",100,hash,error,256)<0);
         assert(download_closes==1 && download_removes==1);
     }
     const int transient[]={408,502,503,504};
@@ -424,7 +424,7 @@ int main(void) {
 '''
 compiler = shutil.which('cc') or shutil.which('gcc')
 assert compiler, 'A host C compiler is required'
-with tempfile.TemporaryDirectory(prefix='launchstation-https-') as tmp:
+with tempfile.TemporaryDirectory(prefix='r3launchelf-https-') as tmp:
     src = Path(tmp) / 'https.c'
     exe = Path(tmp) / 'https'
     src.write_text(c)

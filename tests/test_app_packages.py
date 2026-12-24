@@ -22,7 +22,14 @@ with tempfile.TemporaryDirectory(prefix="app-packages-") as tmp:
     struct.pack_into("<H", elf, 18, 8)
     elf[52:] = bytes(i % 251 for i in range(len(elf) - 52))
     (tmp / "elf").write_bytes(elf)
-    p.package(tmp / "elf", tmp / "elf", tmp / "out", "a" * 40, 1791500000)
+    p.package(tmp / "elf", tmp / "elf", tmp / "out", "a" * 40, 1791500000, tmp / "upgrade")
+    assert len(list((tmp / "upgrade").iterdir())) == 2
+    try:
+        p.package(tmp / "elf", tmp / "elf", tmp / "out", "a" * 40, 1791500000, tmp / "out")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Upgrade-only PSUs would overwrite full installs")
     assert len(list((tmp / "out").iterdir())) == 4
     # Same Git identity must produce byte-identical packages on repeated runs.
     p.package(tmp / "elf", tmp / "elf", tmp / "repeat", "a" * 40, 1791500000)
@@ -93,7 +100,7 @@ int main(int argc,char **argv) {
     for index, (folder, name, title) in enumerate(p.VARIANTS):
         archive = (tmp / "out" / (folder + ".psu")).read_bytes()
         # A PSU restore takes the app folder's dates from its directory records.
-        sas_date = struct.pack("<BBBBBBH", 0, 27, 0, 18, 31, 12, 2098)
+        sas_date = struct.pack("<BBBBBBH", 0, 58, 30, 14, 31, 12, 2098)
         for directory_offset in (0, 512, 1024):
             directory = p.ENTRY.unpack_from(archive, directory_offset)
             assert directory[3] == directory[6] == sas_date
@@ -106,13 +113,15 @@ int main(int argc,char **argv) {
         with zipfile.ZipFile(tmp / "out" / (folder + ".zip")) as z:
             assert set(z.namelist()) == {
                 folder + "/" + filename for filename in
-                (name, "title.cfg", "WLE-UPDATE-CA.PEM", "BGM.ADP",
+                (name, "title.cfg", "BGM.ADP",
                  "icon.sys", "list.icn", "copy.icn", "del.icn", "APPINFO.PBT")
             }
-            assert z.read(folder + "/WLE-UPDATE-CA.PEM") == (root / "res/WLE-UPDATE-CA.PEM").read_bytes()
             assert z.read(folder + "/BGM.ADP") == (root / "res/music.sad").read_bytes()
             assert z.read(folder + "/" + name) == elf
-            assert ("boot=" + name + "\n").encode() in z.read(folder + "/title.cfg")
+            cfg = z.read(folder + "/title.cfg").decode().splitlines()
+            assert "boot=" + name in cfg
+            assert "Title=" + title in cfg
+            assert "Source=github.com/saildot4k/R3LaunchELF" in cfg
             zipped_members = {key.split("/", 1)[1]: z.read(key) for key in z.namelist()}
         packaged_folder, packaged_members = p.inspect_psu(archive)
         assert packaged_folder == folder
@@ -121,6 +130,10 @@ int main(int argc,char **argv) {
         for asset in ("icon.sys", "list.icn", "copy.icn", "del.icn"):
             assert packaged_members[asset] == (assets / asset).read_bytes()
         assert len(packaged_members["icon.sys"]) == 964
+        icon_sys = packaged_members["icon.sys"]
+        line_break = int.from_bytes(icon_sys[6:8], "little")
+        first_line = icon_sys[192:192 + line_break].decode("shift_jis")
+        assert first_line == "Ｒ３ＬａｕｎｃｈＥＬＦ"
         for icon in (b"list.icn\0", b"copy.icn\0", b"del.icn\0"):
             assert icon in packaged_members["icon.sys"]
         script = packaged_members["APPINFO.PBT"].decode()
@@ -140,7 +153,7 @@ int main(int argc,char **argv) {
             next_stamp = datetime.datetime.fromtimestamp(1791500123, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             assert f'SET "VERSION" "bbbbbbb {next_stamp}"' in later
             assert f'SET "ELF" "{name}"' in later
-        assert packaged_members["WLE-UPDATE-CA.PEM"] == (root / "res/WLE-UPDATE-CA.PEM").read_bytes()
+        assert len(packaged_members) == 8 and not any(key.lower().endswith(".pem") for key in packaged_members)
         assert packaged_members["BGM.ADP"] == (root / "res/music.sad").read_bytes()
         binary = tmp / ("parser" + str(index) + ".exe")
         subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
@@ -149,6 +162,7 @@ int main(int argc,char **argv) {
                         str(tmp / "main.c"), "-o", str(binary)], check=True)
         def check(data, good=False):
             path, stage = tmp / "candidate.psu", tmp / "stage.elf"
+            stage.unlink(missing_ok=True)
             path.write_bytes(data)
             result = int(subprocess.check_output([str(binary), str(path), str(stage)]))
             if good:
@@ -156,15 +170,26 @@ int main(int argc,char **argv) {
             else:
                 assert result == -1 and not stage.exists()
         check(archive, True)
-        # Previously released four-file bundles stay accepted by both parsers.
-        old_members = {key: packaged_members[key] for key in
-                       (name, "title.cfg", "WLE-UPDATE-CA.PEM", "BGM.ADP")}
+        upgrade = (tmp / "upgrade" / (folder + ".psu")).read_bytes()
+        assert p.inspect_psu(upgrade) == (folder, {name: bytes(elf), "title.cfg": packaged_members["title.cfg"]})
+        check(upgrade, True)
+        # Older archives can still be read, but their CA files are never installed.
+        old_members = {
+            name: packaged_members[name],
+            "title.cfg": packaged_members["title.cfg"],
+            "WLE-UPDATE-CA.PEM": (root / "res/R3LAUNCHELF-CA.PEM").read_bytes(),
+            "BGM.ADP": packaged_members["BGM.ADP"],
+        }
         old_archive = p.make_psu(folder, old_members, bytes(8))
         check(old_archive, True)
-        # Each new companion is required, bounded, unique and recognized.
+        previous = dict(packaged_members)
+        previous["WLE-UPDATE-CA.PEM"] = old_members["WLE-UPDATE-CA.PEM"]
+        previous_archive = p.make_psu(folder, previous, bytes(8))
+        check(previous_archive, True)
+        # Each optional file is bounded, unique and recognized when present.
         for asset in ("APPINFO.PBT", "icon.sys", "list.icn", "copy.icn", "del.icn"):
             missing = dict(packaged_members); del missing[asset]
-            check(p.make_psu(folder, missing, bytes(8)))
+            check(p.make_psu(folder, missing, bytes(8)), True)
             unknown = dict(packaged_members); unknown["unknown"] = unknown.pop(asset)
             check(p.make_psu(folder, unknown, bytes(8)))
             invalid = dict(packaged_members); invalid[asset] = b""
@@ -224,15 +249,15 @@ int main(int argc,char **argv) {
                 stage.unlink()
             else:
                 assert got == expected and not stage.exists()
-        check_sidecar(archive, "WLE-UPDATE-CA.PEM",
-                      (root / "res/WLE-UPDATE-CA.PEM").read_bytes())
+        check_sidecar(archive, "R3LAUNCHELF-CA.PEM", -1)
         check_sidecar(archive, "BGM.ADP", (root / "res/music.sad").read_bytes())
-        check_sidecar(old_archive, "WLE-UPDATE-CA.PEM", old_members["WLE-UPDATE-CA.PEM"])
+        check_sidecar(old_archive, "WLE-UPDATE-CA.PEM", -1)
+        check_sidecar(previous_archive, "WLE-UPDATE-CA.PEM", -1)
         check_sidecar(old_archive, "BGM.ADP", old_members["BGM.ADP"])
         for asset in ("icon.sys", "list.icn", "copy.icn", "del.icn", "APPINFO.PBT"):
             check_sidecar(archive, asset, packaged_members[asset])
             check_sidecar(old_archive, asset, 0)
-        check_sidecar(archive, "LAUNCHSTATION.CNF", -1)
+        check_sidecar(archive, "R3LAUNCHELF.CNF", -1)
         def check_appinfo(data, boot_leaf, folder_leaf, expected, fault=None):
             path, stage = tmp / "appinfo.psu", tmp / "appinfo.stage"
             path.write_bytes(data); stage.unlink(missing_ok=True)
@@ -260,14 +285,46 @@ int main(int argc,char **argv) {
                         appinfo.replace(b'SET "SAS"', b'# SAS'), appinfo + b"\0"):
             malformed = dict(packaged_members);malformed["APPINFO.PBT"] = invalid
             check_appinfo(p.make_psu(folder, malformed, bytes(8)), name, folder, -1)
+        # Every subset, including four-file packages without the legacy CA.
+        # Put the required files last so lookup cannot assume any record order.
+        options = ["BGM.ADP", "APPINFO.PBT", "icon.sys", "list.icn", "copy.icn", "del.icn"]
+        for mask in range(1 << len(options)):
+            members = {key: packaged_members[key] for i, key in enumerate(options) if mask & (1 << i)}
+            if "BGM.ADP" in members:
+                members["BGM.ADP"] = members["BGM.ADP"][:32]
+            members["title.cfg"] = cfg
+            members[name] = bytes(elf)
+            candidate = p.make_psu(folder, members, bytes(8))
+            check(candidate, True)
+            check_title(candidate, name, cfg)
+            check_appinfo(candidate, name, folder, members.get("APPINFO.PBT", 0))
+            for key in options:
+                check_sidecar(candidate, key, members.get(key, 0))
+        # A missing required file, a bad count, or an invalid entry is never
+        # treated as a valid package with an omitted optional asset.
+        for required in (name, "title.cfg"):
+            missing = dict(packaged_members)
+            del missing[required]
+            candidate = p.make_psu(folder, missing, bytes(8))
+            check(candidate)
+            check_sidecar(candidate, "BGM.ADP", -1)
+        for bad_name in ("../list.icn", "mc0:copy.icn", "icons/list.icn", "icons\\del.icn",
+                         "R3LAUNCHELF.CNF", "BGM.adp"):
+            # The producer rejects path separators, so alter a valid record directly.
+            corrupt = bytearray(p.make_psu(folder, {"list.icn": b"x", name: bytes(elf), "title.cfg": cfg}, bytes(8)))
+            corrupt[1600:2048] = bad_name.encode().ljust(448, b"\0")
+            check(corrupt)
+        for count in (0, 1, 2, 3, 9, 11, 12, 0xffffffff):
+            corrupt = bytearray(archive)
+            struct.pack_into("<I", corrupt, 4, count)
+            check(corrupt)
+        check_sidecar(duplicate, "BGM.ADP", -1)
         check_sidecar(archive, "wrong.name", -1)
+        check_sidecar(archive, name, -1)
+        check_sidecar(archive, "title.cfg", -1)
         check_sidecar(old_archive[:-1], "BGM.ADP", -1)
-        # The package parser validates names and lengths; the sidecar reader
-        # additionally rejects invalid certificate/ADPCM payload signatures.
-        invalid_ca = dict(packaged_members)
-        invalid_ca["WLE-UPDATE-CA.PEM"] = b"X" * 64
-        check_sidecar(p.make_psu(folder, invalid_ca, bytes(8)),
-                      "WLE-UPDATE-CA.PEM", -1)
+        # A local CA override must never be an update asset.
+        check(p.make_psu(folder, {**packaged_members, "R3LAUNCHELF-CA.PEM": b"x"}, bytes(8)))
         invalid_bgm = dict(packaged_members)
         invalid_bgm["BGM.ADP"] = b"X" * 32
         check_sidecar(p.make_psu(folder, invalid_bgm, bytes(8)), "BGM.ADP", -1)
@@ -282,16 +339,19 @@ int main(int argc,char **argv) {
         # Legacy two-file packages continue to work after the parser upgrade.
         check(p.make_psu(folder, {"title.cfg": b"boot=x\n", name: bytes(elf)}, date), True)
         check_sidecar(p.make_psu(folder, {"title.cfg": b"boot=x\n", name: bytes(elf)}, date),
-                      "WLE-UPDATE-CA.PEM", 0)
+                      "WLE-UPDATE-CA.PEM", -1)
         check_sidecar(p.make_psu(folder, {"title.cfg": b"boot=x\n", name: bytes(elf)}, date),
                       "BGM.ADP", 0)
         check(p.make_psu(folder, {name: bytes(elf), "wrong.cfg": b"x"}, date))
-        # A partly bundled package, duplicate/unknown sidecar or corrupt record
-        # must never result in an installed ELF.
-        check(p.make_psu(folder, {name: bytes(elf), "title.cfg": b"x",
-                                  "WLE-UPDATE-CA.PEM": b"x"}, date))
+        # A legacy CA is ignored, but still subject to its archive size limit.
+        check(p.make_psu(folder, {name: bytes(elf), "title.cfg": cfg,
+                                  "WLE-UPDATE-CA.PEM": b"x" * 32769}, date))
         check(p.make_psu(folder, {name: bytes(elf), "title.cfg": b"x",
                                   "WLE-UPDATE-CA.PEM": b"x", "bogus": b"x"}, date))
         # Duplicate ELF records, which a dictionary-based producer cannot represent.
-        check(archive[:512] + archive[512:1536] + archive[1536:8192] * 2)
+        two = p.make_psu(folder, {name: bytes(elf), "title.cfg": cfg}, date)
+        elf_record = two[1536:1536 + 512 + (len(elf) + 1023) // 1024 * 1024]
+        duplicate_elf = bytearray(two[:1536] + elf_record + two[1536:])
+        struct.pack_into("<I", duplicate_elf, 4, 5)
+        check(duplicate_elf)
 print("App package payloads and both native PSU parsers passed")

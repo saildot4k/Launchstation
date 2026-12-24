@@ -1,9 +1,10 @@
-"""Build the four installable Launchstation app archives.
+"""Build the four installable R3LaunchELF app archives.
 
 PSU records/padding follow RiptOPL's package_release_app.py and PSUManager:
 512-byte root/dot/dotdot/file records, with file payloads padded to 1024 bytes.
 ZIPs and PSUs contain the same app files, icons and generated SAS metadata,
-under the same folder name.
+under the same folder name. Optionally emit separate two-file PSUs to
+upgrade clients that only recognize fixed package layouts.
 """
 import argparse
 import datetime
@@ -13,26 +14,21 @@ import struct
 import zipfile
 
 ENTRY = struct.Struct("<HHI8sII8sI28s448s")
-VARIANTS = (("APP_LAUNCHSTATION", "LAUNCHSTATION.ELF", "Launchstation"),
-            ("APP_LAUNCHSTATION-DS", "LAUNCHSTATION-DS.ELF", "Launchstation (DualShock)"))
+VARIANTS = (("APP_R3LAUNCHELF", "R3LAUNCHELF.ELF", "R3LaunchELF"),
+            ("APP_R3LAUNCHELF-DS", "R3LAUNCHELF-DS.ELF", "R3LaunchELF (DualShock)"))
 
 ASSET_ROOT = Path(__file__).resolve().parents[1] / "res"
 # SAS encodes both release folder names to this raw PS2 calendar value.
 # test_update_sas_timestamps.py checks it against the production C encoder.
-SAS_FOLDER_TIMESTAMP = datetime.datetime(2098, 12, 31, 18, 0, 27)
+SAS_FOLDER_TIMESTAMP = datetime.datetime(2098, 12, 31, 14, 30, 58)
 
 
 def bundled_sidecars():
     """Provide the runtime files beside the ELF in both install formats."""
-    ca = (ASSET_ROOT / "WLE-UPDATE-CA.PEM").read_bytes()
     bgm = (ASSET_ROOT / "music.sad").read_bytes()
-    cert_start = b"-----BEGIN CERTIFICATE-----"
-    cert_end = b"-----END CERTIFICATE-----"
-    if ca.count(cert_start) < 2 or ca.count(cert_start) != ca.count(cert_end):
-        raise ValueError("The updater CA bundle is missing or incomplete")
     if not 32 <= len(bgm) <= 1024 * 1024 or len(bgm) % 16 or bgm[:8] != b"APCM\x01\x01\x01\x00":
         raise ValueError("The BGM asset is not a valid PS2 ADPCM sidecar")
-    return {"WLE-UPDATE-CA.PEM": ca, "BGM.ADP": bgm}
+    return {"BGM.ADP": bgm}
 
 
 def bundled_app_files(folder, elf_name, title, revision, instant):
@@ -101,7 +97,11 @@ def inspect_psu(data):
     return name(records[0]), members
 
 
-def package(standard, dualshock, output, revision, epoch):
+def package(standard, dualshock, output, revision, epoch, upgrade_output=None):
+    if upgrade_output is not None:
+        if upgrade_output.resolve() == output.resolve():
+            raise ValueError("Use a separate directory for upgrade-only PSUs")
+        upgrade_output.mkdir(parents=True, exist_ok=True)
     if not revision or not all(c in "0123456789abcdef" for c in revision):
         raise ValueError("Expected a Git revision")
     instant = datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc)
@@ -117,8 +117,14 @@ def package(standard, dualshock, output, revision, epoch):
                f"Version={revision[:8]}\nPackage=1.0\nRelease=Preview\n"
                "Developer=github.com/saildot4k\nGenre=Homebrew\n"
                "Description=PlayStation 2 file manager, launcher and device toolkit.\n"
-               "PlayersText=1\nSource=github.com/saildot4k/Launchstation\n").encode()
-        members = {elf_name: elf, "title.cfg": cfg, **bundled_sidecars(),
+               "PlayersText=1\nSource=github.com/saildot4k/R3LaunchELF\n").encode()
+        required = {elf_name: elf, "title.cfg": cfg}
+        if upgrade_output is not None:
+            # Older clients accept these two files and preserve installed assets.
+            minimal = make_psu(folder, required, date)
+            assert inspect_psu(minimal) == (folder, required)
+            (upgrade_output / (folder + ".psu")).write_bytes(minimal)
+        members = {**required, **bundled_sidecars(),
                    **bundled_app_files(folder, elf_name, title, revision, instant)}
         psu = make_psu(folder, members, date)
         assert inspect_psu(psu) == (folder, members)
@@ -140,7 +146,9 @@ if __name__ == "__main__":
     parser.add_argument("--standard", type=Path, required=True)
     parser.add_argument("--dualshock", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--upgrade-output", type=Path,
+                        help="Separate directory for two-file PSUs for older updaters")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--epoch", type=int, required=True)
     args = parser.parse_args()
-    package(args.standard, args.dualshock, args.output, args.revision, args.epoch)
+    package(args.standard, args.dualshock, args.output, args.revision, args.epoch, args.upgrade_output)

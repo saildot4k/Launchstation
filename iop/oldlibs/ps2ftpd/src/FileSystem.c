@@ -31,20 +31,33 @@
 #endif
 
 #ifndef LINUX
-/* Public FTP roots map directly to a supported driver and unit. */
+/* DVRFILE owns two fixed PFS volumes. Never pass FTP paths to its raw disk. */
+static const char *const dvr_volumes[] = {"__xcontents", "__xdata"};
+enum { ROOT_HDD = 1, ROOT_XFROM = 2, ROOT_DVR = 4 };
 static const struct {
 	const char *name, *family;
-	int unit, needs_hdd;
+	int unit, required;
 } roots[] = {
 	{"mc0", "mc", 0, 0},
 	{"mc1", "mc", 1, 0},
 	{"usb0", "usb", 0, 0},
 	{"usb1", "usb", 1, 0},
-	{"hdd0", "hdd", 0, 1},
-	{"ata0", "ata", 0, 1},
+	{"hdd0", "hdd", 0, ROOT_HDD},
+	{"ata0", "ata", 0, ROOT_HDD},
+	{"xfrom0", "xfrom", 0, ROOT_XFROM},
+	{"dvr_hdd0", "dvr_pfs", -1, ROOT_HDD | ROOT_DVR},
 };
-enum { FS_ROOT_COUNT = sizeof(roots) / sizeof(roots[0]) };
-static int hdd_enabled = 1;
+enum {
+	FS_ROOT_COUNT = sizeof(roots) / sizeof(roots[0]),
+	DVR_VOLUME_COUNT = sizeof(dvr_volumes) / sizeof(dvr_volumes[0])
+};
+static int enabled_roots = ROOT_HDD;
+static unsigned int probed_roots;
+
+static int rootEnabled(int index)
+{
+	return (enabled_roots & roots[index].required) == roots[index].required;
+}
 
 static unsigned int pfs_mount_generation[FS_PFS_UNITS];
 static struct {
@@ -54,11 +67,74 @@ static struct {
 
 void FileSystem_SetHddEnabled(int enabled)
 {
-	hdd_enabled = enabled != 0;
+	enabled_roots = (enabled_roots & ~ROOT_HDD) | (enabled ? ROOT_HDD : 0);
+}
+
+void FileSystem_SetXfromEnabled(int enabled)
+{
+	enabled_roots = (enabled_roots & ~ROOT_XFROM) | (enabled ? ROOT_XFROM : 0);
+}
+
+void FileSystem_SetDvrEnabled(int enabled)
+{
+	enabled_roots = (enabled_roots & ~ROOT_DVR) | (enabled ? ROOT_DVR : 0);
+}
+
+static int createMode(const iop_device_t *device)
+{
+	return !strcmp(device->name, "pfs") || !strcmp(device->name, "dvr_pfs") ? 0777 : 0;
+}
+
+static int probeRoot(iop_device_t *device, int unit)
+{
+	/* A virtual DVR root is present if either of its volumes is accessible. */
+	int first = unit < 0 ? 0 : unit;
+	int last = unit < 0 ? DVR_VOLUME_COUNT : unit + 1;
+	for (int i = first; i < last; i++) {
+		iop_file_t probe;
+		memset(&probe, 0, sizeof(probe));
+		probe.device = device;
+		probe.unit = i;
+		probe.mode = O_DIROPEN;
+		if (device->ops->dopen(&probe, "/") >= 0) {
+			int closed = device->ops->dclose(&probe);
+			return closed < 0 ? closed : 1;
+		}
+	}
+	return 0;
+}
+
+/* The FTP session starts with a fresh IOP. Card detection and USB driver
+ * registration can still be settling when the client first lists "/". */
+static int probeDeviceRoot(int index)
+{
+	const char *family = roots[index].family;
+	int removable = !strcmp(family, "mc") || !strcmp(family, "usb");
+	int first = !(probed_roots & (1u << index));
+	int attempts = removable ? (first ? 3 : 2) : 1;
+
+	probed_roots |= 1u << index;
+	for (int i = 0; i < attempts; i++) {
+		iop_device_t *device;
+		/* Only the initial listing waits. Later refreshes always recheck
+		 * the hardware without sleeping for each empty slot. */
+		if (i && first)
+			DelayThread(50000);
+		if (FtpControl_Stopping())
+			break;
+		device = FileSystem_ScanDevice(family);
+		if (device) {
+			int result = probeRoot(device, roots[index].unit);
+			if (result != 0)
+				return result;
+		}
+	}
+	return 0;
 }
 
 void FileSystem_ResetMounts(void)
 {
+	probed_roots = 0;
 	memset(mounts, 0, sizeof(mounts));
 	memset(pfs_mount_generation, 0, sizeof(pfs_mount_generation));
 }
@@ -216,7 +292,7 @@ int FileSystem_OpenFile(FSContext *pContext, const char *pFile, FileMode eMode, 
 	}
 	pContext->m_kFile.mode = flags;
 	result = pContext->m_kFile.device->ops->open(&pContext->m_kFile, pFile, flags,
-												 !strcmp(pContext->m_kFile.device->name, "pfs") ? 0777 : 0);
+												 createMode(pContext->m_kFile.device));
 	if (result < 0) {
 		FileSystem_Close(pContext);
 		return result;
@@ -280,6 +356,7 @@ int FileSystem_OpenDir(FSContext *pContext, const char *pDir)
 	} break;
 
 	// flat device-root listing
+	case FS_DVRLIST:
 	case FS_DEVLIST: {
 		pContext->m_kFile.unit = 0; // virtual enumeration cursor
 		return 0;
@@ -393,26 +470,21 @@ int FileSystem_ReadDir(FSContext *pContext, FSFileInfo *pInfo)
 	pInfo->m_TS.m_iHour = time.hour;
 	pInfo->m_TS.m_iMinute = time.min;
 	pInfo->m_TS.m_iSecond = time.sec;
-	if (pContext->m_eType == FS_DEVLIST) {
+	if (pContext->m_eType == FS_DEVLIST || pContext->m_eType == FS_DVRLIST) {
+		int dvr = pContext->m_eType == FS_DVRLIST;
 		pInfo->m_iProtection = 0777;
 		pInfo->m_eType = FT_DIRECTORY;
-		while (pContext->m_kFile.unit < FS_ROOT_COUNT) {
-			iop_file_t probe;
+		while (pContext->m_kFile.unit < (dvr ? DVR_VOLUME_COUNT : FS_ROOT_COUNT)) {
 			int index = pContext->m_kFile.unit++;
-			if (!hdd_enabled && roots[index].needs_hdd)
+			int result;
+			if (!dvr && !rootEnabled(index))
 				continue;
-			memset(&probe, 0, sizeof(probe));
-			probe.device = FileSystem_ScanDevice(roots[index].family);
-			if (!probe.device)
+			result = dvr ? probeRoot(device, index) : probeDeviceRoot(index);
+			if (result < 0)
+				return result;
+			if (!result)
 				continue;
-			probe.unit = roots[index].unit;
-			probe.mode = O_DIROPEN;
-			if (probe.device->ops->dopen(&probe, "/") < 0)
-				continue;
-			int closed = probe.device->ops->dclose(&probe);
-			if (closed < 0)
-				return closed;
-			strcpy(pInfo->m_Name, roots[index].name);
+			strcpy(pInfo->m_Name, dvr ? dvr_volumes[index] : roots[index].name);
 			return 1;
 		}
 		return 0;
@@ -509,7 +581,7 @@ int FileSystem_CreateDir(FSContext *pContext, const char *pDir)
 	if (pDir && pContext->m_eType == FS_IODEVICE && !pContext->m_iRoot &&
 		strcmp(pContext->m_kFile.device->name, "hdd"))
 		result = pContext->m_kFile.device->ops->mkdir(
-			&pContext->m_kFile, pDir, !strcmp(pContext->m_kFile.device->name, "pfs") ? 0777 : 0);
+			&pContext->m_kFile, pDir, createMode(pContext->m_kFile.device));
 	FileSystem_Close(pContext);
 	return result;
 #endif
@@ -770,7 +842,7 @@ const char *FileSystem_ClassifyPath(FSContext *pContext, const char *pPath)
 			root = i;
 			break;
 		}
-	if (root < 0 || (!hdd_enabled && roots[root].needs_hdd))
+	if (root < 0 || !rootEnabled(root))
 		return NULL;
 	pContext->m_kFile.device = FileSystem_ScanDevice(roots[root].family);
 	if (!pContext->m_kFile.device)
@@ -778,7 +850,25 @@ const char *FileSystem_ClassifyPath(FSContext *pContext, const char *pPath)
 	pContext->m_kFile.unit = roots[root].unit;
 	pContext->m_eType = FS_IODEVICE;
 	cursor = end ? end : "";
-	if (!strcmp(roots[root].family, "hdd") && *cursor && cursor[1]) {
+	if (roots[root].required & ROOT_DVR) {
+		const char *leaf;
+		int unit;
+		if (!*cursor) {
+			if (probeRoot(pContext->m_kFile.device, -1) <= 0)
+				return NULL;
+			pContext->m_eType = FS_DVRLIST;
+			return "/";
+		}
+		leaf = strchr(cursor + 1, '/');
+		length = leaf ? (size_t)(leaf - cursor - 1) : strlen(cursor + 1);
+		for (unit = 0; unit < DVR_VOLUME_COUNT; unit++)
+			if (strlen(dvr_volumes[unit]) == length && !strncmp(cursor + 1, dvr_volumes[unit], length))
+				break;
+		if (unit == DVR_VOLUME_COUNT)
+			return NULL;
+		pContext->m_kFile.unit = unit;
+		strcpy(buffer, leaf ? leaf : "/");
+	} else if (!strcmp(roots[root].family, "hdd") && *cursor && cursor[1]) {
 		char partition[33];
 		const char *leaf = strchr(cursor + 1, '/');
 		length = leaf ? (size_t)(leaf - cursor - 1) : strlen(cursor + 1);

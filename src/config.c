@@ -3,6 +3,7 @@
 //---------------------------------------------------------------------------
 #include "launchelf.h"
 #include "config_private.h"
+#include "dash.h"
 #include "gui_colors.h"
 #include "init.h"
 #include <stdbool.h>
@@ -30,73 +31,105 @@ static const char LK_ID[SETTING_LK_COUNT][10] = {
 
 char PathPad[MAX_PATH_PAD][MAX_PATH];
 SETTING *setting = NULL;
-static SETTING *tmpsetting;
 
-void configFormatLabelValue(char *dst, size_t dst_size, const char *label, const char *value)
+typedef struct
 {
-	int prefix_len;
-	int value_len;
+	const char *key;
+	size_t offset;
+	size_t size;
+	int language_id;
+	const char *old_name;
+} ConfiguredCommand;
 
-	if (dst_size == 0)
+#define COMMAND(field, label, old_name) \
+	{#field, offsetof(SETTING, field), sizeof(((SETTING *)0)->field), LANG_##label, old_name}
+
+/* Keep lookup order for localized names that overlap. */
+static const ConfiguredCommand configured_commands[] = {
+	COMMAND(Misc_PS2Disc, PS2Disc, NULL),
+	COMMAND(Misc_FileBrowser, FileBrowser, NULL),
+	COMMAND(Misc_PS2Browser, PS2Browser, NULL),
+	COMMAND(Misc_PS2Net, PS2Net, NULL),
+	COMMAND(Misc_PS2PowerOff, PS2PowerOff, NULL),
+	COMMAND(Misc_HddManager, HddManager, NULL),
+	COMMAND(Misc_TextEditor, TextEditor, NULL),
+	COMMAND(Misc_Configure, Configure, NULL),
+	COMMAND(Misc_ShowFont, ShowFont, NULL),
+	COMMAND(Misc_Debug_Info, Debug_Info, NULL),
+	COMMAND(Misc_About_uLE, About_uLE, NULL),
+	COMMAND(Misc_Show_Build_Info, Build_Info, NULL),
+	COMMAND(Misc_OSDSYS, OSDSYS, NULL),
+	COMMAND(Misc_Exploit_Installer, Exploit_Installer, "Exploit Installer"),
+	COMMAND(Misc_Reboot_IOP, Reboot_IOP, NULL),
+	{0}
+};
+#undef COMMAND
+
+static char *configuredCommandPath(const ConfiguredCommand *command)
+{
+	return (char *)setting + command->offset;
+}
+
+static void resetConfiguredCommandPaths(int localized)
+{
+	for (const ConfiguredCommand *command = configured_commands; command->key; command++) {
+		/* Build information has always used the active language at startup. */
+		const Language *language = localized || command->language_id == LANG_Build_Info ? Lang_String : Lang_Default;
+		snprintf(configuredCommandPath(command), command->size,
+		         DASH_TOOLS_DIR "%s", language[command->language_id].String);
+	}
+}
+
+static int scanConfiguredCommand(const char *key, const char *value)
+{
+	for (const ConfiguredCommand *command = configured_commands; command->key; command++) {
+		if (strcmp(key, command->key))
+			continue;
+		if (command->old_name && !strcmp(value, command->old_name))
+			value = Lang_Default[command->language_id].String;
+		snprintf(configuredCommandPath(command), command->size, DASH_TOOLS_DIR "%s", value);
+		return 1;
+	}
+	return 0;
+}
+
+static int storeConfiguredCommands(char *out)
+{
+	int length = 0;
+	for (const ConfiguredCommand *command = configured_commands; command->key; command++) {
+		length += sprintf(out + length, "%s = %s\r\n", command->key,
+		                  configuredCommandPath(command) + sizeof(DASH_TOOLS_DIR) - 1);
+	}
+	return length;
+}
+
+void configUpdateLocalizedCommandPaths(void)
+{
+	if (setting == NULL)
 		return;
-	prefix_len = snprintf(dst, dst_size, "  %s: ", label ? label : "");
-	if (prefix_len < 0 || prefix_len >= (int)dst_size) {
-		dst[dst_size - 1] = '\0';
-		return;
+
+	const size_t prefix = sizeof(DASH_TOOLS_DIR) - 1;
+	for (int i = 0; i < SETTING_LK_OSDSYS; i++) {
+		char *path = setting->LK_Path[i];
+		if ((i >= SETTING_LK_SELECT && !setting->LK_Flag[i]) ||
+		    strncmp(path, DASH_TOOLS_DIR, prefix) || DashIsToolPath(path))
+			continue;
+
+		const char *name = strrchr(path, '/') + 1;
+		for (const ConfiguredCommand *command = configured_commands; command->key; command++) {
+			int id = command->language_id;
+			if (!strcmp(name, configuredCommandPath(command) + prefix) ||
+			    !strcmp(name, Lang_Default[id].String) ||
+			    (command->old_name && !strcmp(name, command->old_name))) {
+				snprintf(path, command->size, DASH_TOOLS_DIR "%s", Lang_String[id].String);
+				break;
+			}
+		}
 	}
 
-	value_len = (int)dst_size - prefix_len - 1;
-	if (value_len < 0)
-		value_len = 0;
-	snprintf(dst + prefix_len, dst_size - prefix_len, "%.*s", value_len, value ? value : "");
+	resetConfiguredCommandPaths(1);
 }
 
-void configFormatLabelValueAligned(char *dst, size_t dst_size, const char *label, const char *value, int label_width)
-{
-	int prefix_len;
-	int value_len;
-	int pad_spaces;
-	int label_len;
-
-	if (dst_size == 0)
-		return;
-	if (label_width < 0)
-		label_width = 0;
-
-	label_len = (label != NULL) ? (int)strlen(label) : 0;
-	pad_spaces = label_width - label_len;
-	if (pad_spaces < 0)
-		pad_spaces = 0;
-
-	prefix_len = snprintf(dst, dst_size, "  %s: %*s", label ? label : "", pad_spaces, "");
-	if (prefix_len < 0 || prefix_len >= (int)dst_size) {
-		dst[dst_size - 1] = '\0';
-		return;
-	}
-
-	value_len = (int)dst_size - prefix_len - 1;
-	if (value_len < 0)
-		value_len = 0;
-	snprintf(dst + prefix_len, dst_size - prefix_len, "%.*s", value_len, value ? value : "");
-}
-
-void configFormatSavePathValue(char *dst, size_t dst_size, const char *path, const char *loaded_path)
-{
-	static const char marker[] = " LOADED";
-	const char *suffix;
-	int path_width;
-
-	if (dst_size == 0)
-		return;
-	if (path == NULL)
-		path = "";
-
-	suffix = (loaded_path != NULL && loaded_path[0] != '\0' && !stricmp(path, loaded_path)) ? marker : "";
-	path_width = (int)dst_size - (int)strlen(suffix) - 3;
-	if (path_width < 0)
-		path_width = 0;
-	snprintf(dst, dst_size, "\"%.*s\"%s", path_width, path, suffix);
-}
 //---------------------------------------------------------------------------
 // End of declarations
 // Start of functions
@@ -461,7 +494,7 @@ char *preloadCNF(char *path)
 }
 //------------------------------
 //endfunc preloadCNF
-// Save LAUNCHSTATION.CNF
+// Save R3LAUNCHELF.CNF
 //---------------------------------------------------------------------------
 /* Capture on the UI thread before queuing a save. No device access. */
 char *configBuildSaveText(int *out_size)
@@ -488,45 +521,7 @@ char *configBuildSaveText(int *out_size)
 		}
 	}  //ends for
 
-	i = strlen(setting->Misc);
-	sprintf(tmp + CNF_size,
-	        "Misc = %s\r\n"
-	        "Misc_PS2Disc = %s\r\n"
-	        "Misc_FileBrowser = %s\r\n"
-	        "Misc_PS2Browser = %s\r\n"
-	        "Misc_PS2Net = %s\r\n"
-	        "Misc_PS2PowerOff = %s\r\n"
-	        "Misc_HddManager = %s\r\n"
-	        "Misc_Exploit_Installer = %s\r\n"
-	        "Misc_TextEditor = %s\r\n"
-	        "Misc_Configure = %s\r\n"
-	        "Misc_ShowFont = %s\r\n"
-	        "Misc_Debug_Info = %s\r\n"
-	        "Misc_About_uLE = %s\r\n"
-	        "Misc_Show_Build_Info = %s\r\n"
-	        "Misc_OSDSYS = %s\r\n"
-	        "Misc_Reboot_IOP = %s\r\n"
-	        "%n",  // %n causes NO output, but only a measurement
-	        setting->Misc,
-	        setting->Misc_PS2Disc + i,
-	        setting->Misc_FileBrowser + i,
-	        setting->Misc_PS2Browser + i,
-	        setting->Misc_PS2Net + i,
-	        setting->Misc_PS2PowerOff + i,
-	        setting->Misc_HddManager + i,
-	        setting->Misc_Exploit_Installer + i,
-	        setting->Misc_TextEditor + i,
-	        setting->Misc_Configure + i,
-	        setting->Misc_ShowFont + i,
-	        setting->Misc_Debug_Info + i,
-	        setting->Misc_About_uLE + i,
-	        setting->Misc_Show_Build_Info + i,
-	        setting->Misc_OSDSYS + i,
-	        setting->Misc_Reboot_IOP + i,
-	        &CNF_step  // This variable measures the size of sprintf data
-	        );
-	CNF_size += CNF_step;
-
+	CNF_size += storeConfiguredCommands(tmp + CNF_size);
 	CNF_size += storeGuiColorsCNF(tmp + CNF_size);
 
 	sprintf(tmp + CNF_size,
@@ -633,78 +628,6 @@ char *configBuildSaveText(int *out_size)
 	return tmp;
 }
 
-void saveConfigToPath(char *mainMsg, char *CNF, const char *target_path)
-{
-	int ret, fd, CNF_size;
-	char c[MAX_PATH], cnf_path[MAX_PATH];
-	char *tmp = configBuildSaveText(&CNF_size);
-	if (tmp == NULL) {
-		snprintf(mainMsg, MAX_PATH, "%s %s", LNG(Failed_To_Save), CNF);
-		return;
-	}
-
-	if (target_path != NULL && target_path[0] != '\0') {
-		snprintf(c, sizeof(c), "%s", target_path);
-	} else {
-		strcpy(c, LaunchElfDir);
-		strcat(c, CNF);
-		ret = genFixPath(c, cnf_path);
-		if ((ret >= 0) && ((fd = genOpen(cnf_path, FIO_O_RDONLY)) >= 0))
-			genClose(fd);
-		else {                                //Start of clause for failure to use LaunchElfDir
-			if (setting->CNF_Path[0] == 0) {  //if NO CNF Path override defined
-				sprintf(c, "mc%d:/SYS-CONF", getLaunchMcPort());
-
-				if ((fd = fileXioDopen(c)) >= 0) {
-					fileXioDclose(fd);
-					char strtmp[MAX_PATH] = "/";
-					strcat(c, strcat(strtmp, CNF));
-				} else {
-					strcpy(c, LaunchElfDir);
-					strcat(c, CNF);
-				}
-			}
-		}  //End of clause for failure to use LaunchElfDir
-	}
-
-	configEnsureSysconfDir(c);
-	ret = genFixPath(c, cnf_path);
-	if ((ret < 0) || ((fd = genOpen(cnf_path, FIO_O_CREAT | FIO_O_WRONLY | FIO_O_TRUNC)) < 0)) {
-		if (target_path != NULL && target_path[0] != '\0') {
-			sprintf(mainMsg, "%s %s", LNG(Failed_To_Save), CNF);
-			free(tmp);
-			return;
-		}
-		sprintf(c, "mc%d:/SYS-CONF", getLaunchMcPort());
-		if ((fd = fileXioDopen(c)) >= 0) {
-			fileXioDclose(fd);
-			char strtmp[MAX_PATH] = "/";
-			strcat(c, strcat(strtmp, CNF));
-		} else {
-			strcpy(c, LaunchElfDir);
-			strcat(c, CNF);
-		}
-		ret = genFixPath(c, cnf_path);
-		if ((fd = genOpen(cnf_path, FIO_O_CREAT | FIO_O_WRONLY | FIO_O_TRUNC)) < 0) {
-			sprintf(mainMsg, "%s %s", LNG(Failed_To_Save), CNF);
-			free(tmp);
-			return;
-		}
-	}
-	ret = genWrite(fd, tmp, CNF_size);
-	if (ret == CNF_size) {
-		snprintf(LoadedConfigPath, sizeof(LoadedConfigPath), "%s", c);
-		sprintf(mainMsg, "%s (%s)", LNG(Saved_Config), c);
-	} else
-		sprintf(mainMsg, "%s (%s)", LNG(Failed_writing), CNF);
-	genClose(fd);
-	free(tmp);
-}
-void saveConfig(char *mainMsg, char *CNF)
-{
-	saveConfigToPath(mainMsg, CNF, NULL);
-}
-//---------------------------------------------------------------------------
 void initConfig(void)
 {
 	int i;
@@ -713,22 +636,7 @@ void initConfig(void)
 		free(setting);
 	setting = (SETTING *)malloc(sizeof(SETTING));
 
-	sprintf(setting->Misc, "%s/", LNG_DEF(MISC));
-	sprintf(setting->Misc_PS2Disc, "%s/%s", LNG_DEF(MISC), LNG_DEF(PS2Disc));
-	sprintf(setting->Misc_FileBrowser, "%s/%s", LNG_DEF(MISC), LNG_DEF(FileBrowser));
-	sprintf(setting->Misc_PS2Browser, "%s/%s", LNG_DEF(MISC), LNG_DEF(PS2Browser));
-	sprintf(setting->Misc_PS2Net, "%s/%s", LNG_DEF(MISC), LNG_DEF(PS2Net));
-	sprintf(setting->Misc_PS2PowerOff, "%s/%s", LNG_DEF(MISC), LNG_DEF(PS2PowerOff));
-	sprintf(setting->Misc_HddManager, "%s/%s", LNG_DEF(MISC), LNG_DEF(HddManager));
-	sprintf(setting->Misc_Exploit_Installer, "%s/%s", LNG_DEF(MISC), LNG_DEF(Exploit_Installer));
-	sprintf(setting->Misc_TextEditor, "%s/%s", LNG_DEF(MISC), LNG_DEF(TextEditor));
-	sprintf(setting->Misc_Configure, "%s/%s", LNG_DEF(MISC), LNG_DEF(Configure));
-	sprintf(setting->Misc_ShowFont, "%s/%s", LNG_DEF(MISC), LNG_DEF(ShowFont));
-	sprintf(setting->Misc_Debug_Info, "%s/%s", LNG_DEF(MISC), LNG_DEF(Debug_Info));
-	sprintf(setting->Misc_About_uLE, "%s/%s", LNG_DEF(MISC), LNG_DEF(About_uLE));
-	sprintf(setting->Misc_Show_Build_Info, "%s/%s", LNG(MISC), LNG(Build_Info));
-	sprintf(setting->Misc_OSDSYS, "%s/%s", LNG_DEF(MISC), LNG_DEF(OSDSYS));
-	sprintf(setting->Misc_Reboot_IOP, "%s/%s", LNG_DEF(MISC), LNG_DEF(Reboot_IOP));
+	resetConfiguredCommandPaths(0);
 
 	for (i = 0; i < SETTING_LK_COUNT; i++) {
 		setting->LK_Path[i][0] = 0;
@@ -789,7 +697,7 @@ void initConfig(void)
 //------------------------------
 //endfunc initConfig
 //---------------------------------------------------------------------------
-// Load LAUNCHSTATION.CNF
+// Load R3LAUNCHELF.CNF
 // Return value: 0==OK, -1==failure
 //---------------------------------------------------------------------------
 int loadConfig(char *mainMsg, char *CNF)
@@ -873,54 +781,17 @@ int loadConfig(char *mainMsg, char *CNF)
 				break;
 			}
 		}
-		if (i < SETTING_LK_COUNT)
+		if (i < SETTING_LK_COUNT || scanConfiguredCommand(name, value))
 			continue;
-		//----------
-		//In the next group, the Misc device must be defined before its subprograms
-		//----------
-		else if (!strcmp(name, "Misc"))
-			sprintf(setting->Misc, "%s/", value);
-			else if (!strcmp(name, "Misc_PS2Disc"))
-				sprintf(setting->Misc_PS2Disc, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_FileBrowser"))
-				sprintf(setting->Misc_FileBrowser, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_PS2Browser"))
-				sprintf(setting->Misc_PS2Browser, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_PS2Net"))
-				sprintf(setting->Misc_PS2Net, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_PS2PowerOff"))
-				sprintf(setting->Misc_PS2PowerOff, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_HddManager"))
-				sprintf(setting->Misc_HddManager, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_TextEditor"))
-				sprintf(setting->Misc_TextEditor, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_Configure"))
-				sprintf(setting->Misc_Configure, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_ShowFont"))
-				sprintf(setting->Misc_ShowFont, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_Debug_Info"))
-				sprintf(setting->Misc_Debug_Info, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_About_uLE"))
-				sprintf(setting->Misc_About_uLE, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_Show_Build_Info"))
-				sprintf(setting->Misc_Show_Build_Info, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_OSDSYS"))
-				sprintf(setting->Misc_OSDSYS, "%s%s", setting->Misc, value);
-			else if (!strcmp(name, "Misc_Exploit_Installer"))
-				sprintf(setting->Misc_Exploit_Installer, "%s%s", setting->Misc,
-				        !strcmp(value, "Exploit Installer") ? LNG_DEF(Exploit_Installer) : value);
-			else if (!strcmp(name, "Misc_Reboot_IOP"))
-				sprintf(setting->Misc_Reboot_IOP, "%s%s", setting->Misc, value);
-			//----------
-			else if (!strcmp(name, "LK_auto_Timer"))
-				setting->timeout = atoi(value);
-			else if (!strcmp(name, "Menu_Hide_Paths"))
-				setting->Hide_Paths = atoi(value);
-			//---------- NB: color settings moved to scanGuiColorsCNF
-			else if (!strcmp(name, "Menu_Pages")) {
-				// Legacy multi-CNF key, ignored.
-			} else if (!strcmp(name, "GUI_Swap_Keys"))
-				setting->swapKeys = atoi(value);
+
+		if (!strcmp(name, "LK_auto_Timer"))
+			setting->timeout = atoi(value);
+		else if (!strcmp(name, "Menu_Hide_Paths"))
+			setting->Hide_Paths = atoi(value);
+		else if (!strcmp(name, "Menu_Pages")) {
+			// Legacy multi-CNF key, ignored.
+		} else if (!strcmp(name, "GUI_Swap_Keys"))
+			setting->swapKeys = atoi(value);
 		else if (!strcmp(name, "NET_HOSTwrite"))
 			setting->HOSTwrite = atoi(value);
 		else if (!strcmp(name, "APP_GameID") || !strcmp(name, "app_gameid") || !strcmp(name, "Enable_GameID"))
@@ -1014,99 +885,6 @@ int loadConfig(char *mainMsg, char *CNF)
 //------------------------------
 //endfunc loadConfig
 //---------------------------------------------------------------------------
-// Polo: added GUI color menu with preview
-// suloku: added main cosmetic/color selection
-//---------------------------------------------------------------------------
-
-
-//---------------------------------------------------------------------------
-// Other settings by EP
-// sincro: ADD USBD SELECTOR MENU
-//---------------------------------------------------------------------------
-//---------------------------------------------------------------------------
-//---------------------------------------------------------------------------
-// Configuration menu
-//---------------------------------------------------------------------------
-enum CONFIG_MAIN {
-	CONFIG_MAIN_FIRST = 0,
-	CONFIG_MAIN_DEFAULT = CONFIG_MAIN_FIRST,
-
-	CONFIG_MAIN_BTN_CIRCLE,
-	CONFIG_MAIN_BTN_CROSS,
-	CONFIG_MAIN_BTN_SQUARE,
-	CONFIG_MAIN_BTN_TRIANGLE,
-	CONFIG_MAIN_BTN_L1,
-	CONFIG_MAIN_BTN_R1,
-	CONFIG_MAIN_BTN_L2,
-	CONFIG_MAIN_BTN_R2,
-	CONFIG_MAIN_BTN_L3,
-	CONFIG_MAIN_BTN_R3,
-	CONFIG_MAIN_BTN_START,
-
-	//After button settings
-	CONFIG_MAIN_AFT_BTNS,
-	CONFIG_MAIN_SHOW_TITLES = CONFIG_MAIN_AFT_BTNS,
-	CONFIG_MAIN_FILENAME,
-	CONFIG_MAIN_SCREEN,
-	CONFIG_MAIN_SETTINGS,
-	CONFIG_MAIN_NETWORK,
-	CONFIG_MAIN_ADVANCED,
-	CONFIG_MAIN_LAST = CONFIG_MAIN_ADVANCED,
-
-	CONFIG_MAIN_SAVE,
-	CONFIG_MAIN_CANCEL,
-
-	CONFIG_MAIN_COUNT
-};
-
-static void configFormatPromptLabel(char *dst, size_t dst_size, const char *label)
-{
-	size_t label_len;
-	size_t copy_len;
-	int append_colon;
-
-	if (dst_size == 0)
-		return;
-	if (label == NULL)
-		label = "";
-
-	label_len = strlen(label);
-	append_colon = !(label_len > 0 && label[label_len - 1] == ':');
-	copy_len = label_len;
-	if (copy_len >= dst_size)
-		copy_len = dst_size - 1;
-
-	memcpy(dst, label, copy_len);
-	if (append_colon && copy_len + 1 < dst_size)
-		dst[copy_len++] = ':';
-	dst[copy_len] = '\0';
-}
-
-static void configFormatSavePromptLine(char *dst, size_t dst_size, const char *path, const char *loaded_path, int max_chars)
-{
-	static const char marker[] = " LOADED";
-	const char *suffix;
-	int prefix_len;
-	int path_width;
-
-	if (dst_size == 0)
-		return;
-	if (path == NULL)
-		path = "";
-
-	suffix = (loaded_path != NULL && loaded_path[0] != '\0' && !stricmp(path, loaded_path)) ? marker : "";
-	prefix_len = snprintf(dst, dst_size, " \"");
-	if (prefix_len < 0 || prefix_len >= (int)dst_size) {
-		dst[dst_size - 1] = '\0';
-		return;
-	}
-
-	path_width = max_chars - prefix_len - (int)strlen(suffix) - 1;
-	if (path_width < 0)
-		path_width = 0;
-	snprintf(dst + prefix_len, dst_size - prefix_len, "%.*s\"%s", path_width, path, suffix);
-}
-
 static int configPathIsDisc(const char *path)
 {
 	return (path != NULL && (!strncmp(path, "cdfs", 4) || !strncmp(path, "cdrom", 5)));
@@ -1240,11 +1018,6 @@ static int configSelectInitialSaveTarget(const enum CONFIG_SAVE_TARGET *targets,
  * where it was loaded from), resolved for writing. Used by the dashboard,
  * which saves without asking. Reads the memory cards. Returns the target
  * (CONFIG_SAVE_TARGET_CANCEL when nothing is writable). */
-int configDefaultSaveTargetPath(const char *filename, const char *loaded_path, char *out, size_t out_size)
-{
-	return configSnapshotSaveTargetPath(filename, loaded_path, setting->CNF_Path, out, out_size);
-}
-
 int configSnapshotSaveTargetPath(const char *filename, const char *loaded_path, const char *override_dir, char *out, size_t out_size)
 {
 	char o[MAX_PATH], c[MAX_PATH], s[MAX_PATH];
@@ -1265,419 +1038,6 @@ int configSnapshotSaveTargetPath(const char *filename, const char *loaded_path, 
 	return targets[sel];
 }
 
-int configSaveTargetPrompt(const char *save_override_path, const char *save_cwd_path, const char *save_sysconf_path, const char *loaded_path, int has_override_path)
-{
-	enum CONFIG_SAVE_TARGET targets[4];
-	char lines[4][MAX_PATH];
-	char title[MAX_PATH];
-	int option_count;
-	int sel;
-	int default_sel;
-	int event, post_event;
-	int i;
-	int ret;
-	int tw;
-	int line_width;
-	int max_chars;
-	int a = 6, b = 4;
-	int dh, dw, dx, dy;
-	int y;
-
-	configFormatPromptLabel(title, sizeof(title), LNG(Save_to));
-	option_count = 0;
-	default_sel = -1;
-	if (has_override_path) {
-		targets[option_count] = CONFIG_SAVE_TARGET_OVERRIDE;
-		configFormatSavePromptLine(lines[option_count], sizeof(lines[option_count]), save_override_path, loaded_path, 0x7fffffff);
-		option_count++;
-	}
-	targets[option_count] = CONFIG_SAVE_TARGET_CWD;
-	configFormatSavePromptLine(lines[option_count], sizeof(lines[option_count]), save_cwd_path, loaded_path, 0x7fffffff);
-	option_count++;
-	targets[option_count] = CONFIG_SAVE_TARGET_SYSCONF;
-	configFormatSavePromptLine(lines[option_count], sizeof(lines[option_count]), save_sysconf_path, loaded_path, 0x7fffffff);
-	option_count++;
-	targets[option_count] = CONFIG_SAVE_TARGET_CANCEL;
-	snprintf(lines[option_count], sizeof(lines[option_count]), " %s", LNG(Cancel));
-	option_count++;
-
-	for (i = 0; i < option_count; i++) {
-		if (loaded_path != NULL && loaded_path[0] != '\0') {
-			if ((targets[i] == CONFIG_SAVE_TARGET_OVERRIDE && save_override_path != NULL && !stricmp(save_override_path, loaded_path)) ||
-			    (targets[i] == CONFIG_SAVE_TARGET_CWD && save_cwd_path != NULL && !stricmp(save_cwd_path, loaded_path)) ||
-			    (targets[i] == CONFIG_SAVE_TARGET_SYSCONF && save_sysconf_path != NULL && !stricmp(save_sysconf_path, loaded_path))) {
-				default_sel = i;
-				break;
-			}
-		}
-		if (default_sel < 0 && targets[i] == CONFIG_SAVE_TARGET_SYSCONF)
-			default_sel = i;
-	}
-
-	max_chars = (SCREEN_WIDTH - 2 * SCREEN_MARGIN - 2 * LINE_THICKNESS - 2 * a - 2 * FONT_WIDTH) / FONT_WIDTH;
-	if (max_chars < 16)
-		max_chars = 16;
-	for (i = 0; i < option_count; i++) {
-		if (targets[i] == CONFIG_SAVE_TARGET_OVERRIDE)
-			configFormatSavePromptLine(lines[i], sizeof(lines[i]), save_override_path, loaded_path, max_chars);
-		else if (targets[i] == CONFIG_SAVE_TARGET_CWD)
-			configFormatSavePromptLine(lines[i], sizeof(lines[i]), save_cwd_path, loaded_path, max_chars);
-		else if (targets[i] == CONFIG_SAVE_TARGET_SYSCONF)
-			configFormatSavePromptLine(lines[i], sizeof(lines[i]), save_sysconf_path, loaded_path, max_chars);
-	}
-
-	tw = printXY(title, 0, 0, 0, FALSE, 0);
-	line_width = printXY(LNG(Config_Search_Order), 0, 0, 0, FALSE, 0);
-	if (line_width > tw)
-		tw = line_width;
-	for (i = 0; i < option_count; i++) {
-		line_width = printXY(lines[i], 0, 0, 0, FALSE, 0);
-		if (line_width > tw)
-			tw = line_width;
-	}
-	if (tw < 160)
-		tw = 160;
-
-	dw = 2 * LINE_THICKNESS + a * 2 + tw + FONT_WIDTH;
-	dh = 2 * LINE_THICKNESS + b * 2 + FONT_HEIGHT * (option_count + 3);
-	dx = (SCREEN_WIDTH - dw) / 2;
-	dy = (SCREEN_HEIGHT - dh) / 2;
-	sel = configSelectInitialSaveTarget(targets, option_count, save_override_path, save_cwd_path, save_sysconf_path, loaded_path, has_override_path);
-	event = 1;
-	ret = CONFIG_SAVE_TARGET_CANCEL;
-
-	while (1) {
-		waitPadReady(0, 0);
-		if (readpad()) {
-			if (new_pad & PAD_UP) {
-				event |= 2;
-				if (sel > 0)
-					sel--;
-				else
-					sel = option_count - 1;
-			} else if (new_pad & PAD_DOWN) {
-				event |= 2;
-				if (sel < option_count - 1)
-					sel++;
-				else
-					sel = 0;
-			} else if ((new_pad & PAD_TRIANGLE) || (!swapKeys && new_pad & PAD_CROSS) || (swapKeys && new_pad & PAD_CIRCLE)) {
-				ret = CONFIG_SAVE_TARGET_CANCEL;
-				break;
-			} else if ((swapKeys && new_pad & PAD_CROSS) || (!swapKeys && new_pad & PAD_CIRCLE)) {
-				ret = targets[sel];
-				break;
-			}
-		}
-
-		if (event || post_event) {
-			drawPopSprite(setting->color[COLOR_BACKGR], dx, dy, dx + dw, dy + dh);
-			drawFrame(dx, dy, dx + dw, dy + dh, setting->color[COLOR_FRAME]);
-			printXY(title, dx + LINE_THICKNESS + a, dy + LINE_THICKNESS + b, setting->color[COLOR_TEXT], TRUE, 0);
-			printXY(LNG(Config_Search_Order), dx + LINE_THICKNESS + a, dy + LINE_THICKNESS + b + FONT_HEIGHT, setting->color[COLOR_TEXT], TRUE, 0);
-			y = dy + LINE_THICKNESS + b + FONT_HEIGHT * 3;
-			for (i = 0; i < option_count; i++) {
-				printXY(lines[i], dx + LINE_THICKNESS + a + FONT_WIDTH, y + i * FONT_HEIGHT, setting->color[COLOR_TEXT], TRUE, 0);
-				if (i == sel)
-					drawChar(LEFT_CUR, dx + LINE_THICKNESS + a, y + i * FONT_HEIGHT, setting->color[COLOR_TEXT]);
-			}
-		}
-		drawLastMsg();
-		post_event = event;
-		event = 0;
-	}
-
-	return ret;
-}
-
-void config(char *mainMsg, char *CNF)
-{
-	char c[MAX_PATH];
-	char value[MAX_PATH];
-	char save_override_path[MAX_PATH];
-	char save_cwd_path[MAX_PATH];
-	char save_sysconf_path[MAX_PATH];
-	char title_tmp[MAX_ELF_TITLE];
-	char *localMsg;
-	int i;
-	int s;
-	int x, y;
-	int len;
-	int bool_label_width;
-	int has_override_path;
-	int save_target;
-	char *save_path;
-	int event, post_event = 0;
-
-	tmpsetting = setting;
-	setting = (SETTING *)malloc(sizeof(SETTING));
-	*setting = *tmpsetting;
-
-	event = 1;  //event = initial entry
-	s = CONFIG_MAIN_FIRST;
-	configBuildSaveTargets(save_override_path, sizeof(save_override_path),
-	                       save_cwd_path, sizeof(save_cwd_path),
-	                       save_sysconf_path, sizeof(save_sysconf_path),
-	                       CNF, LoadedConfigPath, &has_override_path);
-	while (1) {
-		//Pad response section
-		waitPadReady(0, 0);
-		if (readpad()) {
-			if (new_pad & PAD_UP) {
-				event |= 2;  //event |= valid pad command
-				if (s != CONFIG_MAIN_FIRST)
-					s--;
-				else
-					s = CONFIG_MAIN_COUNT - 1;
-			} else if (new_pad & PAD_DOWN) {
-				event |= 2;  //event |= valid pad command
-				if (s != CONFIG_MAIN_COUNT - 1)
-					s++;
-				else
-					s = 0;
-			} else if (new_pad & PAD_LEFT) {
-				event |= 2;  //event |= valid pad command
-				if (s > CONFIG_MAIN_LAST)
-					s = CONFIG_MAIN_AFT_BTNS;
-				else
-					s = CONFIG_MAIN_FIRST;
-				} else if (new_pad & PAD_RIGHT) {
-					event |= 2;  //event |= valid pad command
-					if (s < CONFIG_MAIN_AFT_BTNS)
-						s = CONFIG_MAIN_AFT_BTNS;
-					else if (s <= CONFIG_MAIN_LAST)
-						s = CONFIG_MAIN_SAVE;
-				} else if ((new_pad & PAD_SQUARE) && (s < CONFIG_MAIN_AFT_BTNS)) {
-					event |= 2;  //event |= valid pad command
-					strcpy(title_tmp, setting->LK_Title[s]);
-					if (keyboard(title_tmp, MAX_ELF_TITLE) >= 0)
-						strcpy(setting->LK_Title[s], title_tmp);
-				} else if ((!swapKeys && new_pad & PAD_CROSS) || (swapKeys && new_pad & PAD_CIRCLE)) {
-					event |= 2;  //event |= valid pad command
-					if (s < CONFIG_MAIN_AFT_BTNS) {
-						if (!setting->PathPad_Lock) {
-							setting->LK_Path[s][0] = 0;
-							setting->LK_Title[s][0] = 0;
-						}
-					}
-				} else if ((swapKeys && new_pad & PAD_CROSS) || (!swapKeys && new_pad & PAD_CIRCLE)) {
-					event |= 2;  //event |= valid pad command
-					if (s < CONFIG_MAIN_AFT_BTNS) {
-						if (!setting->PathPad_Lock) {
-							getFilePath(setting->LK_Path[s], TRUE);
-							if (!strncmp(setting->LK_Path[s], "mc0", 3) ||
-							    !strncmp(setting->LK_Path[s], "mc1", 3)) {
-								snprintf(c, sizeof(c), "mc%.*s", (int)sizeof(c) - 3, &setting->LK_Path[s][3]);
-								strcpy(setting->LK_Path[s], c);
-							}
-						}
-					} else if (s == CONFIG_MAIN_SHOW_TITLES)
-						setting->Show_Titles = !setting->Show_Titles;
-					else if (s == CONFIG_MAIN_FILENAME)
-						setting->Hide_Paths = !setting->Hide_Paths;
-					else if (s == CONFIG_MAIN_SCREEN)
-						Config_Screen();
-					else if (s == CONFIG_MAIN_SETTINGS) {
-						Config_Startup();
-						configBuildSaveTargets(save_override_path, sizeof(save_override_path),
-						                       save_cwd_path, sizeof(save_cwd_path),
-						                       save_sysconf_path, sizeof(save_sysconf_path),
-						                       CNF, LoadedConfigPath, &has_override_path);
-					} else if (s == CONFIG_MAIN_NETWORK) {
-						Config_Network();
-					} else if (s == CONFIG_MAIN_ADVANCED) {
-						Config_Advanced();
-					} else if (s == CONFIG_MAIN_SAVE) {
-						save_target = configSaveTargetPrompt(save_override_path, save_cwd_path, save_sysconf_path, LoadedConfigPath, has_override_path);
-						if (save_target != CONFIG_SAVE_TARGET_CANCEL) {
-							if (save_target == CONFIG_SAVE_TARGET_OVERRIDE)
-								save_path = save_override_path;
-							else if (save_target == CONFIG_SAVE_TARGET_CWD)
-								save_path = save_cwd_path;
-							else
-								save_path = save_sysconf_path;
-							configRefreshSaveTargetForWrite(save_target, save_path, MAX_PATH, CNF, LoadedConfigPath);
-							free(tmpsetting);
-							saveConfigToPath(mainMsg, CNF, save_path);
-							break;
-						}
-					} else if (s == CONFIG_MAIN_CANCEL)
-					goto cancel_exit;
-			} else if (new_pad & PAD_TRIANGLE) {
-			cancel_exit:
-				free(setting);
-				setting = tmpsetting;
-				updateScreenMode();
-				Load_External_Language();
-				loadFont(setting->font_file);
-				mainMsg[0] = 0;
-				break;
-			}
-		}  //end if(readpad())
-
-		if (event || post_event) {  //NB: We need to update two frame buffers per event
-
-			//Display section
-			clrScr(setting->color[COLOR_BACKGR]);
-
-			if (s < CONFIG_MAIN_AFT_BTNS)
-				localMsg = setting->LK_Title[s];
-			else
-				localMsg = "";
-
-			x = Menu_start_x;
-			y = Menu_start_y;
-			printXY(LNG(Button_Settings), x, y, setting->color[COLOR_TEXT], TRUE, 0);
-			y += FONT_HEIGHT;
-			for (i = CONFIG_MAIN_FIRST; i < CONFIG_MAIN_AFT_BTNS; i++) {
-				switch (i) {
-					case CONFIG_MAIN_DEFAULT:
-						strcpy(c, "  Default: ");
-						break;
-					case CONFIG_MAIN_BTN_CIRCLE:
-						strcpy(c, "  \xFF"
-						          "0     : ");
-						break;
-					case CONFIG_MAIN_BTN_CROSS:
-						strcpy(c, "  \xFF"
-						          "1     : ");
-						break;
-					case CONFIG_MAIN_BTN_SQUARE:
-						strcpy(c, "  \xFF"
-						          "2     : ");
-						break;
-					case CONFIG_MAIN_BTN_TRIANGLE:
-						strcpy(c, "  \xFF"
-						          "3     : ");
-						break;
-					case CONFIG_MAIN_BTN_L1:
-						strcpy(c, "  L1     : ");
-						break;
-					case CONFIG_MAIN_BTN_R1:
-						strcpy(c, "  R1     : ");
-						break;
-					case CONFIG_MAIN_BTN_L2:
-						strcpy(c, "  L2     : ");
-						break;
-					case CONFIG_MAIN_BTN_R2:
-						strcpy(c, "  R2     : ");
-						break;
-					case CONFIG_MAIN_BTN_L3:
-						strcpy(c, "  L3     : ");
-						break;
-					case CONFIG_MAIN_BTN_R3:
-						strcpy(c, "  R3     : ");
-						break;
-					case CONFIG_MAIN_BTN_START:
-						strcpy(c, "  START  : ");
-						break;
-				}
-				strcat(c, setting->LK_Path[i]);
-				printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-				y += FONT_HEIGHT;
-			}
-
-			y += FONT_HEIGHT / 2;
-
-			bool_label_width = (int)strlen(LNG(Show_launch_titles));
-			if ((int)strlen(LNG(Hide_full_ELF_paths)) > bool_label_width)
-				bool_label_width = (int)strlen(LNG(Hide_full_ELF_paths));
-
-			configFormatLabelValueAligned(c, sizeof(c), LNG(Show_launch_titles), (setting->Show_Titles)? LNG(ON) : LNG(OFF), bool_label_width);
-			printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-			y += FONT_HEIGHT;
-
-			configFormatLabelValueAligned(c, sizeof(c), LNG(Hide_full_ELF_paths), (setting->Hide_Paths)?LNG(ON): LNG(OFF), bool_label_width);
-			printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-			y += FONT_HEIGHT;
-
-			sprintf(c, "  %s...", LNG(Screen_Settings));
-			printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-			y += FONT_HEIGHT;
-			sprintf(c, "  %s...", LNG(Startup_Settings));
-			printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-			y += FONT_HEIGHT;
-			sprintf(c, "  %s...", LNG(Network_Settings));
-			printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-			y += FONT_HEIGHT;
-			sprintf(c, "  Advanced Settings...");
-			printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-			y += FONT_HEIGHT;
-			y += FONT_HEIGHT / 2;
-
-			snprintf(value, sizeof(value), "...");
-			configFormatLabelValue(c, sizeof(c), LNG(Save_to), value);
-			printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-			y += FONT_HEIGHT;
-			sprintf(c, "  %s", LNG(Cancel));
-			printXY(c, x, y, setting->color[COLOR_TEXT], TRUE, 0);
-
-			//Cursor positioning section
-			y = Menu_start_y + (s + 1) * FONT_HEIGHT;
-			if (s >= CONFIG_MAIN_AFT_BTNS)
-				y += FONT_HEIGHT / 2;
-			if (s >= CONFIG_MAIN_SAVE)
-				y += FONT_HEIGHT / 2;
-			drawChar(LEFT_CUR, x, y, setting->color[COLOR_TEXT]);
-
-				//Tooltip section
-				if (s < CONFIG_MAIN_AFT_BTNS) {
-					if (setting->PathPad_Lock) {
-						len = sprintf(c, "\xFF"
-						                 "2:%s",
-						              LNG(Edit_Title));
-					} else if (swapKeys) {
-						len = sprintf(c, "\xFF"
-						                 "1:%s \xFF"
-						                 "0:%s \xFF"
-						                 "2:%s",
-						              LNG(Browse), LNG(Clear), LNG(Edit_Title));
-					} else {
-						len = sprintf(c, "\xFF"
-						                 "0:%s \xFF"
-						                 "1:%s \xFF"
-						                 "2:%s",
-						              LNG(Browse), LNG(Clear), LNG(Edit_Title));
-				}
-			} else if ((s == CONFIG_MAIN_SHOW_TITLES) || (s == CONFIG_MAIN_FILENAME)) {
-				if (swapKeys)
-					len = sprintf(c, "\xFF"
-					                 "1:%s",
-					              LNG(Change));
-				else
-					len = sprintf(c, "\xFF"
-					                 "0:%s",
-					              LNG(Change));
-			} else if (s == CONFIG_MAIN_SAVE) {
-				if (swapKeys)
-					len = sprintf(c, "\xFF"
-					                 "1:%s",
-					              LNG(Select));
-				else
-					len = sprintf(c, "\xFF"
-					                 "0:%s",
-					              LNG(Select));
-			} else {
-				if (swapKeys)
-					len = sprintf(c, "\xFF"
-					                 "1:%s",
-					              LNG(OK));
-				else
-					len = sprintf(c, "\xFF"
-					                 "0:%s",
-					              LNG(OK));
-			}
-			sprintf(&c[len], " \xFF"
-			                 "3:%s",
-			        LNG(Return));
-			setScrTmp(localMsg, c);
-		}  //ends if(event||post_event)
-		drawScr();
-		post_event = event;
-		event = 0;
-
-	}  //ends while
-}  //ends config
 //---------------------------------------------------------------------------
 // End of file: config.c
 //---------------------------------------------------------------------------

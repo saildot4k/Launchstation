@@ -1,4 +1,4 @@
-"""Behavioral host checks for the safe #172-#175 Launchstation fixes.
+"""Behavioral host checks for the safe #172-#175 R3LaunchELF fixes.
 
 Extracts the actual production functions and runs them under narrow C mocks.
 The tests do not claim that synchronous IOP calls animate while blocked or
@@ -92,6 +92,7 @@ c += r"""
 #define NETWORK_STACK_FTP 1
 #define NETWORK_STACK_UDPFS 2
 static int network_stack_mode;
+static int networkConfigCurrent(void) { return 1; }
 static int storage_driver_stack_mode, reset_allowed, resets;
 static void resetRuntimeDeviceState(int status) {
     assert(status == TRUE);
@@ -193,7 +194,8 @@ network_options = r"""
 #define NETWORK_STACK_HOST 2
 #define NETWORK_STACK_CLIENT 4
 #define DPRINTF(...) ((void)0)
-static int network_stack_mode, resets;
+static int network_stack_mode, resets, config_changed;
+static int networkConfigCurrent(void) { return !config_changed; }
 #ifdef UDPTTY
 static int network_stack_switching;
 #endif
@@ -217,6 +219,8 @@ int main(void) {
     assert(switchNetworkStack(NETWORK_STACK_FTP));
     assert(switchNetworkStack(NETWORK_STACK_FTP) && !resets);
 #ifdef NO_IOP_RESET
+    config_changed=1;
+    assert(!switchNetworkStack(NETWORK_STACK_FTP) && !resets);
     assert(!switchNetworkStack(NETWORK_STACK_HOST) && !resets);
     assert(network_stack_mode==NETWORK_STACK_FTP);
     assert(!reloadUdpfsModules() && !resets);

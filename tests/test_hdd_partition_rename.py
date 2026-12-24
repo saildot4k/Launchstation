@@ -59,7 +59,35 @@ static void setup(const char *name,int collision){
 static int renameCall(const char *old,const char *name){
  iomanX_iop_file_t f={0};int ret=hddReName(&f,old,name);assert(!locked&&waits==signals);return ret;
 }
+static void checkProtectedRename(void){
+ const char *name="PP.SCUS-97266.0001.FFXI";
+ const char *suffix="PP.SCUS-97266.0001.TEST";
+ /* Binary credentials can start with zero. Either slot binds the ID. */
+ for(int mask=1;mask<=3;mask++){
+  setup(name,0);
+  if(mask&1)headers[1].rpwd[7]=42;
+  if(mask&2)headers[1].fpwd[6]=73;
+  headers[1].checksum=apaCheckSum(&headers[1],1);
+  apa_header_t saved=headers[1];
+  assert(renameCall(name,"PP.SCES-50000.FFXI")==-EACCES);
+  assert(renameCall(name,"PP.SCUS_97266.0001.FFXI")==-EACCES); /* byte eight */
+  assert(renameCall(name,"PP.SCUS")==-EACCES); /* shorter, zero-padded ID */
+  assert(!flushes&&!cache[1].flags&&!memcmp(&saved,&headers[1],sizeof(saved)));
+  assert(!renameCall(name,suffix)&&flushes==1);
+  assert(!renameCall(suffix,"PP.SCUS-")&&flushes==2);
+  assert(!renameCall("PP.SCUS-","PP.SCUS-.HIDDEN")&&flushes==3);
+  assert(!memcmp(saved.rpwd,headers[1].rpwd,APA_PASSMAX));
+  assert(!memcmp(saved.fpwd,headers[1].fpwd,APA_PASSMAX));
+  assert(headers[1].checksum==(u32)apaCheckSum(&headers[1],1));
+ }
+ setup("PP.APP",0);headers[1].fpwd[7]=1;
+ assert(renameCall("PP.APP","PP.APP.HIDDEN")==-EACCES&&!flushes);
+ assert(!renameCall("PP.APP","PP.APP")&&!flushes);
+ assert(!strcmp(headers[1].id,"PP.APP"));
+ puts("PASS: protected APA IDs reject prefix changes and retain both password fields on suffix edits");
+}
 int main(void){
+ checkProtectedRename();
  char old[96],name[96];memset(old,0xa5,sizeof(old));memset(name,0x5a,sizeof(name));strcpy(old,"PP.APP");strcpy(name,"PP.APP.HIDDEN");
  setup("PP.APP",0);assert(!renameCall(old,name)&&flushes==1&&!strcmp(headers[1].id,"PP.APP.HIDDEN"));
  assert(headers[1].start==262144&&headers[1].length==262144&&headers[1].nsub==2&&headers[1].subs[0].start==8388608);
@@ -111,7 +139,8 @@ static void dashToast(int kind,const char*s){assert(kind==2&&s);}
 static void afterChange(void){refreshed++;}
 static int findPart(const char*s){strcpy(last_name,s);return 4;}
 static int dashModalKeyboard(const char*title,char*name,int max){assert(title&&max==32);if(cancel)return 0;strcpy(name,keyboard_name);return 1;}
-static void dashModalMessage(int kind,const char*title,const char*body,const char*detail){assert(kind==1&&title&&body);(void)detail;errors++;}
+static const char *warning;
+static void dashModalMessage(int kind,const char*title,const char*body,const char*detail){assert(kind==1&&title&&body);(void)detail;warning=body;errors++;}
 static int dashModalConfirm(const char*title,const char*body,const char*button,int danger){assert(strstr(title,"HOSDMenu HDD Browser")&&strstr(body,"PSBBN DP entries")&&(!strcmp(button,"Hide")||!strcmp(button,"Show"))&&!danger);confirmed++;return !cancel;}
 '''
 ui += function(manager, "static int unmountForRename(")
@@ -137,6 +166,11 @@ int main(void){HddPart p={.name="PP.APP",.type=0};
  assert(!partitionHidden("PP.APP.hidden")&&!partitionHidden("PP.APP.HIDDEN1"));
  setup();strcpy(p.name,"PP.APP");strcpy(keyboard_name,"12345678901234567890123456789012");actRename(&p);assert(driver_calls==1&&strlen(driver_name)==32);
  setup();strcpy(keyboard_name,"bad,name");actRename(&p);assert(errors==1&&!submits);
+ setup();driver_error=-EACCES;actVisibility(&p);
+ assert(errors==1&&!refreshed&&strstr(warning,"shorter than 8 bytes"));
+ setup();strcpy(p.name,"PP.SCUS-97266.0001.FFXI");strcpy(keyboard_name,"PP.SCES-50000.FFXI");
+ driver_error=-EACCES;actRename(&p);
+ assert(errors==1&&!refreshed&&strstr(warning,"first 8 bytes"));
  setup();strcpy(p.name,"__system");strcpy(keyboard_name,"new");actRename(&p);assert(!submits);
  puts("PASS: exact rename IDs, full keyboard length, HOSDMenu hide/show, long-name refusal, retained mounts, VMC protection and useful error results");
 }

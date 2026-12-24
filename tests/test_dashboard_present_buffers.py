@@ -199,7 +199,7 @@ int main(void) {
 '''
 cc=shutil.which("gcc") or shutil.which("clang")
 assert cc,"Host compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-anti-tear-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-anti-tear-") as tmp:
     src=Path(tmp)/"test.c"
     exe=Path(tmp)/"test"
     src.write_text(code)

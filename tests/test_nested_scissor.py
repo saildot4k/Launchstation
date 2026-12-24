@@ -95,7 +95,7 @@ int main(void) {
 compiler = shutil.which("gcc") or shutil.which("clang")
 if not compiler:
     raise SystemExit("Host gcc or clang required")
-with tempfile.TemporaryDirectory(prefix="launchstation-scissor-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-scissor-") as tmp:
     src = Path(tmp) / "scissor.c"
     exe = Path(tmp) / "scissor"
     src.write_text(source, encoding="utf-8")

@@ -2,9 +2,9 @@
 
 **Canonical plan:** [docs/plans/2026-10-17-storage-driver-lifecycle-172-175.md](docs/plans/2026-10-17-storage-driver-lifecycle-172-175.md)
 
-**Tracking PR:** [#176](https://github.com/NathanNeurotic/Launchstation/pull/176) (incremental production fixes; hardware validation pending). **Do not create a second branch or PR.**
+**Tracking PR:** upstream #176 (incremental production fixes; hardware validation pending). **Do not create a second branch or PR.**
 
-**Issues:** [#172](https://github.com/NathanNeurotic/Launchstation/issues/172) iLink, [#173](https://github.com/NathanNeurotic/Launchstation/issues/173) MX4SIO, [#174](https://github.com/NathanNeurotic/Launchstation/issues/174) MMCE + audio, [#175](https://github.com/NathanNeurotic/Launchstation/issues/175) storage interference + dialog.
+**Issues:** upstream #172 iLink, upstream #173 MX4SIO, upstream #174 MMCE + audio, upstream #175 storage interference + dialog.
 
 ## Decision summary
 

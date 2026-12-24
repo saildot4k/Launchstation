@@ -11,20 +11,6 @@
 #define IOCTL_RENAME 0xFEEDC0DE
 #define HOST_RENAME_PATH_BYTES 256
 
-#ifdef XFROM
-static const char *getXfromRelativePath(const char *path)
-{
-	const char *relative_path = strchr(path, ':');
-
-	if (relative_path == NULL)
-		return path;
-	relative_path++;
-	if (*relative_path == '/')
-		relative_path++;
-	return relative_path;
-}
-#endif
-
 enum {
 	FILER_CONFLICT_NONE = 0,
 	FILER_CONFLICT_FILE,
@@ -208,7 +194,7 @@ static int filerGetExploitProtectionType(const char *path, const FILEINFO *file,
 		return FILER_EXPLOIT_PROTECT_NONE;
 
 	is_mc = (!strncmp(path, "mc0:", 4) || !strncmp(path, "mc1:", 4));
-	is_xfrom = (!strncmp(path, "xfrom:", 6));
+	is_xfrom = (!strncmp(path, "xfrom:", 6) || !strncmp(path, "xfrom0:", 7));
 	if (!is_mc && !is_xfrom)
 		return FILER_EXPLOIT_PROTECT_NONE;
 
@@ -1832,6 +1818,20 @@ void make_title_cfg(const char *path, const FILEINFO *file, char *_msg0)
 //------------------------------
 //endfunc make_title_cfg
 //--------------------------------------------------------------
+#ifdef XFROM
+/* A rejected RPC has no completion. Never report success or retry a write
+ * when the service did not return a result. */
+static int finishXfromChange(int started)
+{
+	int result;
+	if (started != 0)
+		return started < 0 ? started : -EIO;
+	if (xfromSync(0, NULL, &result) <= 0)
+		return -EIO;
+	return result;
+}
+#endif
+
 static int deleteTreeEntry(const char *path, const FILEINFO *file, void *context)
 {
 	char party[MAX_NAME], dir[MAX_PATH], hdddir[MAX_PATH];
@@ -1875,8 +1875,7 @@ static int deleteTreeEntry(const char *path, const FILEINFO *file, void *context
 #ifdef XFROM
 		} else if (!strncmp(dir, "xfrom", 5)) {
 			xfromSync(0, NULL, NULL);
-			xfromDelete(0, 0, getXfromRelativePath(dir));
-			xfromSync(0, NULL, &ret);
+			ret = finishXfromChange(xfromDelete(0, 0, filerXfromRelativePath(dir)));
 #endif
 		} else if (!strncmp(path, "hdd", 3) || !strncmp(path, "dvr_hdd", 7)) {
 			ret = fileXioRmdir(hdddir);
@@ -1896,8 +1895,7 @@ static int deleteTreeEntry(const char *path, const FILEINFO *file, void *context
 #ifdef XFROM
 		} else if (!strncmp(path, "xfrom", 5)) {
 			xfromSync(0, NULL, NULL);
-			xfromDelete(0, 0, getXfromRelativePath(dir));
-			xfromSync(0, NULL, &ret);
+			ret = finishXfromChange(xfromDelete(0, 0, filerXfromRelativePath(dir)));
 #endif
 		} else if (!strncmp(path, "hdd", 3) || !strncmp(path, "dvr_hdd", 7)) {
 			ret = fileXioRemove(hdddir);
@@ -2103,11 +2101,10 @@ int newdir(const char *path, const char *name)
 			ret = -EEXIST;  //return fileXio error code for pre-existing folder
 #ifdef XFROM
 	} else if (!strncmp(path, "xfrom", 5)) {
-		snprintf(dir, sizeof(dir), "%s%s", getXfromRelativePath(path), name);
-		genLimObjName(dir, 0);
+		if (snprintf(dir, sizeof(dir), "%s%s", filerXfromRelativePath(path), name) >= (int)sizeof(dir))
+			return -ENAMETOOLONG;
 		xfromSync(0, NULL, NULL);
-		xfromMkDir(0, 0, dir);
-		xfromSync(0, NULL, &ret);
+		ret = finishXfromChange(xfromMkDir(0, 0, dir));
 		if (ret == -4)
 			ret = -EEXIST;  //return fileXio error code for pre-existing folder
 #endif

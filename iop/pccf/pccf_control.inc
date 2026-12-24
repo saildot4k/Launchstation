@@ -1,4 +1,4 @@
-/* Launchstation-specific lifecycle control for mihhru / PS2CF's driver.
+/* R3LaunchELF-specific lifecycle control for mihhru / PS2CF's driver.
  * Deliberately separate from cf: (BDMFS) and from global BDM STOP_ALL. */
 #define IOMANX_OLD_NAME_COMPATIBILITY 0
 #define IOMANX_OLD_NAME_ADDDELDRV 0

@@ -2,7 +2,7 @@
 
 Reference: sd2psXtd/firmware @ 8a20bd991b43ac731882f5f85030b19e94c23a3b
              src/ps2/mmceman/ps2_mmceman_commands.h
-This verifies Launchstation's source against known firmware command IDs
+This verifies R3LaunchELF's source against known firmware command IDs
 without depending on GitHub/network availability in CI.
 """
 from pathlib import Path
@@ -30,7 +30,7 @@ def get_constants(text):
     return values
 
 ops = get_constants(header)
-# Values sourced from sd2psXtd firmware, not from Launchstation's assumptions.
+# Values sourced from sd2psXtd firmware, not from R3LaunchELF's assumptions.
 reference = {
     "MMCE_CMD_PING": 0x01,
     "MMCE_CMD_GET_STATUS": 0x02,

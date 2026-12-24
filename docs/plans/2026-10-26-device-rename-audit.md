@@ -95,7 +95,7 @@ the native driver operation in the shared request handler used by both browsers.
 The final policy, updated on 2026-10-27, removes temporary-name emulation and
 fallback retries entirely. An operation rejected by the driver returns its error.
 A driver that reports success without changing the spelling returns
-`-EOPNOTSUPP`; Launchstation does not emulate that missing capability.
+`-EOPNOTSUPP`; R3LaunchELF does not emulate that missing capability.
 
 | Route | Behavior |
 | --- | --- |

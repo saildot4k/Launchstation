@@ -1,5 +1,5 @@
 """Exercise Ember's real launch function and signal ordering across USB reset."""
-# Backported from NathanNeurotic/Launchstation at c184101e38d58dde5c41a43b95e0c8b07af5e10e.
+# Backported from NathanNeurotic upstream at c184101e38d58dde5c41a43b95e0c8b07af5e10e.
 from pathlib import Path
 import shutil
 import subprocess

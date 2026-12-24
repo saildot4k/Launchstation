@@ -27,7 +27,7 @@ code = r'''
 #define DASH_JOB_VISIBLE 1
 #define DASH_TOAST_WARN 2
 #define HDIOC_FLUSH 1
-enum { HOP_DOWNLOAD_INSTALLER=1,HOP_INSTALL_SOFTWARE=2,HOP_RESUME_LOOKUP=3,HOP_RESUME_AVAILABLE=4 };
+enum { HOP_DOWNLOAD_INSTALLER=1,HOP_INSTALL_SOFTWARE=2,HOP_RESUME_LOOKUP=3,HOP_RESUME_AVAILABLE=4,HOP_INSPECT_INSTALL=5 };
 typedef struct {int op,ret,format_started,abandoned;HddInstall *installer;HddFormatPlan format_plan;} HddJob;
 static int scenario,submits,applies,populates,finishes,boots,cleanups,downloads,creates,finds,physical,core,prepared,rawloads,freed;
 static jmp_buf fatal, fault_log;
@@ -52,6 +52,11 @@ int hddInstallCreateStage(HddInstall *in){assert(!in->stage_ready);creates++;in-
 int hddInstallFindStage(HddInstall *in){assert(in->stage_ready&&in->owned);finds++;return 0;}
 int hddInstallDownload(HddInstall *in){assert(in);downloads++;if(scenario==2&&downloads==1){hddInstallRecoveryObserve(-502);return -502;}return 0;}
 int hddInstallRecordVersions(HddInstall *in) { assert(in); return 0; }
+int hddInstallExistingDisk(HddFormatPlan *plan){(void)plan;assert(0);return -EINVAL;}
+int hddInstallValidateExistingPartitions(const HddInstall *in){(void)in;assert(0);return -EINVAL;}
+int hddInstallFinishExisting(const HddFormatPlan *plan,const char *mbr,int *started,HddInstallPopulate populate,void *ctx){
+ (void)plan;(void)mbr;(void)started;(void)populate;(void)ctx;assert(0);return -EINVAL;
+}
 int hddInstallApply(HddInstall *in){assert(in&&!in->applied);applies++;return 0;}
 int hddInstallPsbbnPayload(void *context,const HddFormatIo *io){
  HddInstall *in=context;(void)io;populates++;

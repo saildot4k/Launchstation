@@ -19,7 +19,7 @@
   if (!ctx) return;
 
   var toggle = document.getElementById('orb-toggle');
-  var storageKey = 'launchstation.cursor-orbs';
+  var storageKey = 'r3launchelf.cursor-orbs';
   var mobile = window.matchMedia && window.matchMedia('(max-width: 768px), (pointer: coarse)').matches;
   var saved = null;
   try { saved = window.localStorage.getItem(storageKey); } catch (e) { /* Private browsing may block storage. */ }

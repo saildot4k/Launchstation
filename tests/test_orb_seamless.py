@@ -78,7 +78,7 @@ int main(void) {
 """
 cc = shutil.which("gcc") or shutil.which("clang")
 assert cc, "A host C compiler is required"
-with tempfile.TemporaryDirectory(prefix="launchstation-orb-seam-") as work:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-orb-seam-") as work:
     path=Path(work)/"orbs.c"
     exe=Path(work)/"orbs"
     path.write_text(test)

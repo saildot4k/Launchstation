@@ -56,7 +56,7 @@ static enum BOOT_DEVICE prepareBootDeviceAndPath(const char *arg,char *path,size
 static void bringUpBootDeviceStack(enum BOOT_DEVICE boot) {assert(boot==BOOT_DEVICE_TEST);}
 static void initializeBootDisplayDefaults(void) {}
 static int loadConfig(char *message,char *filename) {
- assert(message==mainMsg&&!strcmp(filename,"LAUNCHSTATION.CNF"));config_loads++;return load_error;
+ assert(message==mainMsg&&!strcmp(filename,"R3LAUNCHELF.CNF"));config_loads++;return load_error;
 }
 static void uLE_InitializeRegion(void) {strcpy(ROMVER_data,"0220EC20060210");}
 static void mapDefaultFileBrowserLaunchKeyToOkButton(void) {}
@@ -90,19 +90,19 @@ for signature in ('void configAppendPathFile(', 'static void configResolveMcAlia
 code += r'''
 static void checkSaveTargets(const char *filename) {
  char override[MAX_PATH],cwd[MAX_PATH],sysconf[MAX_PATH];int has_override;
- assert(!strcmp(filename,"LAUNCHSTATION.CNF"));
+ assert(!strcmp(filename,"R3LAUNCHELF.CNF"));
  const char *folders[]={"mc0:/Config", "mc:/Config/", "usb1:/Config/", "hdd0:/__sysconf/Config"};
- const char *expected[]={"mc0:/Config/LAUNCHSTATION.CNF", "mc1:/Config/LAUNCHSTATION.CNF",
-                         "usb1:/Config/LAUNCHSTATION.CNF", "hdd0:/__sysconf/Config/LAUNCHSTATION.CNF"};
+ const char *expected[]={"mc0:/Config/R3LAUNCHELF.CNF", "mc1:/Config/R3LAUNCHELF.CNF",
+                         "usb1:/Config/R3LAUNCHELF.CNF", "hdd0:/__sysconf/Config/R3LAUNCHELF.CNF"};
  for(unsigned i=0;i<sizeof(folders)/sizeof(*folders);i++) {
   configBuildSaveTargetsFrom(override,sizeof(override),cwd,sizeof(cwd),sysconf,sizeof(sysconf),
-                            filename,"usb0:/BOOT/LAUNCHSTATION.CNF",&has_override,folders[i]);
+                            filename,"usb0:/BOOT/R3LAUNCHELF.CNF",&has_override,folders[i]);
   assert(has_override&&!strcmp(override,expected[i]));
-  assert(!strcmp(cwd,"usb0:/BOOT/LAUNCHSTATION.CNF"));
-  assert(!strcmp(sysconf,"mc1:/SYS-CONF/LAUNCHSTATION.CNF"));
+  assert(!strcmp(cwd,"usb0:/BOOT/R3LAUNCHELF.CNF"));
+  assert(!strcmp(sysconf,"mc1:/SYS-CONF/R3LAUNCHELF.CNF"));
  }
  configBuildSaveTargetsFrom(override,sizeof(override),cwd,sizeof(cwd),sysconf,sizeof(sysconf),
-                           filename,"usb0:/BOOT/LAUNCHSTATION.CNF",&has_override,"");
+                           filename,"usb0:/BOOT/R3LAUNCHELF.CNF",&has_override,"");
  assert(!has_override&&!override[0]);
 }
 '''
@@ -119,7 +119,7 @@ int main(void) {
  phase=1;boot_argc=0;
  assert(performEarlyBootInitialization(NULL,boot_path,sizeof(boot_path),mainMsg,NULL,0,NULL)==BOOT_DEVICE_TEST);
  assert(config_loads==11);
- puts("PASS: actual startup entry retains initialization order, arguments, paths, LAUNCHSTATION.CNF load/save targets (including overrides), and default launch policy");
+ puts("PASS: actual startup entry retains initialization order, arguments, paths, R3LAUNCHELF.CNF load/save targets (including overrides), and default launch policy");
 }
 '''
 

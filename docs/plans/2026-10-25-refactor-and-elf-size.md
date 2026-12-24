@@ -1,4 +1,4 @@
-# Launchstation refactoring and ELF-size plan
+# R3LaunchELF refactoring and ELF-size plan
 
 Reviewed October 25, 2026 against checkout `b84cac6a51be23d0435ff086587d6af97f6d8c77` and the current working files.
 

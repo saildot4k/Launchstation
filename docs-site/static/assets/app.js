@@ -1,4 +1,4 @@
-/* Launchstation Docs — self-contained search + nav. No dependencies. */
+/* R3LaunchELF Docs — self-contained search + nav. No dependencies. */
 (function () {
   "use strict";
   var INDEX = [], ready = false;

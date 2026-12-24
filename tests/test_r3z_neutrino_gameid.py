@@ -252,7 +252,7 @@ int main(int argc, char **argv) {
     return 0;
 }
 """
-with tempfile.TemporaryDirectory(prefix="launchstation-r3z-gameid-") as td:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-r3z-gameid-") as td:
     temp = Path(td)
     valid = temp / "game.iso"
     malformed = temp / "malformed.iso"

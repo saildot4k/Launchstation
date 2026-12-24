@@ -1,4 +1,4 @@
-project: launchstation_ps2ips_rpc
+project: r3launchelf_ps2ips_rpc
 targets:
   - name: ps2ips_rpc
     type: iop

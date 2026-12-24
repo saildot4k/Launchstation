@@ -1,8 +1,6 @@
 //--------------------------------------------------------------
 //File name:   dash_browser.c
-//Native dashboard File Browser. Replaces the classic getFilePath() browser
-//whenever the dashboard opens a folder (FILES, DEVICES, Tools, "Show in
-//File Browser").
+//Dashboard File Browser for Files, Devices and Tools.
 //
 //* Folders are read by the background worker; the list stays usable and
 //  a spinner shows while a slow device answers.
@@ -35,7 +33,7 @@ int IsTextEditorFileType(const char *path);
 
 static struct
 {
-	char dir[MAX_PATH]; /* "" = devices, setting->Misc = built-in commands */
+	char dir[MAX_PATH]; /* "" = devices */
 	FILEINFO *files;    /* listing (sorted), MAX_ENTRY */
 	u8 *mark;
 	int n, nmarked;
@@ -45,7 +43,7 @@ static struct
 	float sel_anim, top_anim;
 	char want_sel[MAX_NAME]; /* select this name once the listing arrives */
 	DashDevice devs[DASH_MAX_DEVICES];
-	int ndevs;
+	int ndevs, hidden_slots;
 	char msg[MAX_PATH]; /* result text from classic operations */
 	char startup_status[64]; /* driver-start title in the path bar */
 	u64 free_bytes;     /* free space of this folder's device */
@@ -55,8 +53,7 @@ static struct
 	int args_loaded;    /* launch arguments loaded here, not started yet */
 } fb;
 
-/* View and sort choices last the session, like the classic browser's
- * L1 pop-up (they are the classic file_show / file_sort values). */
+/* View and sort choices last the session. */
 static int fb_show = 1; /* 0 names, 1 names + details, 2 titles + details, 3 titles */
 static int fbShowsTitles(int mode)
 {
@@ -350,13 +347,18 @@ static void listDone(void *arg)
 
 	if (!j->abandoned && j->gen == fb.gen && fb.files != NULL) {
 		if (j->n < 0 && (!strncmp(j->path, "mc0:", 4) || !strncmp(j->path, "mc1:", 4) ||
-		                  !strncmp(j->path, "mmce0:", 6) || !strncmp(j->path, "mmce1:", 6))) {
-			char card[8], message[96];
-			if (!strncmp(j->path, "mmce", 4))
+		                  !strncmp(j->path, "mmce0:", 6) || !strncmp(j->path, "mmce1:", 6) ||
+		                  !strncmp(j->path, "xfrom", 5))) {
+			char card[9], message[96];
+			int flash = !strncmp(j->path, "xfrom", 5);
+			if (flash)
+				strcpy(card, "xfrom0:/");
+			else if (!strncmp(j->path, "mmce", 4))
 				snprintf(card, sizeof(card), "mmce%c:/", j->path[4]);
 			else
 				snprintf(card, sizeof(card), "mc%c:/", j->path[2]);
-			snprintf(message, sizeof(message), "Memory card could not be read (error %d). Try opening it again.", j->n);
+			snprintf(message, sizeof(message), "%s could not be read (error %d). Try opening it again.",
+			         flash ? "PSX flash" : "Memory card", j->n);
 			free(j->files);
 			free(j);
 			openDir("", card);
@@ -371,9 +373,7 @@ static void listDone(void *arg)
 		}
 		fb.n = o;
 		file_show = fbShowsTitles(fb_show) ? 2 : fb_show;
-		/* Shared operations still inspect the legacy globals; native sorting is
-		 * broader and handled here. */
-		file_sort = (fb_sort == FB_SORT_TITLE) ? 2 : (fb_sort == FB_SORT_DATE) ? 3 : 1;
+		/* Sort the browser rows after updating the title setting used by saves. */
 		if (fb_sort != FB_SORT_STORED && fb.n > 1 && !isPartitionList(j->path))
 			fbSortFiles(fb.files, fb.n);
 		fb.free_valid = j->free_valid;
@@ -400,31 +400,6 @@ static void listDone(void *arg)
 	}
 	free(j->files);
 	free(j);
-}
-
-static int isMisc(const char *dir)
-{
-	return setting->Misc[0] && !strcmp(dir, setting->Misc);
-}
-
-static void listMisc(void)
-{
-	const char *cmds[] = {setting->Misc_PS2Disc, setting->Misc_FileBrowser, setting->Misc_PS2Browser,
-	                      setting->Misc_PS2Net, setting->Misc_PS2PowerOff, setting->Misc_HddManager,
-	                      setting->Misc_TextEditor, setting->Misc_Configure, setting->Misc_ShowFont,
-	                      setting->Misc_Debug_Info, setting->Misc_About_uLE, setting->Misc_Show_Build_Info,
-	                      setting->Misc_OSDSYS, setting->Misc_Exploit_Installer, setting->Misc_Reboot_IOP};
-	int misc_len = strlen(setting->Misc);
-	unsigned int i;
-
-	fb.n = 0;
-	for (i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
-		if (strncmp(cmds[i], setting->Misc, misc_len) || cmds[i][misc_len] == '\0')
-			continue;
-		memset(&fb.files[fb.n], 0, sizeof(FILEINFO));
-		dashStrCopy(fb.files[fb.n].name, cmds[i] + misc_len, MAX_NAME);
-		fb.n++;
-	}
 }
 
 static void openDirInternal(const char *dir, const char *select)
@@ -470,17 +445,8 @@ static void openDirInternal(const char *dir, const char *select)
 		dashStrCopy(fb.want_sel, select, sizeof(fb.want_sel));
 	dashStrCopy(fb.dir, dir, sizeof(fb.dir));
 	if (dir[0] == '\0') {
-		fb.ndevs = dashDevicesList(fb.devs, DASH_MAX_DEVICES - 1);
-		/* the built-in commands, like the classic device list */
-		if (setting->Misc[0] && !fb_tab_active) {
-			DashDevice *d = &fb.devs[fb.ndevs++];
-			memset(d, 0, sizeof(*d));
-			d->icon = DI_TOOLS;
-			d->state = DASH_DEV_READY;
-			dashStrCopy(d->name, "Built-in commands", sizeof(d->name));
-			dashStrCopy(d->browse, setting->Misc, sizeof(d->browse));
-			dashStrCopy(d->status, "MISC", sizeof(d->status));
-		}
+		fb.ndevs = dashDevicesList(fb.devs, DASH_MAX_DEVICES);
+		fb.hidden_slots = dashDevicesHiddenSlots();
 		fb.loading = 0;
 		if (select != NULL) {
 			int i;
@@ -488,15 +454,6 @@ static void openDirInternal(const char *dir, const char *select)
 				if (!strcmp(fb.devs[i].browse, select))
 					fb.sel = i;
 		}
-		revealSelection();
-		fb.sel_anim = (float)fb.sel;
-		return;
-	}
-	if (isMisc(dir)) {
-		listMisc();
-		fb.loading = 0;
-		if (select != NULL)
-			selectName(select);
 		revealSelection();
 		fb.sel_anim = (float)fb.sel;
 		return;
@@ -585,11 +542,6 @@ static void parentOf(const char *dir, char *out, int size, char *child, int chil
 
 	dashStrCopy(out, dir, size);
 	child[0] = '\0';
-	if (isMisc(out)) {
-		out[0] = '\0';
-		dashStrCopy(child, setting->Misc, child_size);
-		return;
-	}
 	colon = strchr(out, ':');
 	if (colon == NULL || colon[1] == '\0' || (colon[1] == '/' && colon[2] == '\0')) {
 		dashStrCopy(child, dir, child_size);
@@ -653,7 +605,12 @@ static void activate(void)
 				return;
 			if (!dashDevicePathReady(path)) {
 				openDir("", path); /* the list shows the new state */
-				dashToast(DASH_TOAST_WARN, "Device not found");
+#ifdef XFROM
+				if (!strncmp(path, "xfrom", 5))
+					dashToast(DASH_TOAST_WARN, flashStartupError());
+				else
+#endif
+					dashToast(DASH_TOAST_WARN, "Device not found");
 				return;
 			}
 			/* The USB probe has already discovered the units. Open its first
@@ -673,11 +630,6 @@ static void activate(void)
 	if (fb.loading || fb.sel >= fb.n)
 		return;
 	f = &fb.files[fb.sel];
-	if (isMisc(fb.dir)) {
-		snprintf(path, sizeof(path), "%s%s", setting->Misc, f->name);
-		dashRunMisc(path);
-		return;
-	}
 	if (!fullPath(f, path, sizeof(path))) {
 		dashToast(DASH_TOAST_WARN, "Path too long");
 		return;
@@ -731,7 +683,7 @@ static void activate(void)
 		launchPath(path, 0);
 		return;
 	}
-	dashModalMessage(DI_FILE, f->name, "Launchstation cannot open this type of file. Use the menu to copy, move or rename it.", path);
+	dashModalMessage(DI_FILE, f->name, "R3LaunchELF cannot open this type of file. Use the menu to copy, move or rename it.", path);
 }
 
 //--------------------------------------------------------------
@@ -872,6 +824,7 @@ static void opRename(void)
 {
 	FILEINFO *f;
 	char name[MAX_NAME];
+	int ret;
 
 	if (fb.sel >= fb.n)
 		return;
@@ -885,7 +838,12 @@ static void opRename(void)
 		return;
 	if (!prepareOp())
 		return;
-	if (Rename(fb.dir, f, name) < 0)
+	ret = Rename(fb.dir, f, name);
+	if (ret < 0 && !strncmp(fb.dir, "xfrom", 5)) {
+		char message[64];
+		snprintf(message, sizeof(message), "PSX flash rename failed (error %d).", ret);
+		dashModalMessage(DI_WARNING, "Rename failed", message, name);
+	} else if (ret < 0)
 		dashModalMessage(DI_WARNING, "Rename failed", "The name may be in use or not allowed on this device.", name);
 	else {
 		dashStrCopy(fb.want_sel, name, sizeof(fb.want_sel));
@@ -910,7 +868,11 @@ static void opNewFolder(void)
 	opDone();
 	if (ret == -17)
 		dashModalMessage(DI_WARNING, "Folder exists", "A folder with that name already exists.", name);
-	else if (ret < 0)
+	else if (ret < 0 && !strncmp(fb.dir, "xfrom", 5)) {
+		char message[64];
+		snprintf(message, sizeof(message), "PSX flash folder creation failed (error %d).", ret);
+		dashModalMessage(DI_WARNING, "Folder not created", message, name);
+	} else if (ret < 0)
 		dashModalMessage(DI_WARNING, "Folder not created", "The device may be read-only or full.", name);
 	else
 		openDir(fb.dir, name);
@@ -1426,7 +1388,7 @@ static void opBookmark(void)
 	DashMenuItem items[PATHPAD_SLOTS + 2];
 	int idx[PATHPAD_SLOTS + 2], n = 0, count, r;
 	int can_edit = !setting->PathPad_Lock;
-	int in_folder = fb.dir[0] && !isMisc(fb.dir);
+	int in_folder = fb.dir[0];
 
 	if (can_edit && in_folder) {
 		items[n].icon = DI_PLUS, items[n].label = "Bookmark this folder", items[n].detail = NULL, items[n].disabled = 0;
@@ -1474,13 +1436,13 @@ static void opBookmark(void)
 
 static void actionsMenu(void)
 {
-	FILEINFO *f = (fb.dir[0] && !isMisc(fb.dir) && fb.sel < fb.n) ? &fb.files[fb.sel] : NULL;
+	FILEINFO *f = (fb.dir[0] && fb.sel < fb.n) ? &fb.files[fb.sel] : NULL;
 	FILEINFO none;
 	char path[MAX_PATH], en[NUM_MENU];
 	char extract_label[32];
 	int save_kind = FILER_SAVE_NONE, archive_kind = filerArchiveClipboardKind();
 	FILEINFO *save_file = singleSaveTarget();
-	int in_folder = fb.dir[0] && !isMisc(fb.dir);
+	int in_folder = fb.dir[0];
 	int ps1_card = fb.card_type == 1;
 	int is_elf = 0, has_target = (fb.nmarked > 0 || f != NULL);
 	DashMenuItem items[44];
@@ -1546,9 +1508,9 @@ static void actionsMenu(void)
 		ADD(DI_PLUS, "Paste here", nclipFiles > 0 ? (browser_cut ? "move" : "copy") : NULL, !en[PASTE], F_PASTE);
 		if (en[PASTE])
 			ADD(DI_PASTE_RENAME, "Paste with new names...", NULL, 0, F_PASTE_RENAME);
-		if (filerMenuVisible(CREATE_ARCHIVE, en, FILER_MENU_NATIVE))
+		if (filerMenuVisible(CREATE_ARCHIVE, en))
 			ADD(DI_ARCHIVE_CREATE, "Create archive...", nclipFiles > 1 ? "One archive per copied save" : "Save from clipboard", 0, F_CREATE);
-		if (filerMenuVisible(IMPORT_SAVE, en, FILER_MENU_NATIVE))
+		if (filerMenuVisible(IMPORT_SAVE, en))
 			ADD(DI_ARCHIVE_EXTRACT, extract_label, browser_cut ? "Move saves from clipboard into this folder" : "Extract clipboard into this folder", 0, F_IMPORT);
 		if ((ps1_card && en[EXPORT_PS1]) || (en[COPY] && save_kind == FILER_CARD_PS1))
 			ADD(DI_MC, "Save card as...", "Whole PS1 card", 0, F_EXPORT_PS1);
@@ -1556,10 +1518,10 @@ static void actionsMenu(void)
 		ADD(DI_EDIT, "Rename...", NULL, f == NULL || !en[RENAME], F_RENAME);
 		if (!ps1_card)
 			ADD(DI_FOLDER, "New folder...", NULL, !en[NEWDIR], F_NEWDIR);
-		if (filerMenuVisible(NEWICON, en, FILER_MENU_NATIVE))
+		if (filerMenuVisible(NEWICON, en))
 			ADD(DI_IMAGE, "Create folder icon...", "icon.sys", 0, F_NEWICON);
 		ADD(DI_INFO, "Size", NULL, !has_target || !en[GETSIZE], F_SIZE);
-		if (f != NULL && !isDir(f) && filerMenuVisible(OPEN_TEXTEDITOR, en, FILER_MENU_NATIVE))
+		if (f != NULL && !isDir(f) && filerMenuVisible(OPEN_TEXTEDITOR, en))
 			ADD(DI_TEXT, "Open in Text Editor", NULL, 0, F_EDIT);
 #if defined(ETH) && defined(WLE_NATIVE_HTTPS) && defined(EXFAT)
 		if (f && !isDir(f) && fb.nmarked <= 1 && fullPath(f, path, sizeof(path)) && genCmpFileExt(path, "PSU"))
@@ -1569,16 +1531,16 @@ static void actionsMenu(void)
 			int args_disabled = isPcCardCfPath(fb.dir) ? 1 : 0;
 			ADD(DI_LAUNCH_ARGS, "Start with arguments...", args_disabled ? "Direct launch unsupported" : NULL,
 			    args_disabled, F_ARGS);
-			if (filerMenuVisible(TITLE_CFG, en, FILER_MENU_NATIVE))
+			if (filerMenuVisible(TITLE_CFG, en))
 				ADD(DI_SETTINGS, "Create title.cfg", NULL, 0, F_TITLECFG);
 		}
-		if (f != NULL && !isDir(f) && filerMenuVisible(MOUNTVMC0, en, FILER_MENU_NATIVE)) {
+		if (f != NULL && !isDir(f) && filerMenuVisible(MOUNTVMC0, en)) {
 			ADD(DI_MC, "Mount as vmc0:", vmcMounted[0] ? "replaces the mounted one" : NULL, 0, F_VMC0);
 			ADD(DI_MC, "Mount as vmc1:", vmcMounted[1] ? "replaces the mounted one" : NULL, !en[MOUNTVMC1], F_VMC1);
 		}
-		if (filerMenuVisible(TIMEMANIP_CUSTOM, en, FILER_MENU_NATIVE))
+		if (filerMenuVisible(TIMEMANIP_CUSTOM, en))
 			ADD(DI_CLOCK, "Folder dates...", "order the saves", 0, F_DATES);
-		if (f != NULL && !isDir(f) && filerMenuVisible(LAUNCH_ELF_ARGS, en, FILER_MENU_NATIVE))
+		if (f != NULL && !isDir(f) && filerMenuVisible(LAUNCH_ELF_ARGS, en))
 			ADD(DI_LAUNCH_ARGS, "Use as launch arguments", "then choose the application", 0, F_USE_ARGS);
 		ADD(DI_SELECT_ALL, "Select all", NULL, fb.n == 0, F_SELALL);
 		ADD(DI_INVERT_SELECTION, "Invert selection", NULL, fb.n == 0, F_INVERT);
@@ -1590,7 +1552,7 @@ static void actionsMenu(void)
 	if (LaunchArgsPending())
 		ADD(DI_CLOSE, "Clear launch arguments", NULL, 0, F_CLEAR_ARGS);
 	ADD(DI_STAR, "Bookmarks...", "PathPad", 0, F_BOOKMARK);
-	ADD(DI_HOME, "Go to Launchstation's folder", NULL, 0, F_HOME);
+	ADD(DI_HOME, "Go to R3LaunchELF's folder", NULL, 0, F_HOME);
 	ADD(DI_REFRESH, "Refresh", NULL, 0, F_REFRESH);
 #undef ADD
 	r = dashModalMenu("File Browser", fb.dir[0] ? fb.dir : "Devices", items, n, 0);
@@ -1885,7 +1847,7 @@ static void browserDrawBody(void)
 			int clipboard_icon = clipboardIcon(f);
 			DashColor name_color = (fb.mark[i] || clipboard_icon >= 0) ? DASH_C_OK : col;
 			char sz[24], date[40], label[MAX_NAME + 8];
-			int details = fbShowsDetails(fb_show) && !isMisc(fb.dir);
+			int details = fbShowsDetails(fb_show);
 			float label_w = FB_W - 60;
 			float meta_right = FB_X + FB_W - 12;
 			float meta_left = meta_right;
@@ -1911,12 +1873,12 @@ static void browserDrawBody(void)
 			else if (clipboard_icon >= 0)
 				dashIcon(clipboard_icon, FB_X + 8, y + 2, 16, name_color);
 			else
-				dashIcon(isMisc(fb.dir) ? DI_TOOLS : fileIcon(f), FB_X + 8, y + 2, 16, col);
+				dashIcon(fileIcon(f), FB_X + 8, y + 2, 16, col);
 			/* save titles are Shift-JIS; the dashboard font shows their ASCII */
 			if (fbShowsTitles(fb_show) && f->title[0])
 				transcpy_sjis(label, f->title);
 			else
-				dashStrCopy(label, getMiscEntryDisplayName(fb.dir, f->name), sizeof(label));
+				dashStrCopy(label, f->name, sizeof(label));
 			if (i == fb.sel)
 				dashTextScroll(FB_X + 34, y, label_w, label, DASH_FS_SMALL, name_color);
 			else
@@ -1948,7 +1910,7 @@ static void browserDrawHints(void)
 	int n = 0;
 
 	h[n].button = dashOkIcon(), h[n].key = NULL, h[n].label = "Open", n++;
-	if (fb.dir[0] && !isMisc(fb.dir))
+	if (fb.dir[0])
 		h[n].button = DI_BTN_SQUARE, h[n].key = NULL, h[n].label = "Select", n++;
 	h[n].button = DI_BTN_TRIANGLE, h[n].key = NULL, h[n].label = "Options", n++;
 	if (fb.dir[0] || !fb_tab_active)
@@ -1997,9 +1959,8 @@ static int browserOpenState(const char *start_dir, const char *select)
 		return 0;
 	}
 	memset(fb.mark, 0, MAX_ENTRY);
-	if (start_dir != NULL && start_dir[0] &&
-	    (isMisc(start_dir) || (strchr(start_dir, ':') &&
-	     (!strncmp(start_dir, "mc0:", 4) || !strncmp(start_dir, "mc1:", 4) || dashDevicePathReady(start_dir)))))
+	if (start_dir != NULL && strchr(start_dir, ':') &&
+	    (!strncmp(start_dir, "mc0:", 4) || !strncmp(start_dir, "mc1:", 4) || dashDevicePathReady(start_dir)))
 		openDir(start_dir, select);
 	else
 		openDir("", select);
@@ -2019,13 +1980,26 @@ static void browserCloseState(void)
 	/* Never reset global pending-USB reads or the PAD flush on tab close. */
 }
 
+static void browserRefreshDevices(int modal)
+{
+	if (fb.dir[0])
+		return;
+	if (dashDevicesCardLayoutChanged(fb.hidden_slots, modal)) {
+		char keep[sizeof(fb.devs[0].browse)] = "";
+
+		if (fb.sel >= 0 && fb.sel < fb.ndevs)
+			dashStrCopy(keep, fb.devs[fb.sel].browse, sizeof(keep));
+		openDir("", keep);
+	} else {
+		dashDevicesRefreshMemoryCards(fb.devs, fb.ndevs);
+	}
+}
+
 static void browserProcessInput(const DashInput *in, int *running)
 {
 	int total, prev;
 	if (fb.files == NULL)
 		return;
-	if (!fb.dir[0])
-		dashDevicesRefreshMemoryCards(fb.devs, fb.ndevs);
 	total = fb.dir[0] ? fb.n : fb.ndevs;
 	prev = fb.sel;
 	if (!fb.loading) {
@@ -2060,7 +2034,7 @@ static void browserProcessInput(const DashInput *in, int *running)
 				dashSoundPlay(DASH_SND_CONFIRM);
 			activate();
 		}
-		if ((in->pressed & DASH_IN_FAV) && fb.dir[0] && !isMisc(fb.dir) && fb.sel < fb.n) {
+		if ((in->pressed & DASH_IN_FAV) && fb.dir[0] && fb.sel < fb.n) {
 			fb.mark[fb.sel] = !fb.mark[fb.sel];
 			fb.nmarked += fb.mark[fb.sel] ? 1 : -1;
 			if (fb.n > 0) {
@@ -2110,6 +2084,7 @@ static void browserTabUpdate(float dt)
 {
 	if (!fb_tab_active)
 		return;
+	browserRefreshDevices(0);
 	fb.sel_anim = dashApproach(fb.sel_anim, (float)fb.sel, 14.0f * dashAnimSpeed(), dt);
 }
 
@@ -2162,7 +2137,8 @@ void dashFileBrowserTabOpen(const char *start_dir)
 {
 	if (!fb_tab_active || start_dir == NULL)
 		return;
-	openDir(start_dir, NULL);
+	if (!start_dir[0] || strchr(start_dir, ':') != NULL)
+		openDir(start_dir, NULL);
 }
 
 const DashScreen dashFilesScreen = {
@@ -2193,6 +2169,8 @@ void dashFileBrowser(const char *start_dir)
 		else
 			dashInputPoll(&in);
 		browserProcessInput(&in, &running);
+		if (running && !in.pressed)
+			browserRefreshDevices(1);
 		fb.sel_anim = dashApproach(fb.sel_anim, (float)fb.sel, 14.0f * dashAnimSpeed(), dashVisualUpdate());
 		dashRenderScene();
 		dashGfxPresent();

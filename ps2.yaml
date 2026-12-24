@@ -6,7 +6,7 @@
 #
 # This mirrors the legacy Makefile's default profile:
 #   MMCE=1 MX4SIO=1 SIO2MAN=1 EXFAT=1 UDPFS=1 ETH=1 DVRP=1 XFROM=1
-#   TMANIP=1 IOP_RESET=1 DS34=0 LCDVD=LATEST CUSTOM_COLORS
+#   TMANIP=1 IOP_RESET=1 DS34=0 CUSTOM_COLORS
 #
 # IOP drivers that the SDK suite already packages are embedded straight from
 # PS2BUILD packages (embed_irx). Modules that are wLaunchELF-specific, or that
@@ -18,6 +18,16 @@
 project: wLaunchELF
 
 targets:
+  # PS2BUILD packages the SIO2 receiver. Build the PSX DVRP variant here.
+  - name: rmmanx
+    type: iop
+    sources: [iop/rmmanx/rmman.c]
+    include_dirs: [iop/rmmanx]
+    imports_lst: iop/rmmanx/imports.lst
+    exports_tab: iop/rmmanx/exports.tab
+    defines: [BUILDING_RMMAN2, BUILDING_RMMANX]
+    headers: [intrman, iomanx, loadcore, sifcmd, sifman, stdio, threadman, vblank]
+
   - name: udpfs_smap
     type: iop
     sources: [iop/udpfs_smap/src/main.c, iop/udpfs_smap/src/smap.c, iop/udpfs_smap/src/xfer.c]
@@ -291,14 +301,11 @@ targets:
       - src/main_boot.c
       - src/main_modules.c
       - src/main_title.c
-      - src/main_info_screens.c
       - src/main_console_info.c
       - src/main_gameid.c
       - src/main_gameid_table.c
       - src/neutrino_gameid.c
       - src/main_history.c
-      - src/remote_control.c
-      - src/pc_game_receiver.c
       - src/https_client.c
       - ee_libs/tcpips/ps2ipc.c
       - src/self_update.c
@@ -309,10 +316,7 @@ targets:
       - src/main_exploit_installer.c
       - src/kelf_signer.c
       - src/config.c
-      - src/config_screen.c
-      - src/config_startup.c
       - src/config_network.c
-      - src/config_advanced.c
       - src/gui.c
       - src/gui_colors.c
       - src/virtual_keyboard.c
@@ -346,6 +350,8 @@ targets:
       - src/filer_save_progress.c
       - src/hdd.c
       - src/hdd_filesystem.c
+      - src/hdd_backup.c
+      - src/hdd_backup_ps2.c
       - src/hdd_app.c
       - src/dash_hdd_app.c
       - src/dash_cdvd_rip.c
@@ -358,6 +364,7 @@ targets:
       - src/hdd_format_recovery.c
       - src/hdd_format_upcase.c
       - src/hdd_format_ps2.c
+      - src/hdd_format_psx.c
       - src/hdd_install_plan.c
       - src/hdd_install_log.c
       - src/hdd_install_recovery.c
@@ -374,13 +381,7 @@ targets:
       - src/install_psbbn_media.c
       - src/hdd_header_injector.c
       - src/hdl_rpc.c
-      - src/editor.c
-      - src/editor_menu.c
-      - src/editor_input.c
-      - src/editor_rules.c
-      - src/editor_file.c
       - src/timer.c
-      - src/icon.c
       - src/lang.c
       - src/popstarter.c
       - src/popstarter_path.c
@@ -395,6 +396,7 @@ targets:
       - src/makeicon.c
       - src/chkesr.c
       - src/pad.c
+      - src/psx_remote.c
       - src/dash_main.c
       - src/dash_clock_sync.c
       - src/dash_ftp.c
@@ -442,7 +444,6 @@ targets:
     defines:
       - WLE_PS2BUILD
       - NEWLIB_PORT_AWARE
-      - LIBCDVD_LATEST
       - XFROM
       - DVRP
       - MMCE
@@ -476,7 +477,7 @@ targets:
       - "-Wl,--wrap=saveArchiveBuild"
       - "-L../.https-deps/lib"
     headers: [sior, audsrv]
-    libs: [iopreboot, hdd_ee, gskit, dmakit, png, z, jpeg, mc, kbd, mbedtls, mbedx509, mbedcrypto, ps2ips, cglue, m, cdvd, filexio, patches, poweroff, debug, secr, pad, audsrv]
+    libs: [iopreboot, hdd_ee, gskit, dmakit, png, z, jpeg, mc, kbd, mbedtls, mbedx509, mbedcrypto, ps2ips, cglue, m, cdvd, filexio, patches, poweroff, debug, secr, pad, rm, audsrv]
     embed_irx:
       - udpfs_smap
       - loader:loader_elf
@@ -509,11 +510,13 @@ targets:
       - hdd_format
       - allowdvdv
       - secrsif
-      - xfromman
+      # embed_blobs.S supplies the extended XFROMMAN required by XFROMSERV.
       - xfromserv
       - extflash
       - atad:ps2atad
       - pvrdrv:dvrdrv
+      - dvrmisc
+      - rmmanx
       - dvrfile
       - mmceman
       - mx4sio_bd

@@ -9,13 +9,26 @@
 //--------------------------------------------------------------
 #include "dash_internal.h"
 #include "dash_sound.h"
-#include "editor_private.h"
 #include "init.h"
 
 
 //--------------------------------------------------------------
 // Keyboard
 //--------------------------------------------------------------
+static const unsigned char EditorSpecialChars[] = {
+    0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA7, 0xA8, 0xAA, 0xAB, 0xAC,
+    0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xB7, 0xB8,
+    0xB9, 0xBA, 0xBF,
+    0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8,
+    0xC9, 0xCA, 0xCB, 0xCC, 0xCD, 0xCE, 0xCF, 0xD0, 0xD1,
+    0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD8, 0xD9, 0xDA, 0xDB,
+    0xDC, 0xDD, 0xDE, 0xDF, 0xE0, 0xE1, 0xE2, 0xE3, 0xE4,
+    0xE5, 0xE6, 0xE7, 0xE8, 0xE9, 0xEA, 0xEB, 0xEC, 0xED,
+    0xEE, 0xEF, 0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6,
+    0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF,
+};
+static const int EditorSpecialCharCount = sizeof(EditorSpecialChars) / sizeof(EditorSpecialChars[0]);
+
 enum {
 	KA_TAB = 0,
 	KA_RETURN,
@@ -838,7 +851,7 @@ static struct
 	int (*folder_filter)(const char *);
 	/* device list */
 	DashDevice devs[DASH_MAX_DEVICES];
-	int ndevs;
+	int ndevs, hidden_slots;
 	/* a device being started for the picker */
 	int starting;
 	int start_ok;
@@ -888,6 +901,18 @@ static void pickListDone(void *arg)
 
 	if (pk.active && j->gen == pk.gen && pk.entries != NULL) {
 		pk.n = 0;
+#ifdef UDPFS
+		if (j->n < 0 && !strncmp(j->path, "udpfs:", 6)) {
+			/* Never offer a failed listing as an empty backup folder.
+			 * Reopening the device uses the browser's guarded IOP reset. */
+			dashDevicesUdpfsUnavailable();
+			free(j->files);
+			free(j);
+			pickOpen("");
+			dashToast(DASH_TOAST_WARN, "UDPFS could not be read. Open it again to reconnect.");
+			return;
+		}
+#endif
 		if (j->n < 0 && (!strncmp(j->path, "mc0:", 4) || !strncmp(j->path, "mc1:", 4))) {
 			free(j->files);
 			free(j);
@@ -922,8 +947,8 @@ static void pickListDone(void *arg)
 	free(j);
 }
 
-static void pickMiscList(void);
-static int pickIsMisc(const char *dir);
+static void pickToolsList(void);
+static int pickIsToolsDir(const char *dir);
 
 static void pickStartDone(const char *mount, int ok, void *user)
 {
@@ -945,6 +970,7 @@ static void pickOpen(const char *dir)
 	if (dir[0] == '\0') {
 		/* device list: no IO, straight from the device model */
 		pk.ndevs = dashDevicesList(pk.devs, DASH_MAX_DEVICES - 1);
+		pk.hidden_slots = dashDevicesHiddenSlots();
         if (pk.folder_filter) {
             int count = 0;
             for (int i = 0; i < pk.ndevs; i++)
@@ -957,14 +983,13 @@ static void pickOpen(const char *dir)
 			d->icon = DI_TOOLS;
 			d->state = DASH_DEV_READY;
 			dashStrCopy(d->name, "Built-in commands", sizeof(d->name));
-			dashStrCopy(d->browse, setting->Misc, sizeof(d->browse));
-			dashStrCopy(d->status, "MISC", sizeof(d->status));
+			dashStrCopy(d->browse, DASH_TOOLS_DIR, sizeof(d->browse));
 		}
 		pk.loading = 0;
 		return;
 	}
-	if (pickIsMisc(dir)) {
-		pickMiscList();
+	if (pickIsToolsDir(dir)) {
+		pickToolsList();
 		pk.loading = 0;
 		return;
 	}
@@ -1011,35 +1036,19 @@ static void pickOpen(const char *dir)
 	}
 }
 
-/* MISC commands (launch-key targets), in the classic MISC folder order */
-static void pickMiscList(void)
+static void pickToolsList(void)
 {
-	const char *cmds[] = {setting->Misc_PS2Disc, setting->Misc_FileBrowser, setting->Misc_PS2Browser,
-	                      setting->Misc_PS2Net, setting->Misc_PS2PowerOff, setting->Misc_HddManager,
-	                      setting->Misc_TextEditor, setting->Misc_Configure, setting->Misc_ShowFont,
-	                      setting->Misc_Debug_Info, setting->Misc_About_uLE, setting->Misc_Show_Build_Info,
-	                      setting->Misc_OSDSYS, setting->Misc_Exploit_Installer, setting->Misc_Reboot_IOP};
-	int misc_len = strlen(setting->Misc);
-	unsigned int i;
-
+	const char *name;
 	pk.n = 0;
-	for (i = 0; i < sizeof(cmds) / sizeof(cmds[0]) && pk.n < PICK_MAX; i++) {
-		if (strncmp(cmds[i], setting->Misc, misc_len) || cmds[i][misc_len] == '\0')
-			continue;
-		dashStrCopy(pk.entries[pk.n].name, cmds[i] + misc_len, MAX_NAME);
-		pk.entries[pk.n].dir = 0;
-		pk.n++;
-	}
-	if (pk.n < PICK_MAX) {
-		dashStrCopy(pk.entries[pk.n].name, DashMiscCommandName(), MAX_NAME);
-		pk.entries[pk.n].dir = 0;
-		pk.n++;
+	for (unsigned i = 0; pk.n < PICK_MAX && (name = DashToolName(i)) != NULL; i++) {
+		dashStrCopy(pk.entries[pk.n].name, name, MAX_NAME);
+		pk.entries[pk.n++].dir = 0;
 	}
 }
 
-static int pickIsMisc(const char *dir)
+static int pickIsToolsDir(const char *dir)
 {
-	return pk.mode == DASH_PICK_LAUNCH && setting->Misc[0] && !strcmp(dir, setting->Misc);
+	return pk.mode == DASH_PICK_LAUNCH && !strcmp(dir, DASH_TOOLS_DIR);
 }
 
 /* parent of "mc0:/APPS/FOO/" is "mc0:/APPS/"; of "mc0:/" the device list */
@@ -1048,7 +1057,7 @@ static void pickParent(char *dir, int size)
 	int len = strlen(dir);
 	char *colon = strchr(dir, ':');
 
-	if (pickIsMisc(dir)) {
+	if (pickIsToolsDir(dir)) {
 		dir[0] = '\0';
 		return;
 	}
@@ -1112,8 +1121,9 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 	pk.mode = mode;
 	pk.ext = ext;
 	pk.folder_filter = folder_filter;
-	pickOpen((start_dir != NULL && strchr(start_dir, ':') != NULL &&
-	          (!strncmp(start_dir, "mc0:", 4) || !strncmp(start_dir, "mc1:", 4) || dashDevicePathReady(start_dir))) ? start_dir : "");
+	pickOpen((start_dir != NULL &&
+	          (pickIsToolsDir(start_dir) || (strchr(start_dir, ':') != NULL &&
+	           (!strncmp(start_dir, "mc0:", 4) || !strncmp(start_dir, "mc1:", 4) || dashDevicePathReady(start_dir))))) ? start_dir : "");
 	dashInputFlush();
 
 	while (1) {
@@ -1129,12 +1139,30 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 				pickOpen(pk.start_dir);
 				sel = 0;
 			} else {
-				dashToast(DASH_TOAST_WARN, "Device not found");
+#ifdef XFROM
+				if (!strncmp(pk.start_dir, "xfrom", 5))
+					dashToast(DASH_TOAST_WARN, flashStartupError());
+				else
+#endif
+					dashToast(DASH_TOAST_WARN, "Device not found");
 				pickOpen("");
 			}
 		}
 		/* rows: [Use this folder] [Up] entries... ; device list: devices */
 		if (pk.dir[0] == '\0') {
+			if (!pk.starting && !in.pressed && dashDevicesCardLayoutChanged(pk.hidden_slots, 1)) {
+				char keep[sizeof(pk.devs[0].browse)] = "";
+
+				if (sel >= 0 && sel < pk.ndevs)
+					dashStrCopy(keep, pk.devs[sel].browse, sizeof(keep));
+				pickOpen("");
+				sel = 0;
+				for (int i = 0; i < pk.ndevs; i++)
+					if (!strcmp(pk.devs[i].browse, keep))
+						sel = i;
+				sel_anim = (float)sel;
+				top_anim = -1.0f;
+			}
 			dashDevicesRefreshMemoryCards(pk.devs, pk.ndevs);
 			n_rows = pk.ndevs;
 			first_entry = 0;
@@ -1211,7 +1239,7 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 		 * moves); elsewhere it jumps to that folder */
 		if ((in.pressed & DASH_IN_R3) && !pk.starting) {
 			int ent = (pk.dir[0] && !pk.loading) ? sel - first_entry : -1;
-			if (!multiple && mode != DASH_PICK_FOLDER && ent >= 0 && ent < pk.n && !pk.entries[ent].dir && !pickIsMisc(pk.dir)) {
+			if (!multiple && mode != DASH_PICK_FOLDER && ent >= 0 && ent < pk.n && !pk.entries[ent].dir && !pickIsToolsDir(pk.dir)) {
 				dashSoundPlay(DASH_SND_CONFIRM);
 				snprintf(out, out_size, "uLE:/%s", pk.entries[ent].name);
 				result = 1;
@@ -1248,7 +1276,7 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 					}
 				}
 				sel = 0;
-			} else if (has_use && sel == 0) {
+			} else if (has_use && sel == 0 && !pk.loading) {
 				dashStrCopy(out, pk.dir, out_size);
 				result = 1;
 				break;
@@ -1326,8 +1354,8 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 					label = "Up one level";
 				} else {
 					PickEntry *e = &pk.entries[i - first_entry];
-					icon = e->dir ? DI_FOLDER : pickIsMisc(pk.dir) ? DI_TOOLS : (genCmpFileExt(e->name, "PNG") || genCmpFileExt(e->name, "JPG") || genCmpFileExt(e->name, "JPEG")) ? DI_IMAGE : genCmpFileExt(e->name, "ELF") ? DI_APP : DI_FILE;
-					label = getMiscEntryDisplayName(pk.dir, e->name);
+					icon = e->dir ? DI_FOLDER : pickIsToolsDir(pk.dir) ? DI_TOOLS : (genCmpFileExt(e->name, "PNG") || genCmpFileExt(e->name, "JPG") || genCmpFileExt(e->name, "JPEG")) ? DI_IMAGE : genCmpFileExt(e->name, "ELF") ? DI_APP : DI_FILE;
+					label = e->name;
 					if (multiple && !e->dir) {
 						char path[MAX_PATH];
 						if (snprintf(path, sizeof(path), "%s%s", pk.dir, e->name) < (int)sizeof(path) && pickSelectionIndex(path) >= 0) {
@@ -1398,6 +1426,10 @@ int dashPickPath(const char *title, const char *start_dir, int mode, const char 
 int dashPickFiles(const char *title, const char *start_dir, const char *ext, char ***paths)
 {
 	return pickPath(title, start_dir, DASH_PICK_FILE, ext, NULL, 0, paths, NULL);
+}
+int dashPickFileFiltered(const char *title, const char *ext, int (*filter)(const char *), char *out, int out_size)
+{
+    return pickPath(title, "", DASH_PICK_FILE, ext, out, out_size, NULL, filter);
 }
 int dashPickFolderFiltered(const char *title, int (*filter)(const char *), char *out, int out_size)
 {

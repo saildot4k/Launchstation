@@ -11,7 +11,7 @@ Source: [ps2dev/ps2sdk](https://github.com/ps2dev/ps2sdk), pinned at
 Original source notices and copyrights are retained.
 
 The PS2BUILD SDK's `ps2ips` target supplies the EE client library. It is not an
-IRX artifact. Launchstation builds this server as the separate IOP target
+IRX artifact. R3LaunchELF builds this server as the separate IOP target
 `ps2ips_rpc` and embeds it with `ps2ips_rpc:ps2ips`, retaining the runtime symbols
 `ps2ips_irx` / `size_ps2ips_irx`. The standard PS2BUILD target compiles the
 corrected [EE client](../../ee_libs/tcpips/VENDORED.md) directly; `ps2ips`

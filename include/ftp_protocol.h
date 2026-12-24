@@ -1,5 +1,5 @@
-#ifndef LAUNCHSTATION_FTP_PROTOCOL_H
-#define LAUNCHSTATION_FTP_PROTOCOL_H
+#ifndef R3LAUNCHELF_FTP_PROTOCOL_H
+#define R3LAUNCHELF_FTP_PROTOCOL_H
 /* Fixed-width EE/IOP wire layout. No pointers or SDK-specific structures. */
 #define LS_FTP_RPC_ID 0x4c534654
 #define LS_FTP_PROTOCOL_VERSION 2

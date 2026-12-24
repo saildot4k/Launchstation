@@ -1,5 +1,5 @@
-#ifndef LAUNCHSTATION_PCCF_CONTROL_H
-#define LAUNCHSTATION_PCCF_CONTROL_H
+#ifndef R3LAUNCHELF_PCCF_CONTROL_H
+#define R3LAUNCHELF_PCCF_CONTROL_H
 
 /* Shared EE/IOP ABI. This endpoint controls only the owning CF module.
  * OFF is final for an IOP session, not a filesystem unmount or rescan. */

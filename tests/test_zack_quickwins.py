@@ -92,7 +92,7 @@ int main(void) {
     puts("PASS: orb collisions fade continuously, including phase wrap");
 }
 """
-with tempfile.TemporaryDirectory(prefix="launchstation-zack-") as folder:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-zack-") as folder:
     source = Path(folder) / "orb-weights.c"
     binary = Path(folder) / "orb-weights"
     source.write_text(test, encoding="utf-8")

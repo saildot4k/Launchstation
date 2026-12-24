@@ -41,7 +41,7 @@ static char boot_auto_title[DASH_TITLE_MAX];
 static int startup_audio_pending, startup_audio_ready;
 
 /* Drivers and samples are prepared before the GUI accepts input. The selected
- * screen (including a modal MISC tool) must be visible before music playback.
+ * screen (including a modal tool) must be visible before music playback.
  * Present calls this only between frames; cooperative audio waits can present
  * again, so consume the request first. */
 void dashStartupAudioAfterPresent(void)
@@ -177,11 +177,6 @@ int DashOpenSettings(void)
 		return 0;
 	dashSwitchSection(DASH_SEC_SETTINGS);
 	return 1;
-}
-
-const char *DashMiscCommandName(void)
-{
-	return "Dashboard";
 }
 
 int DashIsEnabled(void)
@@ -340,7 +335,7 @@ static void showActionMessage(void)
 	}
 }
 
-/* The MISC commands without a screen of their own (start disc, OSDSYS, PS2
+/* The built-in commands without a screen of their own (start disc, OSDSYS, PS2
  * browser, network, power off, reboot IOP...) run behind the loading
  * overlay; the ones that leave wLaunchELF hand the screen to the loader. */
 static void runMiscCommand(const char *misc_path)
@@ -361,8 +356,6 @@ static void runMiscCommand(const char *misc_path)
 		title = "Starting FTP Server";
 	else if (!stricmp(misc_path, setting->Misc_Reboot_IOP))
 		title = "Rebooting the IOP";
-	else if (!stricmp(misc_path, setting->Misc_Configure) || !stricmp(misc_path, setting->Misc_Exploit_Installer))
-		return; /* handled natively by dashRunMisc() */
 
 	dashStrCopy(path, misc_path, sizeof(path));
 	/* saves, scans and driver work finish first: the command may reboot
@@ -399,50 +392,55 @@ static void runMiscCommand(const char *misc_path)
 	showActionMessage();
 }
 
-void dashRunMisc(const char *misc_path)
+static int isAboutCommand(const char *path)
 {
-	if (misc_path == NULL || misc_path[0] == '\0')
-		return;
-	/* screens and tools that have a native dashboard version */
-	if (!stricmp(misc_path, setting->Misc_Configure)) {
-		/* every classic configuration option lives in SETTINGS now */
+	char localized_path[MAX_PATH];
+
+	if (!stricmp(path, setting->Misc_About_uLE) || !stricmp(path, DASH_TOOLS_DIR "About uLE"))
+		return 1;
+	snprintf(localized_path, sizeof(localized_path), DASH_TOOLS_DIR "%s", LNG(About_uLE));
+	return !stricmp(path, localized_path);
+}
+
+int DashRunScreenCommand(const char *path)
+{
+	if (path == NULL || strncasecmp(path, DASH_TOOLS_DIR, sizeof(DASH_TOOLS_DIR) - 1))
+		return 0;
+
+	if (!stricmp(path, setting->Misc_Configure))
 		DashOpenSettings();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_HddManager)) {
-		/* PSX too: like the classic one it manages hdd0: (no formatting) */
+	else if (!stricmp(path, setting->Misc_HddManager))
 		dashHddManager();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_FileBrowser)) {
+	else if (!stricmp(path, setting->Misc_FileBrowser))
 		dashNavigateFilesTab(NULL);
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_TextEditor)) {
+	else if (!stricmp(path, setting->Misc_TextEditor))
 		dashOpenTextEditor(NULL);
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_Exploit_Installer)) {
+	else if (!stricmp(path, setting->Misc_Exploit_Installer))
 		dashExploitInstaller();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_About_uLE)) {
+	else if (isAboutCommand(path))
 		dashShowAbout();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_Show_Build_Info)) {
+	else if (!stricmp(path, setting->Misc_Show_Build_Info))
 		dashShowBuildInfo();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_Debug_Info)) {
+	else if (!stricmp(path, setting->Misc_Debug_Info))
 		dashShowSystemInfo();
-		return;
-	}
-	if (!stricmp(misc_path, setting->Misc_ShowFont)) {
+	else if (!stricmp(path, setting->Misc_ShowFont))
 		dashShowFontViewer();
-		return;
-	}
-	runMiscCommand(misc_path);
+	else
+		return 0;
+
+	return 1;
+}
+
+void dashRunConfiguredCommand(const char *path)
+{
+	if (path != NULL && path[0] && !DashRunScreenCommand(path))
+		runMiscCommand(path);
+}
+
+void dashRunMisc(const char *path)
+{
+	if (path != NULL && !DashRunToolPath(path))
+		dashRunConfiguredCommand(path);
 }
 
 void dashOpenBrowser(const char *start_dir)
@@ -681,72 +679,6 @@ static void applyScanResult(void)
 }
 
 //--------------------------------------------------------------
-// MrRexD-compatible PC game receiver. A complete PS2-RECEBER.TXT switches
-// FTP -> UDPFS, streams into the HDD staging directory, writes the result,
-// then restores FTP. Only HOME polls it, and only after remote access is on.
-//--------------------------------------------------------------
-static void pollPcGameReceiver(void)
-{
-#if defined(ETH) && defined(UDPFS) && defined(EXFAT)
-	char msg[MAX_PATH];
-	int r;
-
-	if (section != DASH_SEC_HOME || boot_phase || dashWorkerIoBusy() || dashIopParked() || !isFtpNetworkReady())
-		return;
-
-	r = pcGameReceiverPoll(msg, sizeof(msg));
-	if (r < 0) {
-		dashToast(DASH_TOAST_ERROR, msg[0] ? msg : "Invalid PC game-transfer request");
-		return;
-	}
-	if (r == 0)
-		return;
-
-	/* Switching between the ETH and UDPFS IOP stacks invalidates dashboard
-	 * audio/device state even though the receiver restores FTP before return. */
-	afterMiscCommand();
-	if (msg[0])
-		dashToast(DASH_TOAST_INFO, msg);
-#endif
-}
-
-//--------------------------------------------------------------
-// MrRexD-compatible PC remote commands. The file protocol is polled only on
-// HOME after FTP has explicitly been started; no network or HDD work occurs
-// during ordinary dashboard boot.
-//--------------------------------------------------------------
-static void pollRemotePcCommand(void)
-{
-#ifdef ETH
-	char path[MAX_PATH], msg[128];
-	DashApp tmp;
-	int r;
-
-	if (section != DASH_SEC_HOME || boot_phase || dashWorkerIoBusy() || dashIopParked() || !isFtpNetworkReady())
-		return;
-
-	r = remoteCommandPoll(path, sizeof(path), msg, sizeof(msg));
-	if (r < 0) {
-		dashToast(DASH_TOAST_ERROR, msg[0] ? msg : "Invalid PC command");
-		return;
-	}
-	if (r == 0)
-		return;
-
-	if (!stricmp(path, setting->Misc_OSDSYS) || !stricmp(path, setting->Misc_PS2PowerOff)) {
-		dashRunMisc(path);
-		return;
-	}
-	if (strchr(path, ':') != NULL) {
-		dashToast(DASH_TOAST_INFO, "PC requested application launch");
-		dashLaunchApp(dashLibResolve(path, &tmp), 0);
-		return;
-	}
-	dashToast(DASH_TOAST_ERROR, "PC command path is not launchable");
-#endif
-}
-
-//--------------------------------------------------------------
 // Boot behaviour (mirrors the classic menu's Init_Delay / LK_auto logic)
 //--------------------------------------------------------------
 
@@ -805,7 +737,7 @@ static void runLaunchKey(int lk)
 			dashStrCopy(a->title, setting->LK_Title[lk], sizeof(a->title));
 		dashLaunchApp(a, 0);
 	} else {
-		/* Native MISC tools can remain in a modal loop. Let their first
+		/* Native tools can remain in a modal loop. Let their first
 		 * presented screen start audio; runMiscCommand guards handoffs. */
 		startup_audio_ready = 1;
 		dashRunMisc(setting->LK_Path[lk]);
@@ -1131,7 +1063,6 @@ void DashRun(const MainExecuteContext *ctx, int from_boot)
 	DashInput in;
 	u64 next_device_poll;
 	u64 next_disc_poll;
-	u64 next_remote_poll;
 
 	if (dash_active || ctx == NULL)
 		return;
@@ -1174,7 +1105,6 @@ void DashRun(const MainExecuteContext *ctx, int from_boot)
 	last_frame_ms = Timer();
 	next_device_poll = last_frame_ms;
 	next_disc_poll = last_frame_ms + 750;
-	next_remote_poll = last_frame_ms;
 	if (from_boot)
 		bootBegin();
 	startup_audio_ready = 1;
@@ -1230,19 +1160,6 @@ void DashRun(const MainExecuteContext *ctx, int from_boot)
 
 		/* Results of background work that change what screens point at. */
 		applyScanResult();
-		/*
-		 * Remote-control and receiver probes touch the network filesystem.
-		 * Polling them every rendered frame was needlessly hammering the IOP
-		 * once FTP/network access was enabled and showed up as animation/input
-		 * stutter. Half-second latency is still effectively immediate for a
-		 * file-based command inbox.
-		 */
-		if (now >= next_remote_poll) {
-			pollPcGameReceiver();
-			pollRemotePcCommand();
-			next_remote_poll = now + 500;
-		}
-
 		/* Housekeeping is wall-clock throttled. The old per-frame device poll
 		 * and frame-count CD probe caused regular IOP RPC traffic even when
 		 * nothing changed. Keep hotplug responsive without spending render time
@@ -1292,7 +1209,7 @@ void DashRun(const MainExecuteContext *ctx, int from_boot)
 
 		/* first run: short introduction once the dashboard has faded in */
 		if (!dashCfg.intro_done && boot_phase != 1 && fade_in > 0.95f) {
-			dashModalMessage(DI_APP, "Welcome to Launchstation",
+			dashModalMessage(DI_APP, "Welcome to R3LaunchELF",
 			                 "HOME contains Continue, your full application library and Last folder. "
 			                 "Use the confirm button to open and Triangle for options, including Favorites. "
 			                 "L1/R1 switch sections; FILES opens File Browser and TOOLS provides built-in utilities.",

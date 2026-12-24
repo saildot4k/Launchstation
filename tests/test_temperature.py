@@ -172,7 +172,7 @@ int main(void) {
     puts("PASS: R3Z SCMD support/hidden failures, 5-second polling, cached precise C/F conversion, degree/spacing, header clearance and footer sizing");
 }
 '''
-with tempfile.TemporaryDirectory(prefix="launchstation-temperature-") as folder:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-temperature-") as folder:
     path = Path(folder)
     (path / "test.c").write_text(code)
     cc = shutil.which("gcc") or shutil.which("clang")

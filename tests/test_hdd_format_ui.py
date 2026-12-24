@@ -53,8 +53,9 @@ static int dashModalSelect(const char *title, const char *const *options, int co
     return selected;
 }
 static int pickSize(const char *title, int min, int max, int initial) {
-    assert((strstr(title, "Additional APA") || strstr(title, "Reserved APA")) && min == (install_flags & HDD_INSTALL_PSBBN ? 0 : install_flags & HDD_INSTALL_APPS ? 256 : 0) && max % 128 == 0 && initial <= max);
+    assert((strstr(title, "Additional APA") || strstr(title, "Reserved APA")) && min == (install_flags & HDD_INSTALL_JAIL_SOFTWARE ? 0 : install_flags & HDD_INSTALL_APPS ? 256 : 0) && max % 128 == 0 && initial <= max);
     if(install_flags&HDD_INSTALL_PSBBN)assert(strstr(title,"Choice 5 of 6:"));
+    if(install_flags&HDD_INSTALL_JAIL_HOSD)assert(strstr(title,"Choice 5 of 5:"));
     return reserve;
 }
 static void dashModalMessage(int icon, const char *title, const char *body, const char *detail) {
@@ -83,11 +84,19 @@ static int dashModalConfirmTable(const char *title,const DashTableRow *rows,int 
     assert(!strcmp(reviewValue(rows,count,"Format"),selected==0?"APA":selected==1?"exFAT":"APA-Jail (APA + exFAT)"));
     if(selected!=HDD_FORMAT_APA)assert(!strcmp(reviewValue(rows,count,"exFAT label / cluster"),"PS2 / 32 KiB"));
     if(selected==HDD_FORMAT_APA_JAIL)assert(!strcmp(reviewValue(rows,count,"Recovery"),"32 MiB"));
-    if(install_flags&HDD_INSTALL_PSBBN){
+    if(install_flags&HDD_INSTALL_PSBBN)
         assert(!strcmp(reviewValue(rows,count,"PSBBN language"),"French"));
+    if(install_flags&HDD_INSTALL_JAIL_SOFTWARE){
         assert(!strcmp(reviewValue(rows,count,"Music"),"1024 MiB"));
         assert(!strcmp(reviewValue(rows,count,"Download temp location"),"ata0:/tmp"));
         assert(!strcmp(reviewValue(rows,count,"Console HDD boot"),"Enable"));
+    }
+    if(install_flags&HDD_INSTALL_JAIL_HOSD){
+        assert(!strcmp(reviewValue(rows,count,"Software"),"MBR, HOSDMenu and apps"));
+        assert(!strcmp(reviewValue(rows,count,"Contents"),"1024 MiB"));
+        assert(!strcmp(reviewValue(rows,count,"Standalone PS2 Linux"),"On (2 GiB system)"));
+        assert(!strcmp(reviewValue(rows,count,"PS2 Linux home"),"1024 MiB"));
+        for(int i=0;i<count;i++)assert(strcmp(rows[i].label,"PSBBN language"));
     }
     return confirms!=cancel_confirm;
 }
@@ -96,7 +105,11 @@ void dashHddInstallDebugEnd(HddInstall *in,int ret) { (void)in;(void)ret; assert
 void hddInstallLog(const char *format,...) { (void)format; }
 void hddInstallPhase(unsigned phase) { assert(phase==HDD_INSTALL_PHASE_FORMAT||phase==HDD_INSTALL_PHASE_DOWNLOAD); }
 int dashHddInstallChoose(HddInstall *in, int jail) { in->jail = jail; in->flags = install_flags; return 1; }
-int dashHddInstallConfigure(HddInstall *in,unsigned max) { assert(max>=2048); in->music_mb=in->contents_mb=1024; return 1; }
+int dashHddInstallConfigure(HddInstall *in,unsigned max) {
+    assert(max>=2048); in->music_mb=in->contents_mb=1024;
+    if(in->flags&HDD_INSTALL_JAIL_HOSD){in->flags|=HDD_INSTALL_PS2LINUX;in->linux_home_mb=1024;}
+    return 1;
+}
 int dashHddInstallPrepare(HddInstall *in) { assert(!confirms && !jobs); strcpy(in->language.name,"French"); return 1; }
 int dashHddInstallPrepareStorage(HddInstall *in) { assert(confirms == 2 && reset == 1 && jobs == 1); in->stage_on_ata = in->jail; strcpy(in->stage, in->stage_on_ata ? "ata0:/tmp" : "pfs2:/PSBBN_DP_TEMP"); return 0; }
 void hddInstallResumeBegin(HddInstall *in,const HddFormatPlan *p,unsigned n){assert(in&&p&&!n);}
@@ -127,6 +140,8 @@ int hddFormatRecovery(const HddFormatPlan *p, const HddFormatIo *io) { (void)p; 
 '''
 titles = (root / 'src/dash_hdd_install.c').read_text()
 code += titles[titles.index('const char *dashHddInstallChoiceTitle('):titles.index('\nint dashHddInstallChoose(')]
+job_start = source.index("static int runInstallerJob(")
+code += source[job_start:source.index("\n#endif", job_start)] + "\n"
 code += action
 code += r'''
 static void clear(void) {
@@ -163,6 +178,11 @@ int main(void) {
     assert(messages == 1 && !toasts && !reset && !reloaded && changed == 1 && maintained && bgm);
     clear(); total = 100 * 1024 * 2048; reserve = 8192; install_flags = 7; actFormat();
     assert(downloads == 1 && installed == 1 && confirms == 2 && jobs == 1 && reset == 2 && !messages && toasts == 1);
+    clear(); total = 100 * 1024 * 2048; reserve = 8192;
+    install_flags = HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_JAIL_HOSD;
+    actFormat();
+    assert(downloads == 1 && installed == 1 && confirms == 2 && jobs == 1 && reset == 2 && !messages && toasts == 1);
+    assert(actual.reserve_mb == 9344 + 8192);
     clear(); total = 100 * 1024 * 2048; reserve = 8192; install_flags = 7; download_error = -EIO; actFormat();
     assert(downloads == 1 && confirms == 2 && jobs == 1 && stopped && reset == 1 && !installed && !toasts && cache_kept == 1 && messages == 1);
     clear(); total = 100 * 1024 * 2048; reserve = 8192; install_flags = 7; install_error = -EIO; actFormat();
@@ -190,5 +210,126 @@ library = (root / "ee_libs/hdd/libhdd.c").read_text()
 assert library.count("hddCheckAllocation((u32)partSize * 2048)") == 3
 assert "libhdd.o" in (root / "Makefile").read_text()
 assert "ee_libs/hdd/libhdd.c" in (root / "ps2.yaml").read_text()
-assert source.index("filerUnmountVmc(i)", source.index("case HOP_FORMAT:")) < source.index("hddFormatDisk(&j->format_plan")
+assert source.index("filerUnmountVmc(i)", source.index("static int unmountForFormat(")) < source.index("case HOP_FORMAT:")
+assert source.index("unmountForFormat()", source.index("case HOP_FORMAT:")) < source.index("hddFormatDisk(&j->format_plan")
 print("PASS: shared create/expand guards in both builds; VMC unmount precedes formatting")
+
+# Exercise the Tools action with a read-only disk probe and simulated installer work.
+tool_start = source.index("static void actInstallExisting(")
+tool_end = source.index("static void hddManagerOpen(", tool_start)
+tool = r'''
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "hdd_install.h"
+#define ETH
+#define EXFAT
+#define WLE_NATIVE_HTTPS
+enum { DI_WARNING, DI_INFO, DI_UPDATE, DASH_TOAST_OK, HP_PFS };
+enum { HOP_INSPECT_INSTALL, HOP_DOWNLOAD_INSTALLER, HOP_INSTALL_SOFTWARE };
+enum { HDD_MENU_PSBBN_DP=2, HDD_MENU_PSBBN_REBUILD=4 };
+typedef struct { int icon;const char *label,*detail;int disabled; } DashMenuItem;
+typedef struct { int ret,size;HddInstall *installer;HddFormatPlan format_plan; } HddJob;
+typedef struct { int type; } Partition;
+static Partition partitions[3];
+static struct { int present,formatted,filesystem_error,scan_error,changed;unsigned filesystem;
+                Partition *parts; } hm;
+static int formatted, resumed, updated, warnings, confirm, jobs, done, plan_kind;
+static int choice, options, profiles, linux_choice, installed, resume;
+static int isFtpServerRunning(void){return 0;}
+static int resumeAvailable(void){return resume;}
+static void actFormat(void){formatted++;}
+static void actResume(void){resumed++;}
+static void actUpdatePsbbn(void){updated++;}
+static int findPart(const char *name){
+    if(!strcmp(name,"__system"))return 0;
+    if(!strcmp(name,"__sysconf"))return 1;
+    return !strcmp(name,"__common")?2:-1;
+}
+static HddJob *jobNew(int op){assert(op==HOP_INSPECT_INSTALL);return calloc(1,sizeof(HddJob));}
+static void hddJobFree(HddJob *j){free(j);}
+static int runJob(HddJob *j,const char *title,int cancel) {
+    assert(title&&!cancel&&j->installer);
+    j->format_plan.kind=plan_kind;
+    j->installer->jail=plan_kind==HDD_FORMAT_APA_JAIL;
+    j->ret=profiles;
+    j->size=HDD_INSTALL_KEEP_HOME|HDD_INSTALL_KEEP_MUSIC;
+    return 1;
+}
+static int installedSystemApps(void){return installed;}
+static int dashModalMenu(const char *title,const char *body,const DashMenuItem *items,int count,int initial){
+    assert(!strcmp(title,"HDD system software")&&!initial&&!strcmp(items[0].label,"HOSDMenu"));
+    assert(count<=2&&!items[0].disabled);
+    if(count==1)assert(body&&strstr(body,"Contents"));
+    else assert(!strcmp(items[1].label,installed?"Update PSBBN DP...":"PSBBN DP, HOSDMenu"));
+    options=count;
+    return choice;
+}
+static int dashModalSelect(const char *title,const char *const *items,int count,int initial){
+    assert(!strcmp(title,"Standalone PS2 Linux")&&items&&count==2&&!initial);
+    return linux_choice;
+}
+int dashHddInstallGameCore(HddInstall *in,const char *title){assert(in->jail&&title);return 1;}
+static void dashModalMessage(int icon,const char *title,const char *body,const char *detail){
+    (void)detail;assert(title&&body);
+    if(icon==DI_WARNING)warnings++;
+}
+static int dashModalConfirm(const char *title,const char *body,const char *action,int danger){
+    assert(!strcmp(title,"Install HDD system update")&&!strcmp(action,"Install")&&danger);
+    assert(strstr(body,"replaces the HDD system update"));
+    if(linux_choice==1)assert(strstr(body,"Linux root and swap will be reinitialized"));
+    return confirm;
+}
+static void dashSoundShutdown(void){}
+static void releaseMounts(void){}
+static void dashSoundMaintain(void){}
+static void dashBgmStart(void){}
+void dashHddInstallDebugBegin(HddInstall *in,const HddFormatPlan *plan){assert(in&&plan&&confirm);}
+int dashHddInstallPrepare(HddInstall *in){assert(in&&confirm);return 1;}
+void hddInstallResumeBegin(HddInstall *in,const HddFormatPlan *plan,unsigned seq){assert(in&&plan&&!seq);}
+int dashHddInstallPrepareStorage(HddInstall *in){assert(in&&confirm);return 0;}
+static int runInstallerJob(HddInstall *in,const HddFormatPlan *plan,int op,const char *title){
+    assert(plan->kind==(unsigned)plan_kind&&title&&(in->flags&HDD_INSTALL_EXISTING));
+    assert(!!(in->flags&HDD_INSTALL_PSBBN)==(choice==1));
+    assert(!!(in->flags&HDD_INSTALL_PS2LINUX)==(linux_choice==1));
+    assert(!!(in->flags&HDD_INSTALL_KEEP_HOME)==(linux_choice==1));
+    assert(!!(in->flags&HDD_INSTALL_KEEP_MUSIC)==(choice==1));
+    assert(op==(jobs?HOP_INSTALL_SOFTWARE:HOP_DOWNLOAD_INSTALLER));
+    if(jobs++)in->applied=1;
+    return 0;
+}
+void hddInstallResumeEnd(void){}
+static void dashToast(int icon,const char *title){assert(icon==DASH_TOAST_OK&&title);done++;}
+void dashHddInstallDebugEnd(HddInstall *in,int ret){assert(in&&!ret);}
+void hddInstallRelease(HddInstall *in){assert(in);}
+'''
+tool += source[tool_start:tool_end]
+tool += r'''
+int main(void){
+    hm.parts=partitions;
+    for(int i=0;i<3;i++)partitions[i].type=HP_PFS;
+    actInstallExisting();assert(warnings==1&&!formatted&&!jobs);
+    hm.present=1;actInstallExisting();assert(formatted==1);
+    hm.filesystem=HDD_FS_EXFAT;actInstallExisting();assert(formatted==2);
+    hm.formatted=1;hm.filesystem=HDD_FS_APA;resume=1;
+    actInstallExisting();assert(resumed==1&&!jobs);
+    resume=0;actInstallExisting();assert(!jobs);
+    confirm=1;actInstallExisting();assert(jobs==2&&done==1&&hm.changed&&formatted==2);
+    jobs=0;hm.filesystem=HDD_FS_APA|HDD_FS_EXFAT;plan_kind=HDD_FORMAT_APA_JAIL;
+    actInstallExisting();assert(options==1&&jobs==2);
+    jobs=0;confirm=0;profiles=HDD_INSTALL_PAYLOAD;choice=linux_choice=1;
+    actInstallExisting();assert(options==2&&!jobs);
+    confirm=1;actInstallExisting();assert(jobs==2);
+    jobs=0;installed=HDD_MENU_PSBBN_DP;
+    actInstallExisting();assert(updated==1&&!jobs&&formatted==2);
+}
+'''
+with tempfile.TemporaryDirectory(prefix="hdd-exploit-installer-ui-") as temp:
+    cfile, executable = Path(temp) / "check.c", Path(temp) / "check"
+    cfile.write_text(tool)
+    subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror", "-I", str(root / "include"),
+                    str(cfile), "-o", str(executable)], check=True)
+    subprocess.run([str(executable)], check=True, timeout=10)
+print("PASS: HDD exploit installer routes disk states to format, resume, update, or confirmed in-place install")

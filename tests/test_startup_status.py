@@ -30,6 +30,8 @@ static int is_early_init=1, startup_driver_status_quiet=1;
 static int draws, frames, reports;
 static int active=1, worker, loading_active=1;
 static int loading_done, loading_total;
+static float loading_fraction;
+static char loading_partition_path[128];
 static char loading_status[128], loading_copied[64];
 static char loading_transfer[3][96];
 static void dashStrCopy(char *out,const char *s,int size) { snprintf(out,size,"%s",s); }

@@ -26,7 +26,7 @@ code = r'''
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
-#define LNG(x) #x
+#define DASH_TOOLS_NAME "TOOLS"
 #define DASH_FS_SMALL 0.66f
 #define DASH_C_TEXT3 3
 #define DI_USB 1
@@ -36,7 +36,6 @@ typedef int DashColor;
 code += header[header.index('enum DashDevState'):header.index('void dashDevicesInit(void)')]
 code += function(browser, 'const char *filerRootDeviceDescription(')
 code += function(browser, 'int filerFormatUsbPathForDisplay(')
-code += function(browser, 'static void formatRootDeviceMountForDisplay(')
 code += function(devices, 'const char *dashDeviceDisplayMount(')
 code += r'''
 typedef struct { float x,y,w,size;int color,scroll;char text[96]; } Text;
@@ -92,10 +91,9 @@ int main(void) {
     };
     for(unsigned i=0;i<sizeof(expected)/sizeof(expected[0]);i++) {
         const char *mount=expected[i].mount,*description=expected[i].description;
-        char path[24],display[24];snprintf(path,sizeof(path),"%s/",mount);
+        char path[24];snprintf(path,sizeof(path),"%s/",mount);
         assert(!strcmp(filerRootDeviceDescription(mount),description));
         assert(!strcmp(filerRootDeviceDescription(path),description));
-        formatRootDeviceMountForDisplay(mount,display,sizeof(display));assert(!strcmp(display,path));
         row(mount,path,path,description);row(mount,"",path,description);
     }
     for(int unit=0;unit<10;unit++) {
@@ -104,11 +102,13 @@ int main(void) {
         snprintf(path,sizeof(path),"usb%d:/",unit);
         assert(!strcmp(filerRootDeviceDescription(mass),"USB Storage"));
         assert(!strcmp(filerRootDeviceDescription(usb),"USB Storage"));
-        formatRootDeviceMountForDisplay(mass,display,sizeof(display));assert(!strcmp(display,path));
+        assert(filerFormatUsbPathForDisplay(mass,display,sizeof(display)) && !strcmp(display,path));
         row(usb,path,path,"USB Storage");
     }
     row("usb:","usb:/","usb:/","USB Storage");
-    row("","MISC/","MISC/","Built-in commands");
+    assert(!strcmp(filerRootDeviceDescription("TOOLS/"),"Built-in commands"));
+    assert(!filerRootDeviceDescription("MISC/"));
+    row("","TOOLS/","TOOLS/","Built-in commands");
     row("custom:","custom:/","custom:/","Fallback description");
     assert(!strcmp(filerRootDeviceDescription("cf:/"),"PC CARD CF"));
     assert(!strcmp(filerRootDeviceDescription("ata:/"),"exFAT HDD"));

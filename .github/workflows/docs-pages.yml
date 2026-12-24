@@ -28,17 +28,17 @@ jobs:
           set -euo pipefail
           python3 docs-site/build.py \
             --out site \
-            --zip Launchstation-Documentation.zip
+            --zip R3LaunchELF-Documentation.zip
           mkdir -p site/downloads
-          cp Launchstation-Documentation.zip site/downloads/
-          unzip -t site/downloads/Launchstation-Documentation.zip
+          cp R3LaunchELF-Documentation.zip site/downloads/
+          unzip -t site/downloads/R3LaunchELF-Documentation.zip
 
       - name: Upload documentation artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Launchstation-Documentation
+          name: R3LaunchELF-Documentation
           path: |
-            Launchstation-Documentation.zip
+            R3LaunchELF-Documentation.zip
             site/
           retention-days: 7
 

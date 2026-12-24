@@ -177,8 +177,7 @@ int hddInstallCreateStage(HddInstall *in)
     char path[MAX_PATH];
     int fd, ret;
     if (!in->ca_data || !in->ca_size || !in->stage[0]) return -EINVAL;
-    /* Freshly formatted storage: refuse an existing directory rather than
-     * overwrite unknown contents after a failed/changed workflow. */
+    /* Claim only a new staging directory or a cache owned by this session. */
     hddInstallLog("Creating download folder: %s", in->stage);
     ret = in->owned && (in->recovery_attempts || in->resumed) ? hddInstallFindStage(in) : genMkdir(in->stage, 0777);
     hddInstallLog("mkdir download folder rc=%d", ret);
@@ -271,7 +270,7 @@ static int launcherManifest(HddInstall *in)
 static int checkLaunchers(HddInstall *in)
 {
     int ready;
-    if (!(in->flags & HDD_INSTALL_PSBBN)) return 0;
+    if (!(in->flags & HDD_INSTALL_JAIL_SOFTWARE)) return 0;
     ready = launcherManifest(in); if (ready < 0) return ready;
     for (unsigned i = 0; i < in->launcher_count; i++) {
         if (launcherLicense(in->launcher_files[i].path)) continue;
@@ -335,12 +334,12 @@ typedef struct {
     unsigned read_size, pending;
 } ZipContext;
 
-static int zipOpen(ZipContext *z, const HddInstall *in, int writing)
+static int zipOpen(ZipContext *z, const HddInstall *in, unsigned asset, int writing)
 {
     char path[MAX_PATH];
-    int ret = pathJoin(path, sizeof(path), in->stage, "extras.zip");
+    int ret = pathJoin(path, sizeof(path), in->stage, hddInstallAssetName(asset));
     if (ret < 0) return ret;
-    z->size = in->sizes[HI_EXTRAS];
+    z->size = in->sizes[asset];
     z->buffer = memalign(64, (writing ? 2 : 1) * ZIP_IO_BLOCK);
     if (!z->buffer) return -ENOMEM;
     z->input = genOpen(path, FIO_O_RDONLY);
@@ -418,12 +417,17 @@ static int zipExtract(ZipContext *z, const char *entry, uint32_t maximum, uint32
     if (expected && size != expected) return -EINVAL;
     return z->output < 0 ? 0 : zipFlush(z);
 }
+static int installMayReplace(const HddInstall *in)
+{
+    return in->owned && ((in->flags & HDD_INSTALL_EXISTING) || in->recovery_attempts || in->resumed);
+}
+
 static int osdResources(HddInstall *in, const char *destination)
 {
     char path[MAX_PATH], entry[128];
     ZipContext ctx = {.output = -1};
-    int replace = in->owned && (in->recovery_attempts || in->resumed);
-    int ret = zipOpen(&ctx, in, destination != NULL);
+    int replace = installMayReplace(in);
+    int ret = zipOpen(&ctx, in, HI_EXTRAS, destination != NULL);
     if (ret < 0) return ret;
     for (unsigned i = 0; i < 7; i++) {
         if (destination) {
@@ -583,7 +587,7 @@ static int downloadFile(HddInstall *in, const char *url, const char *name,
 }
 static int request(HddInstall *in, const char *path, HttpsResponse *response)
 {
-    const char headers[] = "User-Agent: Launchstation-PS2\r\nAccept: application/vnd.github+json\r\n";
+    const char headers[] = "User-Agent: R3LaunchELF-PS2\r\nAccept: application/vnd.github+json\r\n";
     int ret;
     memset(response, 0, sizeof(*response));
     hddInstallLog("GET https://api.github.com%s", path);
@@ -624,6 +628,26 @@ static int archiveMetadata(HddInstall *in, const char *item, HttpsResponse *resp
     }
     return 0;
 }
+/* PSBBN language discovery already contacts all three hosts before format.
+ * Check the HOSDMenu sources too, pinning the commit for the later download. */
+int hddInstallCheckHosdSources(HddInstall *in)
+{
+    HttpsResponse response = {0};
+    httpsSetCaBundle(in->ca_data, in->ca_size);
+    hddInstallStatus("Checking HOSDMenu download sources", 0, 0);
+    int ret = request(in, HDD_INSTALL_API "/git/ref/heads/main", &response);
+    if (ret >= 0 && !hddInstallCommit(response.body, in->commit)) ret = -EINVAL;
+    httpsResponseFree(&response);
+    if (ret >= 0) ret = upstreamText(in, hddInstallAssetPath(HI_HOSD_VERSION), &response);
+    httpsResponseFree(&response);
+    if (ret >= 0) ret = archiveMetadata(in, "psbbn-definitive-english-patch-v2", &response);
+    httpsResponseFree(&response);
+    httpsSetCaBundle(NULL, 0);
+    if (ret < 0 && !in->error[0])
+        snprintf(in->error, sizeof(in->error), "Could not reach HOSDMenu download sources (error %d). The HDD has not been changed.", ret);
+    return ret;
+}
+
 int hddInstallLanguageChoices(HddInstall *in, HddInstallLanguage *languages, unsigned capacity)
 {
     HttpsResponse response = {0}, script = {0}, english = {0};
@@ -781,19 +805,28 @@ static int psbbnArchiveManifest(HddInstall *in, char linux_item[96], const char 
     HttpsResponse response;
     char language_prefix[32];
     const char *prefixes[] = {"psbbn-definitive-patch-v", language_prefix};
+    int psbbn = !!(in->flags & HDD_INSTALL_PSBBN);
     int ret;
+
+    /* The system archive also provides the bootloader for standalone Linux. */
+    if (!in->archive_item[0]) {
+        ret = upstreamText(in, "scripts/PSBBN-Installer.sh", &response);
+        if (ret >= 0 && !hddInstallArchiveItem(response.body, in->archive_item)) ret = -EINVAL;
+        httpsResponseFree(&response);
+        if (ret < 0) return ret;
+    }
 
     if (in->flags & HDD_INSTALL_PS2LINUX) {
         *phase = "PS2 Linux archive source";
         ret = linuxArchiveSource(in, linux_item);
         if (ret < 0) return ret;
     }
-    *phase = "PSBBN release metadata";
+    *phase = psbbn ? "PSBBN release metadata" : "PS2 Linux bootloader metadata";
     ret = archiveMetadata(in, in->archive_item, &response);
     if (ret < 0) return ret;
 
     snprintf(language_prefix, sizeof(language_prefix), "language-pak-%s-v", in->language.code);
-    for (unsigned i = 0; i < 2; i++)
+    for (unsigned i = 0; i < (psbbn ? 2u : 1u); i++)
         if (!hddInstallArchiveMetadata(response.body, prefixes[i], in->archives[i],
                                        &in->sizes[HI_SYSTEM + i])) ret = -EINVAL;
     if (hddInstallSelectedAsset(in, HI_CHANNELS) && !hddInstallArchiveMetadata(response.body,
@@ -859,7 +892,7 @@ static int downloadInstaller(HddInstall *in, const char **phase)
     /* Directory listings contain only metadata, avoiding GitHub's base64
      * file contents and keeping responses within the HTTPS client's limit. */
     for (unsigned directory = 0; directory < 4; directory++) {
-        if (!(in->flags & (directory ? HDD_INSTALL_APPS : HDD_INSTALL_HOSD)) || (directory == 2 && !(in->flags & HDD_INSTALL_PSBBN)) || (directory == 3 && !(in->flags & HDD_INSTALL_PS2LINUX) && !hddInstallSelectedAsset(in, HI_KERNEL_JPN))) continue;
+        if (!(in->flags & (directory ? HDD_INSTALL_APPS : HDD_INSTALL_HOSD)) || (directory == 2 && !(in->flags & HDD_INSTALL_JAIL_SOFTWARE)) || (directory == 3 && !(in->flags & HDD_INSTALL_PS2LINUX) && !hddInstallSelectedAsset(in, HI_KERNEL_JPN))) continue;
         snprintf(path, sizeof(path), HDD_INSTALL_API "/contents/%s?ref=%s",
                  directory == 3 ? "scripts/assets/kernel" : directory == 2 ? "icons/art" : directory ? "games/APPS" : "scripts/assets/osdmenu", in->commit);
         *phase = directory == 3 ? "PS2 Linux kernels" : directory ? "App metadata" : "OSDMenu metadata";
@@ -879,7 +912,8 @@ static int downloadInstaller(HddInstall *in, const char **phase)
     }
     if (in->flags & HDD_INSTALL_HOSD) {
         in->sizes[HI_EXTRAS] = EXTRAS_SIZE;
-        if ((in->flags & HDD_INSTALL_PSBBN) && in->game_launcher >= HDD_GAME_RIPTOPL) {
+        if ((in->flags & HDD_INSTALL_JAIL_SOFTWARE) && in->game_launcher >= HDD_GAME_RIPTOPL) {
+            unsigned deps = in->flags & HDD_INSTALL_JAIL_HOSD ? HI_EMBER_DEPS : HI_EXTRAS;
             *phase = "Ember BIOS dependency metadata";
             memset(&response, 0, sizeof(response));
             hddInstallLog("GET https://archive.org/metadata/psbbn-definitive-project-dependencies");
@@ -888,17 +922,17 @@ static int downloadInstaller(HddInstall *in, const char **phase)
             if (ret < 0 || response.status != 200 || !response.body) {
                 httpsResponseFree(&response); return ret < 0 ? ret : -EIO;
             }
-            ret = hddInstallDependencyMetadata(response.body, &in->sizes[HI_EXTRAS]) ? 0 : -EINVAL;
+            ret = hddInstallDependencyMetadata(response.body, &in->sizes[deps]) ? 0 : -EINVAL;
             httpsResponseFree(&response);
             if (ret < 0) goto invalid;
         }
     }
-    if (in->flags & HDD_INSTALL_PSBBN) {
+    if (in->flags & HDD_INSTALL_JAIL_SOFTWARE) {
         *phase = "Game launcher package metadata";
         ret = launcherMetadata(in);
         if (ret < 0) goto invalid;
     }
-    if (in->flags & HDD_INSTALL_PSBBN) {
+    if (in->flags & HDD_INSTALL_PAYLOAD) {
         ret = psbbnArchiveManifest(in, linux_item, phase);
         if (ret < 0) goto invalid;
     }
@@ -923,7 +957,9 @@ static int downloadInstaller(HddInstall *in, const char **phase)
         }
         if (hddInstallRecoveryFault()) { ret = HDD_INSTALL_ATA_TIMEOUT; goto invalid; }
         in->downloaded_assets &= ~(1u << asset);
-        if (asset == HI_EXTRAS) snprintf(url, sizeof(url), "%s", in->game_launcher >= HDD_GAME_RIPTOPL ? EMBER_DEP_URL : EXTRAS_URL);
+        if (asset == HI_EMBER_DEPS || (asset == HI_EXTRAS && (in->flags & HDD_INSTALL_PSBBN)))
+            snprintf(url, sizeof(url), "%s", EMBER_DEP_URL);
+        else if (asset == HI_EXTRAS) snprintf(url, sizeof(url), "%s", EXTRAS_URL);
         else if (asset == HI_PS2LINUX) {
             /* A resumed manifest already has the expected size.
              * Resolve the same commit's source only when a download is needed. */
@@ -952,7 +988,7 @@ static int downloadInstaller(HddInstall *in, const char **phase)
         ret = hddInstallResumeSave(in); if (ret < 0) goto invalid;
         downloaded += in->sizes[asset];
     }
-    if (in->flags & HDD_INSTALL_PSBBN) {
+    if (in->flags & HDD_INSTALL_JAIL_SOFTWARE) {
         ret = downloadLaunchers(in, phase, downloaded, download_total);
         if (ret < 0) goto invalid;
         *phase = "Checking installer files";
@@ -978,7 +1014,7 @@ invalid:
     if (ret == -ECANCELED) return ret;
     hddInstallLog("ERROR download/verification rc=%d detail=%s", ret, in->error);
     hddInstallLogFlush(in);
-    if (!in->error[0]) snprintf(in->error, sizeof(in->error), "Downloaded installer files failed verification (error %d). The HDD is formatted; installation is incomplete.", ret);
+    if (!in->error[0]) snprintf(in->error, sizeof(in->error), "Downloaded installer files failed verification (error %d). Installation is incomplete.", ret);
     return ret;
 }
 int hddInstallDownload(HddInstall *in)
@@ -1071,10 +1107,12 @@ void hddInstallCleanup(HddInstall *in)
     if (pathJoin(path, sizeof(path), in->stage, "INSTALL_CA.PEM") == 0) genRemove(path);
     if (hddInstallRecoveryFault() || hddInstallResumeRemove(in) < 0) return;
     hddInstallRelease(in);
-    if (hddInstallLogEnabled()) {
+    if (hddInstallLogEnabled() && !(in->flags & HDD_INSTALL_EXISTING)) {
         hddInstallLog("Staged payloads cleaned; retaining owner marker and INSTALLER.LOG");
         hddInstallLogFlush(in); in->ready = 0;
     } else {
+        if ((in->flags & HDD_INSTALL_EXISTING) &&
+            pathJoin(path, sizeof(path), in->stage, "INSTALLER.LOG") == 0) genRemove(path);
         if (pathJoin(path, sizeof(path), in->stage, "owner.bin") == 0) genRemove(path);
         snprintf(path, sizeof(path), "%s", in->stage); genRmdir(path);
         in->stage[0] = 0; in->owned = in->ready = 0;
@@ -1108,7 +1146,7 @@ static int makeParents(char *path)
 }
 static int writeNew(HddInstall *in, const char *path, const void *data, unsigned size)
 {
-    int fd, ret, replace = in->owned && (in->recovery_attempts || in->resumed);
+    int fd, ret, replace = installMayReplace(in);
     unsigned done = 0;
     hddInstallLog("WRITE %s (%u bytes)", path, size);
     fd = hddInstallOutputOpen(path, replace);
@@ -1150,10 +1188,10 @@ static int copyFile(HddInstall *in, const char *name, uint32_t size, const char 
     return hddInstallOutputFinish(destination, replace, ret);
 }
 static int copyAsset(HddInstall *in, unsigned asset, const char *destination)
-{ return copyFile(in, hddInstallAssetName(asset), in->sizes[asset], destination, in->owned && (in->recovery_attempts || in->resumed)); }
+{ return copyFile(in, hddInstallAssetName(asset), in->sizes[asset], destination, installMayReplace(in)); }
 int hddInstallPfsPartition(HddInstall *in, unsigned mb, const char *name)
 {
-    if (in->owned && (in->recovery_attempts || in->resumed)) {
+    if (installMayReplace(in)) {
         char path[96]; iox_stat_t st;
         snprintf(path, sizeof(path), "hdd0:%s", name);
         int ret = fileXioGetStat(path, &st);
@@ -1161,6 +1199,7 @@ int hddInstallPfsPartition(HddInstall *in, unsigned mb, const char *name)
             const int zone = 8192;
             if (st.mode != 0x100 || !hddInstallPfsSizeMatches(mb, st.size) || st.attr || st.private_0 ||
                 in->apa_sectors < st.size || st.private_5 < 2048 || st.private_5 > in->apa_sectors - st.size) return -EINVAL;
+            if (in->flags & HDD_INSTALL_EXISTING) return mb;
             /* Apply has not completed. This new install owns this volume,
              * and an earlier timeout may have interrupted its PFS format. */
             hddInstallLog("RECOVERY reinitializing owned PFS %s (%u MiB)", name, (unsigned)(st.size / 2048));
@@ -1168,6 +1207,7 @@ int hddInstallPfsPartition(HddInstall *in, unsigned mb, const char *name)
             return ret < 0 ? ret : (int)mb;
         }
         if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
+        if (ret != -ENOENT) return ret;
     }
     return hddMakeFilesystem(mb, (char *)name, FS_GROUP_APPLICATION);
 }
@@ -1216,7 +1256,7 @@ static int installApps(HddInstall *in)
                 ret = n < 0 || n >= (int)sizeof(elf) ? -ENAMETOOLONG :
                       InjectHddAppLauncher(app_partitions[index], elf, app_names[index], icon->data, icon->size);
             }
-            if (ret >= 0 && (in->flags & HDD_INSTALL_PSBBN)) {
+            if (ret >= 0 && (in->flags & HDD_INSTALL_JAIL_SOFTWARE)) {
                 char partition[64], info[1024];
                 int n, closed;
                 snprintf(partition, sizeof(partition), "hdd0:%s", app_partitions[index]);
@@ -1246,7 +1286,8 @@ static int installEmberBios(HddInstall *in)
 {
     const uint32_t bios_size = 512u * 1024;
     ZipContext ctx = {.output = -1};
-    int ret = zipOpen(&ctx, in, 1);
+    unsigned asset = in->flags & HDD_INSTALL_JAIL_HOSD ? HI_EMBER_DEPS : HI_EXTRAS;
+    int ret = zipOpen(&ctx, in, asset, 1);
     if (ret < 0) { hddInstallLog("Ember dependency ZIP open failed: %d", ret); return ret; }
 
     ctx.output = hddInstallOutputOpen(EMBER_BIOS_PATH, 1);
@@ -1274,7 +1315,7 @@ static int installLaunchers(HddInstall *in)
     char target[MAX_PATH], name[192];
     int ret;
     uint64_t total = 0, copied = 0;
-    if (!(in->flags & HDD_INSTALL_PSBBN)) return 0;
+    if (!(in->flags & HDD_INSTALL_JAIL_SOFTWARE)) return 0;
     if (!in->jail || !in->launcher_count || !in->launcher_files) return -EINVAL;
     for (unsigned i = 0; i < in->launcher_count; i++)
         if (!launcherLicense(in->launcher_files[i].path) && strncmp(in->launcher_files[i].path, "icons/", 6)) total += in->launcher_files[i].size;
@@ -1351,14 +1392,14 @@ static int installLauncherPartition(HddInstall *in, const char *partition, const
         "effective_date = 0\nexpire_date = 0\nviolence_flag = 0\ncontent_type = 255\ncontent_subtype = 0\n", title, id);
     if (ret >= 0) ret = writeNew(in, "pfs3:/res/info.sys", info, n);
     if (ret >= 0) ret = launcherStageName(in->launcher_files[art].path, name);
-    if (ret >= 0) ret = copyFile(in, name, in->launcher_files[art].size, "pfs3:/res/jkt_001.png", in->owned && (in->recovery_attempts || in->resumed));
+    if (ret >= 0) ret = copyFile(in, name, in->launcher_files[art].size, "pfs3:/res/jkt_001.png", installMayReplace(in));
     { int closed = fileXioUmount("pfs3:"); if (ret >= 0) ret = closed; }
     return ret;
 }
 
 static int installGamePartition(HddInstall *in)
 {
-    if (!(in->flags & HDD_INSTALL_PSBBN)) return 0;
+    if (!(in->flags & HDD_INSTALL_JAIL_SOFTWARE)) return 0;
     int riptopl = in->game_launcher >= HDD_GAME_RIPTOPL;
     const char *title = riptopl ? HDD_INSTALL_RIPTOPL_TITLE : hddInstallGameName(in->game_launcher);
     const char *id = riptopl ? "APP_RIPTOPL" : in->game_launcher == HDD_GAME_NEUTRINO ? "APP_NHDDL" : "APP_OPL";
@@ -1390,7 +1431,8 @@ int hddInstallWriteConfigs(HddInstall *in)
         if (ret < 0) return ret;
     }
     if (in->flags & HDD_INSTALL_PS2LINUX) {
-        int ret = copyAsset(in, HI_KERNEL_NTSC, "pfs0:/p2lboot/ps2-linux-ntsc");
+        int ret = makeDirectory("pfs0:/p2lboot", 0);
+        if (ret >= 0) ret = copyAsset(in, HI_KERNEL_NTSC, "pfs0:/p2lboot/ps2-linux-ntsc");
         if (ret < 0) return ret;
         ret = copyAsset(in, HI_KERNEL_VGA, "pfs0:/p2lboot/ps2-linux-vga");
         if (ret < 0) return ret;
@@ -1405,15 +1447,19 @@ int hddInstallApply(HddInstall *in)
     static const char *const partitions[] = {"hdd0:__system", "hdd0:__sysconf"};
     static const char *const pfs[] = {"pfs0:", "pfs1:"};
     hddInstallPhase(HDD_INSTALL_PHASE_INSTALL);
-    if (!in->ready || !in->flags || (in->jail ? (in->flags & ~HDD_INSTALL_PS2LINUX) != (HDD_INSTALL_HOSD | HDD_INSTALL_APPS | HDD_INSTALL_PSBBN) :
-        !!(in->flags & ~(HDD_INSTALL_HOSD | HDD_INSTALL_APPS)))) goto failed;
+    if (!in->ready || !hddInstallSoftwareValid(in) ||
+        (in->jail && !(in->flags & HDD_INSTALL_JAIL_SOFTWARE))) goto failed;
+    if (in->flags & HDD_INSTALL_EXISTING) {
+        ret = hddInstallValidateExistingPartitions(in);
+        if (ret < 0) goto failed;
+    }
     ret = hddInstallMountStage(in);
     if (ret < 0) goto failed;
     stage_mounted = 1;
     ret = hddInstallFindStage(in);
     if (ret < 0) {
         hddInstallUnmountStage(in);
-        snprintf(in->error, sizeof(in->error), "The temporary installer folder is missing or has a different owner. The HDD is formatted; software installation has not started.");
+        snprintf(in->error, sizeof(in->error), "The temporary installer folder is missing or has a different owner. Software installation has not started.");
         return ret;
     }
     /* Size/format checks do not scan complete files or calculate hashes. */
@@ -1424,14 +1470,15 @@ int hddInstallApply(HddInstall *in)
     }
     if (ret >= 0) ret = checkLaunchers(in);
     if (ret < 0) goto failed;
-    if (in->flags & HDD_INSTALL_PSBBN) {
+    if (in->flags & HDD_INSTALL_JAIL_SOFTWARE) {
         /* Partition setup uses __common for Your Saves. With ATA staging,
          * mount it just for this step. PFS staging already holds the mount. */
         if (in->stage_on_ata) {
             ret = fileXioMount("pfs2:", "hdd0:__common", FIO_MT_RDWR);
             if (ret < 0) goto failed;
         }
-        ret = hddInstallPsbbnPartitions(in);
+        ret = in->flags & HDD_INSTALL_EXISTING ? hddInstallEnsureDirectory("pfs2:/Your Saves") :
+              hddInstallPsbbnPartitions(in);
         if (in->stage_on_ata && !hddInstallRecoveryFault()) {
             int closed = fileXioUmount("pfs2:");
             if (ret >= 0) ret = closed;
@@ -1474,18 +1521,18 @@ failed:
         if (ret >= 0) ret = closed;
     }
     if (ret < 0 && ret != -ECANCELED)
-        snprintf(in->error, sizeof(in->error), "Software installation failed (error %d). The HDD is formatted, but installation is incomplete.", ret);
+        snprintf(in->error, sizeof(in->error), "Software installation is incomplete (error %d).", ret);
     if (ret >= 0) hddInstallOverall(100, 1000);
     return ret;
 }
 
-#define PSBBN_VERSION_PATH "pfs0:/p2lboot/launchstation-version.txt"
+#define PSBBN_VERSION_PATH "pfs0:/p2lboot/r3launchelf-version.txt"
 #define HOSD_VERSION_PATH "pfs0:/osdmenu/version.txt"
 #define MBR_VERSION_PATH "pfs0:/osdmenu/mbr-version.txt"
 #define UPDATE_OWNER HDD_INSTALL_UPDATE_STAGE "/OWNER.TXT"
 #define UPDATE_INDEX HDD_INSTALL_UPDATE_STAGE "/EXT2.IDX"
 #define HOSD_ELF_PATH "pfs0:/osdmenu/hosdmenu.elf"
-static const char updateOwner[] = "Launchstation PSBBN DP Update v1\n";
+static const char updateOwner[] = "R3LaunchELF PSBBN DP Update v1\n";
 
 static int readSmallFile(const char *path, char *text, unsigned capacity)
 {
@@ -1584,7 +1631,7 @@ static int markerWrite(const char *path, const char *contents)
 
 typedef struct {
     char magic[8];
-    uint32_t serial, apa_sectors, assets, sizes[HDD_INSTALL_ASSETS];
+    uint32_t serial, apa_sectors, assets, sizes[HI_EMBER_DEPS]; /* Keep the LSRBLD1 record size. */
     char language[4], enter;
     char archives[2][128], channels[128];
 } UpdateRebuild;
@@ -1636,7 +1683,7 @@ static int readRebuild(HddInstall *in)
         if (ret < 0) return ret;
         if (!FIO_S_ISREG(st.mode) || st.hisize || !st.size || st.size != record.sizes[i]) return -EINVAL;
     }
-    memcpy(in->sizes, record.sizes, sizeof(in->sizes));
+    memcpy(in->sizes, record.sizes, sizeof(record.sizes));
     memcpy(in->language.code, record.language, sizeof(in->language.code));
     memcpy(in->archives, record.archives, sizeof(in->archives));
     memcpy(in->channels, record.channels, sizeof(in->channels));

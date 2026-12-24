@@ -8,6 +8,7 @@ root = Path(__file__).resolve().parents[1]
 actions = (root / "src/main_actions.c").read_text()
 loader = (root / "loader/loader.c").read_text()
 fileops = (root / "src/main_fileops.c").read_text()
+mounts = (root / "src/filer_mount.c").read_text()
 
 
 def function(source, signature):
@@ -35,31 +36,34 @@ code = r'''
 #define FIO_O_RDONLY 1
 #define SCECdDVDV 1
 #define SCECdCDDA 2
-#define TEXTEDITOR_RESULT_LAUNCH_ARGS 1
-#define TEXTEDITOR_RESULT_BROWSE_DIR 2
 #define DPRINTF(...) ((void)0)
 #define LNG(x) #x
-#define LCDVD_FLUSHCACHE() ((void)0)
-#define LCDVD_DISKREADY(x) ((void)(x))
+#define sceCdDiskReady(x) ((void)(x))
 #define MMCE
 #define MX4SIO
 #define EXFAT
+#define DVRP
+#define MOUNT_LIMIT 4
+#define MAX_NAME 256
+#define sceMcFileAttrSubdir 1
+typedef struct {char name[MAX_NAME];struct {int AttrFile;} stats;} FILEINFO;
+static char mountedDVRPParty[MOUNT_LIMIT][MAX_NAME];
+static int latestDVRPMount,console_is_PSX=1,dvr_ready=1;
+static int loadDVRPHddModules(void) {return dvr_ready;}
 
 enum {SETTING_LK_OSDSYS, SETTING_LK_ESR};
 typedef struct {
- char LK_Path[2][MAX_PATH],font_file[1];int LK_Flag[2],reboot_iop_elf_load,cdrom_disable_gameid,app_gameid;
- const char *Misc_OSDSYS,*Misc_PS2Disc,*Misc_FileBrowser,*Misc_PS2Browser,*Misc_PS2PowerOff;
- const char *Misc_HddManager,*Misc_TextEditor,*Misc_Configure,*Misc_ShowFont,*Misc_Debug_Info;
- const char *Misc_Show_Build_Info,*Misc_Exploit_Installer,*Misc_Reboot_IOP;
+ char LK_Path[2][MAX_PATH];int LK_Flag[2],reboot_iop_elf_load,cdrom_disable_gameid,app_gameid;
+ const char *Misc_OSDSYS,*Misc_PS2Disc,*Misc_PS2Browser,*Misc_PS2PowerOff,*Misc_Reboot_IOP;
 } Settings;
 static Settings stored,*setting=&stored;
-static char LaunchElfDir[MAX_PATH]="usb0:/Launchstation/",LastDir[MAX_PATH];
+static char LaunchElfDir[MAX_PATH]="usb0:/R3LaunchELF/";
 static int vmcMounted[2]={1,1},mx4sio_driver_running=1,BootDiscType,cdmode;
 static char SystemCnf_BOOT2[MAX_PATH],SystemCnf_BOOT[MAX_PATH],SystemCnf_VER[16];
 static int ordinary_result,encrypted_result,ordinary_entry,encrypted_entry,header_kind,card_slot;
 static int regular_calls,encrypted_calls,exec_calls,loader_calls,legacy_calls,cleanups,keep_cleanups;
 static int iop_resets,chooser_calls,sidecars,args_pending,args_clears,legacy_available;
-static int prepare_ok=1,last_mode,last_kind;
+static int prepare_ok=1,last_mode,last_kind,screen_calls;
 static char selected[MAX_PATH],loaded[MAX_PATH],partition[MAX_PATH],sidecar[MAX_PATH],legacy_arg[MAX_PATH+3];
 static char call_order[8];static int order_count;
 typedef struct {uintptr_t epc,gp;} t_ExecData;
@@ -99,7 +103,10 @@ static void LaunchArgsClear(void) {args_pending=0;args_clears++;}
 static int LaunchArgsLoadSidecarForExec(const char *path,char *msg,int size) {
  (void)msg;(void)size;sidecars++;snprintf(sidecar,sizeof(sidecar),"%s",path);return 0;
 }
+static char checked[MAX_PATH];
 static int checkELFheader(char *path) {
+ assert(!cleanups && !keep_cleanups);
+ strcpy(checked,path);
  if(!strncmp(path,"mc0:",4) && card_slot==1)return 0;
  return header_kind;
 }
@@ -134,32 +141,21 @@ static int buildLaunchGameID(const char *path,char *out,int size) {(void)path;(v
 #define drawMsg(...) ((void)0)
 #define SifLoadModule(...) -1
 #define SifLoadModuleEncrypted(...) -1
-#define isMiscDashboardPath(path) 0
-#define DashIsActive() 1
-#define DashRun(...) assert(0)
-#define getFilePath(...) assert(0)
-#define executeBrowserSelection(...) assert(0)
+static int DashRunScreenCommand(const char *path) {
+ if(strcmp(path,"TOOLS/HDD Manager"))return 0;
+ assert(!args_pending);screen_calls++;return 1;
+}
 static void ExecOSD(int argc,char **argv) {(void)argc;(void)argv;assert(0);}
 #define setupPowerOff() assert(0)
 #define isPowerOffReady() 0
 #define closeAllAndPoweroff() assert(0)
-#define hddManager() assert(0)
-#define TextEditor(...) 0
-#define getTextEditorReturnPath(...) assert(0)
-#define DashOpenSettings() 0
-#define Load_External_Language() assert(0)
-#define loadFont(...) assert(0)
-#define config(...) assert(0)
-#define ShowFont() assert(0)
-#define ShowDebugInfo(...) assert(0)
-#define isMiscAboutWlePath(path) 0
-#define Show_About_uLE() assert(0)
-#define Show_build_info() assert(0)
-#define ShowExploitInstaller(...) assert(0)
 #define rebootIopAndReloadCoreStack() assert(0)
 #define loadCdModules() ((void)0)
 '''
 for source, signature in (
+    (mounts, "int getDVRPPartyMountIndex("),
+    (mounts, "int mountDVRPParty("),
+    ((root / "src/gui_hdd0_format.c").read_text(), "int getHddDVRPParty("),
     (fileops, "int uLE_related("),
     (actions, "static int isHddLaunchPath("),
     (actions, "static const char *getLaunchArgsSidecarBasePath("),
@@ -170,25 +166,21 @@ for source, signature in (
 code += r'''
 static void reset(void) {
  memset(&stored,0,sizeof(stored));
- stored.Misc_OSDSYS="MISC/OSDSYS";stored.Misc_PS2Disc="MISC/PS2Disc";
- stored.Misc_FileBrowser="MISC/FileBrowser";stored.Misc_PS2Browser="MISC/PS2Browser";
- stored.Misc_PS2PowerOff="MISC/PowerOff";stored.Misc_HddManager="MISC/HddManager";
- stored.Misc_TextEditor="MISC/TextEditor";stored.Misc_Configure="MISC/Configure";
- stored.Misc_ShowFont="MISC/ShowFont";stored.Misc_Debug_Info="MISC/DebugInfo";
- stored.Misc_Show_Build_Info="MISC/BuildInfo";stored.Misc_Exploit_Installer="MISC/Installer";
- stored.Misc_Reboot_IOP="MISC/Reboot";
+ stored.Misc_OSDSYS="TOOLS/OSDSYS";stored.Misc_PS2Disc="TOOLS/PS2Disc";
+ stored.Misc_PS2Browser="TOOLS/PS2Browser";stored.Misc_PS2PowerOff="TOOLS/PowerOff";
+ stored.Misc_Reboot_IOP="TOOLS/Reboot";
  regular_calls=encrypted_calls=exec_calls=loader_calls=legacy_calls=cleanups=keep_cleanups=0;
- iop_resets=chooser_calls=sidecars=args_pending=args_clears=0;order_count=0;call_order[0]=0;
+ iop_resets=chooser_calls=sidecars=args_pending=args_clears=screen_calls=0;order_count=0;call_order[0]=0;
  ordinary_result=encrypted_result=0;ordinary_entry=encrypted_entry=0x100000;
  header_kind=1;card_slot=0;prepare_ok=legacy_available=1;last_mode=last_kind=-1;
- selected[0]=loaded[0]=partition[0]=sidecar[0]=legacy_arg[0]=0;
+ dvr_ready=1;checked[0]=selected[0]=loaded[0]=partition[0]=sidecar[0]=legacy_arg[0]=0;
 }
 static void run(const char *path,int override,int saved,int forced,char *message) {
- char input[MAX_PATH];snprintf(input,sizeof(input),"%s",override?"MISC/OSDSYS":path);
+ char input[MAX_PATH];snprintf(input,sizeof(input),"%s",override?"TOOLS/OSDSYS":path);
  if(override){strcpy(stored.LK_Path[SETTING_LK_OSDSYS],path);stored.LK_Flag[SETTING_LK_OSDSYS]=1;}
  stored.reboot_iop_elf_load=saved;message[0]=0;
  MainExecuteContext ctx={.main_msg=message,.default_osdsys_path="mc:/BEEXEC-SYSTEM/osdmain.elf",.elf_iop_mode=forced};
- ExecuteMainAction(input,&ctx);assert(!strcmp(input,override?"MISC/OSDSYS":path));
+ ExecuteMainAction(input,&ctx);assert(!strcmp(input,override?"TOOLS/OSDSYS":path));
 }
 int main(void) {
  char message[MAX_PATH];
@@ -216,6 +208,27 @@ int main(void) {
    }
   }
  }
+ // DVRFILE owns the fixed volumes. Validate the exact loader path before pad shutdown.
+ const char *dvr="dvr_hdd0:/__xdata/APP_R3LAUNCHELF/R3LAUNCHELF.ELF";
+ for(int reboot=0;reboot<2;reboot++) {
+  reset();run(dvr,0,reboot,0,message);
+  assert(exec_calls==1 && !strcmp(checked,"dvr_pfs1:/APP_R3LAUNCHELF/R3LAUNCHELF.ELF"));
+  assert(!strcmp(loaded,checked) && !strcmp(selected,dvr) && !strcmp(sidecar,dvr));
+  reset();run("dvr_hdd0:/__xcontents/APP.ELF",0,reboot,0,message);
+  assert(exec_calls==1 && !strcmp(checked,"dvr_pfs0:/APP.ELF") && !strcmp(loaded,checked));
+  reset();dvr_ready=0;args_pending=1;run(dvr,0,reboot,0,message);
+  assert(!checked[0] && !loader_calls && !cleanups && !keep_cleanups && !args_pending && strstr(message,dvr));
+  reset();run("dvr_hdd0:/unknown/APP.ELF",0,reboot,0,message);
+  assert(!checked[0] && !loader_calls && !cleanups && !keep_cleanups && strstr(message,"unknown"));
+  reset();header_kind=-1;run(dvr,0,reboot,0,message);
+  assert(!loader_calls && !cleanups && !keep_cleanups && strstr(message,"R3LAUNCHELF.ELF"));
+ }
+ // Even a maximum-length DVR path must leave room for the translated error.
+ char deep[MAX_PATH]="dvr_hdd0:/__xdata/";
+ for(size_t i=strlen(deep);i<sizeof(deep)-9;i++)deep[i]=(i%100)?'a':'/';
+ strcpy(deep+sizeof(deep)-9,"/APP.ELF");
+ reset();header_kind=-1;run(deep,0,0,0,message);
+ assert(!cleanups && !keep_cleanups && strstr(message,"This_file_isnt_an_ELF") && strlen(message)<MAX_PATH);
  // No entry point counts as a failed ordinary load and triggers the encrypted fallback.
  reset();ordinary_entry=0;run("usb0:/APP.ELF",1,0,0,message);
  assert(regular_calls==1 && encrypted_calls==1 && exec_calls==1);
@@ -228,14 +241,17 @@ int main(void) {
  reset();prepare_ok=0;run("usb0:/APP.ELF",1,0,0,message);assert(!loader_calls && !cleanups && !keep_cleanups);
  // Resolve uLE-relative overrides and preserve pending launch arguments.
  reset();args_pending=1;run("uLE:/APP.ELF",1,0,0,message);
- assert(exec_calls==1 && !strcmp(selected,"usb0:/Launchstation/APP.ELF") && !args_clears && !sidecars);
- // A manually edited config cannot redirect OSDSYS back into a MISC command.
- reset();run("MISC/OSDSYS",1,0,0,message);assert(!legacy_calls && !loader_calls && strstr(message,"executable file"));
+ assert(exec_calls==1 && !strcmp(selected,"usb0:/R3LaunchELF/APP.ELF") && !args_clears && !sidecars);
+ // A manually edited config cannot redirect OSDSYS back into a TOOLS command.
+ reset();run("TOOLS/OSDSYS",1,0,0,message);assert(!legacy_calls && !loader_calls && strstr(message,"executable file"));
+ // Screen commands clear pending launch args and return through the dashboard.
+ reset();args_pending=1;run("TOOLS/HDD Manager",0,0,0,message);
+ assert(screen_calls==1 && args_clears==1 && !loader_calls && !message[0]);
  // Unset/disabled overrides retain the default system-update route.
  for(int disabled=0;disabled<2;disabled++) {
   reset();strcpy(stored.LK_Path[0],"usb0:/Unused.ELF");stored.LK_Flag[0]=0;
   if(!disabled)stored.LK_Path[0][0]=0;
-  run("MISC/OSDSYS",0,0,0,message);
+  run("TOOLS/OSDSYS",0,0,0,message);
   assert(legacy_calls==1 && !loader_calls && cleanups==1);
   assert(!strcmp(legacy_arg,"-x mc:/BEEXEC-SYSTEM/osdmain.elf"));
  }

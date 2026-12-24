@@ -1,6 +1,6 @@
 #ifndef FILER_MENU_H
 #define FILER_MENU_H
-/* Stable action identifiers shared by both browser presentations. */
+/* File Browser action identifiers. */
 enum {
 	COPY,
 	CUT,
@@ -21,9 +21,6 @@ enum {
 	EXPORT_PS1,
 	NUM_MENU
 };
-enum { FILER_MENU_CLASSIC, FILER_MENU_NATIVE };
-/* Disabled legacy actions normally stay visible. Native menus omit actions
- * unavailable for this selection, while retaining core disabled operations. */
-int filerMenuVisible(int command, const char enable[NUM_MENU], int presentation);
-int filerMenuRowCount(const char enable[NUM_MENU], int presentation);
+/* Omit unavailable optional actions and show core disabled operations. */
+int filerMenuVisible(int command, const char enable[NUM_MENU]);
 #endif

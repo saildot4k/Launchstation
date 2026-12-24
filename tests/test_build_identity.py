@@ -23,7 +23,7 @@ assert compiler, "Host C compiler required"
 header = (root / "include/launchelf.h").read_text()
 identity_include = header[header.index("#if defined(__has_include)"):header.index("//#define SIO_DEBUG")]
 
-with tempfile.TemporaryDirectory(prefix="launchstation-build-identity-") as temp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-build-identity-") as temp:
     temp = Path(temp)
     repo = temp / "checkout"
     repo.mkdir()
@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix="launchstation-build-identity-") as temp
 
 workflow = (root / ".github/workflows/compile.yml").read_text()
 generate = workflow.index("python3 scripts/gen_githash.py --require-git")
-standard = workflow.index("      - name: Build Launchstation with ps2build")
+standard = workflow.index("      - name: Build R3LaunchELF with ps2build")
 ds34 = workflow.index("      - name: Build optional DS34 controller variant")
 verify = workflow.index('python3 scripts/check_build_identity.py --revision "${GITHUB_SHA}"')
 package = workflow.index("python3 scripts/package_apps.py")

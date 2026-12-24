@@ -25,7 +25,7 @@ assert "LastDir" in home
 assert '"Applications"' in home and '"Last folder"' in home
 assert "dashAppsScreen.input(in)" in home
 assert "dashAppsScreen.draw()" in home
-assert "dashRunMisc((const char *)setting + t->misc_offset);" in (root/"src/dash_tools.c").read_text()
+assert "dashRunConfiguredCommand((const char *)setting + t->misc_offset);" in (root/"src/dash_tools.c").read_text()
 assert "files_mode" not in hdr and "Dash_FilesMode" not in store
 assert "&dashDevicesScreen" not in main
 assert "const DashScreen dashFilesScreen" in (root/"src/dash_browser.c").read_text()

@@ -3,7 +3,7 @@ Source: https://github.com/Templarian/MaterialDesign-SVG/blob/master/svg/rocket-
 Icon page: https://pictogrammers.com/library/mdi/icon/rocket-launch/
 
 Local adaptation: the SVG's cubic curves are flattened into polygon contours
-for Launchstation's theme-tinted, signed-distance icon atlas in src/dash_icons.c.
+for R3LaunchELF's theme-tinted, signed-distance icon atlas in src/dash_icons.c.
 The original SVG is retained in res/icons/rocket-launch.svg.
 
 Upstream collection notice:

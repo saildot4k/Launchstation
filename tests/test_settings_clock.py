@@ -440,7 +440,7 @@ int main(void) {
 
 compiler = shutil.which("cc") or shutil.which("gcc")
 assert compiler, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-settings-clock-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-settings-clock-") as tmp:
     src, binary = Path(tmp) / "clock.c", Path(tmp) / "clock"
     src.write_text(code)
     for name in ("dash_internal.h", "main_title.h", "init.h", "dash_settings_clock.h"):

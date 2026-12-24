@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Safely synchronize Launchstation's *standalone* GitHub Wiki.
+"""Safely synchronize R3LaunchELF's *standalone* GitHub Wiki.
 
 This script runs against a freshly cloned .wiki.git repository, preserving all
 unmanaged pages and wiki history. It never deletes files or forces pushes.
@@ -16,7 +16,7 @@ import sys
 from urllib.parse import urlsplit
 
 MANAGED = re.compile(
-    r"\A<!-- LAUNCHSTATION-WIKI-SYNC source=([^\s]+) sha256=([a-f0-9]{64}) -->\n\n"
+    r"\A<!-- R3LAUNCHELF-WIKI-SYNC source=([^\s]+) sha256=([a-f0-9]{64}) -->\n\n"
 )
 MARKDOWN_LINK = re.compile(r"(?<!!)(\[[^\]]+\]\()([^\)\s]+)(\))")
 HTML_LINK = re.compile(r'(\bhref=")([^"]+)(")')
@@ -113,7 +113,7 @@ def source_pages(repo: str, commit: str) -> dict[str, tuple[str, str]]:
     add_plan(plans, "Third-Party-Credits.md", content, credits.as_posix())
 
     sidebar = [
-        "# LAUNCHSTATION",
+        "# R3LaunchELF",
         "",
         "- [Wiki Home](Home)",
         "- [Current Features](Current-Features)",
@@ -134,8 +134,8 @@ def source_pages(repo: str, commit: str) -> dict[str, tuple[str, str]]:
     add_plan(plans, "_Sidebar.md", "\n".join(sidebar), "docs-site/manifest.json")
 
     footer = (
-        "[LAUNCHSTATION repository](https://github.com/" + repo + ") · "
-        "[Live documentation](https://nathanneurotic.github.io/Launchstation/) · "
+        "[R3LaunchELF repository](https://github.com/" + repo + ") · "
+        "[Live documentation](https://saildot4k.github.io/R3LaunchELF/) · "
         "[Release downloads](https://github.com/" + repo + "/releases/tag/latest)\n\n"
         "Maintained from [documentation sources](https://github.com/" + repo
         + "/tree/" + commit + "/docs/wiki). Do not edit generated pages directly; "
@@ -151,7 +151,7 @@ def apply_plan(wiki: Path, plans: dict[str, tuple[str, str]]):
     pending = {}
     archives = {}
     for name, (body, source) in plans.items():
-        header = f"<!-- LAUNCHSTATION-WIKI-SYNC source={source} sha256={sha256(body)} -->\n\n"
+        header = f"<!-- R3LAUNCHELF-WIKI-SYNC source={source} sha256={sha256(body)} -->\n\n"
         desired = header + body
         destination = wiki / name
         if destination.exists():

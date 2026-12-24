@@ -12,6 +12,17 @@
 #define FILEOP_TRACE 0
 #endif
 
+#ifdef XFROM
+const char *filerXfromRelativePath(const char *path)
+{
+	const char *relative = strchr(path, ':');
+	if (relative == NULL)
+		return path;
+	relative++;
+	return *relative == '/' ? relative + 1 : relative;
+}
+#endif
+
 static void ensurePathMemoryCardAccessible(const char *path)
 {
 	if (path != NULL && !strncmp(path, "mc1:", 4))

@@ -1,4 +1,4 @@
-# Launchstation source map
+# R3LaunchELF source map
 
 Current ownership map, updated November 19, 2026. This describes the existing tree; proposed extractions are in the [refactoring and ELF-size plan](plans/2026-10-25-refactor-and-elf-size.md). The DS34 variant substitutes `pad_ds34.c` for the standard target's `pad.c`.
 
@@ -20,7 +20,7 @@ Current ownership map, updated November 19, 2026. This describes the existing tr
 
 ## Boundaries to preserve
 
-- Use [saildot4k/wLaunchELF_R3Z 4.80](https://github.com/saildot4k/wLaunchELF_R3Z/tree/4.80) as the compatibility baseline for copying, moving, pasting, PSU creation/restoration and VMC browsing/transfers. Exact reuse of its working code is authorized where appropriate. Preserve native device contracts and the UDPFS final-byte fix; compare changes with that baseline before adding filesystem assumptions. See the [device-transfer audit](plans/2026-10-26-device-transfer-audit.md) for Launchstation-specific integration fixes and test limits.
+- Use [saildot4k/wLaunchELF_R3Z 4.80](https://github.com/saildot4k/wLaunchELF_R3Z/tree/4.80) as the compatibility baseline for copying, moving, pasting, PSU creation/restoration and VMC browsing/transfers. Exact reuse of its working code is authorized where appropriate. Preserve native device contracts and the UDPFS final-byte fix; compare changes with that baseline before adding filesystem assumptions. See the [device-transfer audit](plans/2026-10-26-device-transfer-audit.md) for R3LaunchELF-specific integration fixes and test limits.
 - UI thread owns drawing, input and application state. IO jobs execute serially; completion callbacks apply results on the UI thread. Read `dash_worker.c` before adding background work.
 - IO worker and UI must respect libmc/fileXio/PAD barriers. A path resolver can load a driver and reboot the IOP; it is not necessarily a pure string helper.
 - IOP reset generation invalidates mounts, clipboard assumptions, device caches and audio state. Worker shutdown/parking and launch handoff order are observable behavior.
@@ -38,7 +38,6 @@ Current ownership map, updated November 19, 2026. This describes the existing tr
 | [main_modules.c](../src/main_modules.c) | Configured CNF path validation and runtime input/display startup. |
 | [main_console_info.c](../src/main_console_info.c) | Console model, boot ROM and DVD version identification/formatting. |
 | [main_title.c](../src/main_title.c) | Clock, date and temperature cache, conversion and title formatting. |
-| [main_info_screens.c](../src/main_info_screens.c) | Classic About, build, diagnostics and font screens. |
 | [main_history.c](../src/main_history.c) | Console OSD launch history persistence. |
 | [main_fileops.c](../src/main_fileops.c) | Related-file lookup, existence checks and supported/editor file classification. |
 | [timer.c](../src/timer.c) | Millisecond timer wrapper used across the application. |
@@ -75,38 +74,30 @@ and the HOST ioctl.
 | Existing file | Responsibility |
 | --- | --- |
 | [init.c](../src/init.c) | IOP reset generation, module loading, transfer-buffer tuning, device stack transitions, network/input bring-up, power-off and Ember USB rebuild. Highest-risk lifecycle owner. |
-| [filer.c](../src/filer.c) | Filesystem path translation, directory readers, partitions, USB/root device enumeration and shared browser/clipboard/transfer state. |
+| [filer.c](../src/filer.c) | Filesystem path translation, directory readers, partitions, USB discovery and shared browser/clipboard/transfer state. |
 | [filer_device.c](../src/filer_device.c) | Ensure source/destination device stacks and reject incompatible transfer combinations. |
 | [filer_mount.c](../src/filer_mount.c) | HDD/DVR partition mounts, VMC relationships and clipboard-aware unmounting. |
 | [filer_fileops.c](../src/filer_fileops.c) | Device-aware `gen*` open/read/write/seek/stat/directory/delete wrappers, BDM FatFs stat-result normalization, shared sibling rename implementation and filename limits. |
-| [filer_browser.c](../src/filer_browser.c) | Classic browser loop/menu plus clipboard/paste entry points, VMC actions, free-space queries and launch-folder helper. |
+| [filer_browser.c](../src/filer_browser.c) | Browser device labels and paths, clipboard transfer, VMC actions, free-space queries and launch-folder helper. |
 | [filer_actions.c](../src/filer_actions.c) | Delete/rename/mkdir, native case-only rename validation/dispatch, exploit-folder protection, title.cfg creation and timestamp editing/organization. |
 | [filer_copy.c](../src/filer_copy.c) | Recursive transfer engine, batch file counting (including PSU payloads), R3Z direct overwrites, metadata restoration, diagnostics and save-title reads. |
-| [gui_sort.c](../src/gui_sort.c) | FILEINFO comparison and browser sort ordering. |
+| [gui_sort.c](../src/gui_sort.c) | System partition ordering for APA browsers. |
 | [gui_hdd0_format.c](../src/gui_hdd0_format.c) | HDD/DVR partition path and selection formatting helpers; not disk formatting implementation. |
 | [gui_texteditor.c](../src/gui_texteditor.c) | Determine whether a selected file can enter the text editor. |
 | [psu_functions.c](../src/psu_functions.c) | PSU archive header, padding, backup and restore primitives. |
-| [hdd.c](../src/hdd.c) | HDD information, partition operations, format/header workflows and classic manager menus. |
+| [hdd.c](../src/hdd.c) | HDD driver status descriptions for the dashboard. |
 | [hdd_header_injector.c](../src/hdd_header_injector.c) | HDD partition header asset lookup, SYSTEM.CNF editing and header injection. |
 | [hdl_rpc.c](../src/hdl_rpc.c) | EE RPC client for HDL game information and rename operations. |
 
-## Classic configuration, dialogs and editor
+## Configuration, dialogs and editor
 
 | Existing file | Responsibility |
 | --- | --- |
-| [config.c](../src/config.c) | LAUNCHSTATION.CNF defaults/parser/serializer, save destinations and classic configuration entry menu. |
-| [config_screen.c](../src/config_screen.c) | Classic screen/display configuration UI. |
-| [config_startup.c](../src/config_startup.c) | Classic startup configuration UI. |
-| [config_network.c](../src/config_network.c) | Classic network UI and IPCONFIG snapshot/write behavior. |
-| [config_advanced.c](../src/config_advanced.c) | Classic advanced configuration UI. |
+| [config.c](../src/config.c) | R3LAUNCHELF.CNF defaults, parsing, serialization and save destinations. |
+| [config_network.c](../src/config_network.c) | IPCONFIG snapshot writes. |
 | [gui.c](../src/gui.c) | Classic yes/no, message and keyboard dialogs, including replacement UI hooks. |
 | [gui_colors.c](../src/gui_colors.c) | Legacy GUI color configuration parsing and serialization. |
 | [lang.c](../src/lang.c) | Built-in/external language selection, key parsing and localized command names. |
-| [editor.c](../src/editor.c) | Classic text editor process, shared editor state and main edit/render loop. |
-| [editor_file.c](../src/editor_file.c) | Editor document lifecycle and file open/save operations. |
-| [editor_input.c](../src/editor_input.c) | Editor physical/virtual keyboard input and text editing commands. |
-| [editor_menu.c](../src/editor_menu.c) | Editor menu and window selection. |
-| [editor_rules.c](../src/editor_rules.c) | Editor cursor, row and selection normalization. |
 
 ## Dashboard shell, models and screens
 
@@ -125,17 +116,16 @@ and the HOST ioctl.
 | [dash_info.c](../src/dash_info.c) | Dashboard text, About/build/system information and font viewer screens. |
 | [dash_hdd.c](../src/dash_hdd.c) | Native HDD manager UI and operation presentation. |
 | [dash_editor.c](../src/dash_editor.c) | Native text editor UI, document interaction and save flow. |
-| [dash_exploit.c](../src/dash_exploit.c) | Bridge between dashboard presentation and the exploit installer. |
+| [dash_exploit.c](../src/dash_exploit.c) | Dashboard presentation and callbacks for the memory card installer. |
 
 ## Graphics, images, typography and theme rendering
 
 | Existing file | Responsibility |
 | --- | --- |
 | [draw_gs.c](../src/draw_gs.c) | Shared GS initialization, video modes, display offsets and screen generation. |
-| [draw.c](../src/draw.c) | Classic screen primitives, messages/frame redraw and GS globals; contains old icon uploader. |
+| [draw.c](../src/draw.c) | Shared screen primitives, messages, frame redraw and GS globals. |
 | [draw_text.c](../src/draw_text.c) | Classic bitmap/SJIS text drawing, external font loading and text conversion. |
 | [font_uLE.c](../src/font_uLE.c) | Built-in bitmap glyph data and mutable FontBuffer; no rendering functions. |
-| [icon.c](../src/icon.c) | Two 1,024-byte legacy icon arrays; 2,055 lines represent only 2,048 payload bytes. |
 | [makeicon.c](../src/makeicon.c) | Generate memory-card folder icons/icon.sys, text rasterization and RLE encoding. |
 | [dash_gfx.c](../src/dash_gfx.c) | Dashboard frame presentation, GS/texture state, clipping/offset/alpha stacks, primitives and sprite batches. |
 | [dash_font.c](../src/dash_font.c) | Dashboard font texture lifecycle, bitmap fallback, proportional face selection, text measurement/layout/drawing. |
@@ -159,15 +149,13 @@ and the HOST ioctl.
 | --- | --- |
 | [pad.c](../src/pad.c) | Standard controller backend plus repeat, keyboard emulation and pad state policy. |
 | [pad_ds34.c](../src/pad_ds34.c) | Optional DS3/DS4 backend and polling thread, with duplicated common input policy. |
-| [virtual_keyboard.c](../src/virtual_keyboard.c) | Shared keyboard layouts, character eligibility and navigation for classic/dashboard editors. |
+| [virtual_keyboard.c](../src/virtual_keyboard.c) | Shared keyboard layouts, character eligibility and navigation for dashboard and filename dialogs. |
 | [dash_ui.c](../src/dash_ui.c) | Input polling, chrome/hints/clock, selection primitives, modals, toasts and loading/progress overlays. |
-| [dash_widgets.c](../src/dash_widgets.c) | Keyboard model/presentation, IP editor, path picker and classic-dialog adapter. |
+| [dash_widgets.c](../src/dash_widgets.c) | Keyboard model, symbol table and presentation, IP editor, path picker and classic-dialog adapter. |
 | [dash_sound.c](../src/dash_sound.c) | audsrv/IOP sound lifecycle, embedded ADP effects and optional BGM.ADP streaming. |
 | [dash_clock_sync.c](../src/dash_clock_sync.c) | Internet/manual clock changes and time service integration. |
 | [dash_ftp.c](../src/dash_ftp.c) | Exclusive FTP screen, live status and controller Stop action. |
 | [ftp_session.c](../src/ftp_session.c) | FTP IOP session startup/restoration and status/shutdown RPC transport. |
-| [remote_control.c](../src/remote_control.c) | Remote command polling and action dispatch integration. |
-| [pc_game_receiver.c](../src/pc_game_receiver.c) | Network game transfer receiver polling and receive workflow. |
 | [https_client.c](../src/https_client.c) | PS2 socket/entropy/time adapter, TLS verification/session, HTTP parsing/redirects, streaming download and optional request-thread status reports. |
 | [self_update.c](../src/self_update.c) | Verified update download, space reservation, digest checks and deletion/replacement without backups. |
 | [update_psu.c](../src/update_psu.c) | Extract ELF and optional sidecars from updater PSU packages. |
@@ -181,16 +169,16 @@ and the HOST ioctl.
 | Header(s) | Current contract |
 | --- | --- |
 | `launchelf.h` | Legacy SDK imports, constants/types, application globals and broad subsystem declarations. |
-| `init.h`, `pccf_control.h`, `cdvd_macro.h` | Runtime device lifecycle; PC CARD control ABI; CD/DVD helpers. `init.h` currently relies on caller-provided SDK types. |
+| `init.h`, `pccf_control.h` | Runtime device lifecycle and PC CARD control ABI. `init.h` currently relies on caller-provided SDK types. |
 | `main_actions.h`, `main_boot.h`, `main_startup.h`, `main_modules.h` | Launch context/dispatch and startup stages; the dashboard owns launch keys/countdowns. |
-| `main_console_info.h`, `main_title.h`, `main_info_screens.h`, `main_gameid.h`, `main_history.h` | Console identity, clock/title, information screens, game IDs and OSD history. |
+| `main_console_info.h`, `main_title.h`, `main_gameid.h`, `main_history.h` | Console identity, clock/title, game IDs and OSD history. |
 | `main_exploit_installer.h`, `kelf_signer.h` | Installer entry point and KELF signing API. |
-| `config_private.h` | Shared classic settings UI, save destinations, serialization and network snapshot helpers. |
+| `config_private.h` | Shared configuration defaults, save destinations, serialization and network snapshot helpers. |
 | `filer_shared.h`, `filer_internal.h` | Browser/transfer enums and shared mutable globals; private mount/network declarations. |
 | `filer_actions.h`, `filer_copy.h` | File mutations, timestamp UI adapter and transfer diagnostics/title helpers. |
 | `psu_types.h`, `psu_functions.h` | On-disk save/archive layouts and archive operations. |
 | `gui_sort.h`, `gui_hdd0_format.h`, `gui_texteditor.h`, `gui_colors.h`, `gui_neutrino.h` | Sorting, partition path formatting, editor eligibility, color schema and Neutrino options. |
-| `draw_private.h`, `editor_private.h` | Shared rendering generation and legacy editor state/functions. |
+| `draw_private.h` | Shared rendering generation. |
 | `dash.h` | Dashboard integration facade used by classic application code. |
 | `dash_internal.h` | Dashboard types/settings/models, renderer, worker, screens, widgets and legacy accessors in one header. |
 | [list_scroll.h](../include/list_scroll.h) | Shared centered viewport calculation for dashboard lists, path pickers and menu popups; clamps at the first/last page. |
@@ -198,7 +186,7 @@ and the HOST ioctl.
 | `hdd_header_injector.h`, `hdl_rpc.h`, `neutrino_gameid.h` | HDD headers, HDL EE/IOP RPC and Neutrino/MMCE game-ID interface. |
 | `lang.h`, `https_client.h`, `self_update.h` | Language keys, HTTPS API and updater/package contract. |
 
-`src/popstarter_internal.h` is private to the POPStarter implementation. `include/snippets/readCD.h` is a retained snippet, outside the top-level header inventory.
+`src/popstarter_internal.h` is private to the POPStarter implementation.
 
 ## Other source trees and build inputs
 
@@ -212,11 +200,10 @@ and the HOST ioctl.
 | `iop/ata_bd/`, `iop/pccf/`, `iop/ps2hdd_osd/` | ATA block driver, PC CARD CompactFlash and HDD/APA driver. |
 | `iop/mmceman/`, `iop/vmcman/`, `iop/usbd-ra/` | Memory-card emulator, virtual memory-card and pinned USB host implementations. |
 | `iop/udpfs_smap/`, `iop/ps2ips_rpc/`, `iop/ps2host/` | Network transport/interface, socket RPC server and host filesystem. |
-| `iop/oldlibs/ps2ftpd/` | On-demand FTP service. [Integration map](../iop/oldlibs/ps2ftpd/LAUNCHSTATION.md) describes device discovery, file operations, connection state and tests. |
+| `iop/oldlibs/ps2ftpd/` | On-demand FTP service. [Integration map](../iop/oldlibs/ps2ftpd/R3LAUNCHELF.md) describes device discovery, file operations, connection state and tests. |
 | `iop/ds34usb/`, `iop/ds34bt/` | Optional controller EE clients and IOP backends. |
 | `iop/AllowDVDV/`, `iop/dev9_poweroff/`, `iop/hdl_info/`, `iop/xparam/` | DVD access, DEV9 shutdown, HDL service and Deckard game parameters. |
 | `iop/__precompiled/`, `packages/` | Embedded prebuilt dependencies and local package fallbacks. Preserve provenance/ABI notices. |
-| `iop/oldlibs/libcdvd/` | Historical Makefile LEGACY CD/DVD support; not the default PS2BUILD path. |
 | `res/`, `exploits/`, `__Headers/`, `Lang/` | Sound/CA assets, installer payloads, HDD header templates and translations. |
 | `igr/`, `research/`, `windows/` | Auxiliary inputs/research/platform material; not top-level EE sources in ps2.yaml. Inspect their own references before cleanup. |
 | [scripts/gen_dash_font.py](../scripts/gen_dash_font.py) | Generate proportional font atlases/metrics, validate ASCII/Latin-1 coverage, and name each family's export and license notice. |

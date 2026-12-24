@@ -35,9 +35,11 @@ int filerTransferBufferSize(const char *in, const char *out, u64 size)
 {
 	int buffSize;
 	buffSize = COPY_BUFFER_FAST_DEFAULT;  //First assume fast-device buffer size
-	if (!strncmp(out, "mc", 2) || !strncmp(out, "mass", 4) || !strncmp(out, "vmc", 3) || isPcCardCfPath(out))
-		buffSize = 131072;  //Use  128KB if writing to USB/CF (Flash RAM writes) or MC (pretty slow).
-	                        //VMC contents should use the same size, as VMCs will often be stored on USB
+	/* Each chunk is read and written as a unit. Check slow destinations
+	 * first so USB and PSX flash writes stay responsive even on slow reads. */
+	if (!strncmp(out, "mc", 2) || !strncmp(out, "vmc", 3) || isPcCardCfPath(out) ||
+	    !strncmp(out, "mass", 4) || !strncmp(out, "usb", 3) || !strncmp(out, "xfrom", 5))
+		buffSize = 128 * 1024;
 #ifdef MX4SIO
 	else if (!strncmp(out, "mx4sio", 6))
 		buffSize = 131072;  //Use 128KB when writing to MX4SIO (FAT over SIO2).
@@ -48,12 +50,13 @@ int filerTransferBufferSize(const char *in, const char *out, u64 size)
 	else if (!strncmp(out, "host", 4))
 		buffSize = 393216;  //Use 384KB if writing to HOST (acceptable)
 #endif
-	else if ((!strncmp(in, "mass", 4)) || (!strncmp(in, "host", 4)) || isPcCardCfPath(in)
+	else if (!strncmp(in, "mass", 4) || !strncmp(in, "usb", 3) || !strncmp(in, "xfrom", 5) ||
+	         !strncmp(in, "host", 4) || isPcCardCfPath(in)
 #ifdef MX4SIO
-	         || (!strncmp(in, "mx4sio", 6))
+	         || !strncmp(in, "mx4sio", 6)
 #endif
 	        )
-		buffSize = 524288;  //Use 512KB reading from USB, CF, or HOST (acceptable)
+		buffSize = 512 * 1024;
 
 	if (size < (u64)buffSize) buffSize = (int)size;
 	return buffSize;
@@ -383,18 +386,6 @@ static int applyMcInfoToVmcPath(const char *path, const sceMcTblGetDir *info)
 }
 
 #ifdef XFROM
-static const char *getXfromRelativePath(const char *path)
-{
-	const char *relative_path = strchr(path, ':');
-
-	if (relative_path == NULL)
-		return path;
-	relative_path++;
-	if (*relative_path == '/')
-		relative_path++;
-	return relative_path;
-}
-
 static int applyMcInfoToXfromPath(const char *path, const sceMcTblGetDir *info)
 {
 	int dummy, ret = 0;
@@ -404,7 +395,7 @@ static int applyMcInfoToXfromPath(const char *path, const sceMcTblGetDir *info)
 
 	xfromGetInfo(0, 0, &dummy, &dummy, &dummy);
 	xfromSync(0, NULL, &dummy);
-	xfromSetFileInfo(0, 0, getXfromRelativePath(path), info, MC_SFI);
+	xfromSetFileInfo(0, 0, filerXfromRelativePath(path), info, MC_SFI);
 	xfromSync(0, NULL, &ret);
 #if FILEOP_TRACE
 	printf("[XFROM_STAT] setinfo path='%s' attr=0x%x reserve1=0x%x reserve2=0x%x size=%u "

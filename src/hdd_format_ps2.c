@@ -8,6 +8,7 @@
 #include <loadfile.h>
 #include <sifrpc.h>
 #include <smem.h>
+#include <usbhdfsd-common.h>
 
 extern u8 hdd_format_irx[];
 extern int size_hdd_format_irx;
@@ -122,6 +123,34 @@ static int call(int command, uint32_t lba, unsigned count, unsigned send, unsign
     return ret;
 }
 
+/* Probe the physical device behind the selected BDM directory. No format
+ * session is started and no mounted volume is detached. */
+int hddBackupExfat(const char *path)
+{
+#ifdef EXFAT
+    char drive[24];
+    const char *colon = strchr(path, ':');
+    if (!colon || colon - path > 19 || hddFormatLoad() < 0) return 0;
+    snprintf(drive, sizeof(drive), "%.*s:/", (int)(colon - path), path);
+    int fd = fileXioDopen(drive);
+    if (fd < 0) return 0;
+    unsigned device = 0;
+    memset(packet.data, 0, 16);
+    int ret = fileXioIoctl2(fd, USBMASS_IOCTL_GET_DRIVERNAME, NULL, 0, packet.data, 15);
+    if (ret >= 0) ret = fileXioIoctl2(fd, USBMASS_IOCTL_GET_DEVICE_NUMBER, NULL, 0, &device, sizeof(device));
+    fileXioDclose(fd);
+    if (ret >= 0 && packet.data[0]) {
+        packet.lba = device;
+        packet.result = 0;
+        return SifCallRpc(&client, HF_EXFAT_PROBE, 0, &packet, 80, &packet, 64, NULL, NULL) >= 0 &&
+               packet.result == 1;
+    }
+#else
+    (void)path;
+#endif
+    return 0;
+}
+
 static int readDisk(void *ctx, uint32_t lba, unsigned count, void *data)
 {
     int ret;
@@ -233,6 +262,25 @@ int hddInstallUpdateDisk(HddFormatPlan *plan)
     *plan = (HddFormatPlan){.kind = HDD_FORMAT_APA_JAIL, .sectors = sectors, .apa_sectors = limit,
                            .recovery_start = recovery, .exfat_start = start, .exfat_sectors = length,
                            .serial = updateRead32(header + 100)};
+    return 0;
+}
+
+int hddInstallExistingDisk(HddFormatPlan *plan)
+{
+    unsigned char header[512] __attribute__((aligned(64)));
+    int capacity = fileXioDevctl("hdd0:", HDIOC_TOTALSECTOR, NULL, 0, NULL, 0);
+    if (capacity >= -4095 && capacity <= 0) return capacity ? capacity : -ENODEV;
+    uint32_t limit, sectors = (uint32_t)capacity;
+    int ret = hddApaLimit(readApa, "hdd0:", sectors, &limit);
+    if (ret < 0) return ret;
+    if (limit != sectors) return hddInstallUpdateDisk(plan);
+    ret = readApa("hdd0:", 0, header);
+    if (ret < 0) return ret;
+    if (memcmp(header + 16, "__mbr", sizeof("__mbr")) || updateRead32(header + 72) != 1 ||
+        updateRead32(header + 76) || updateRead32(header + 68) < 262144) return -EINVAL;
+    /* Use the APA MBR creation time, which survives allocation and boot updates. */
+    *plan = (HddFormatPlan){.kind = HDD_FORMAT_APA, .sectors = sectors, .apa_sectors = limit,
+                           .serial = updateRead32(header + 80) ^ updateRead32(header + 84)};
     return 0;
 }
 
@@ -441,7 +489,8 @@ int hddInstallFinish(const HddFormatPlan *plan, const char *mbr, int *started,
 int hddInstallFinishExisting(const HddFormatPlan *plan, const char *mbr, int *started,
                              HddInstallPopulate populate, void *context)
 {
-    if (!plan || !started || plan->kind != HDD_FORMAT_APA_JAIL) return -EINVAL;
+    if (!plan || !started || (plan->kind != HDD_FORMAT_APA && plan->kind != HDD_FORMAT_APA_JAIL)) return -EINVAL;
+    if (plan->kind == HDD_FORMAT_APA && (plan->apa_sectors != plan->sectors || plan->exfat_start)) return -EINVAL;
     if (!mbr && !populate) { *started = 0; return 0; }
     return finishSoftware(plan, mbr, started, populate, context, 1);
 }

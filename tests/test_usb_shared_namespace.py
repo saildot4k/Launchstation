@@ -1,4 +1,4 @@
-"""Exercise Launchstation's real dashboard USB/shared-BDM path gates in EXFAT builds.
+"""Exercise R3LaunchELF's real dashboard USB/shared-BDM path gates in EXFAT builds.
 
 This is a deterministic host harness, not a console/IOP hardware simulation.
 """
@@ -72,7 +72,7 @@ int main(void) {
 compiler = shutil.which("gcc") or shutil.which("clang")
 if not compiler:
     raise SystemExit("Host gcc or clang required")
-with tempfile.TemporaryDirectory(prefix="launchstation-bdm-paths-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-bdm-paths-") as tmp:
     c = Path(tmp) / "identity.c"
     exe = Path(tmp) / "identity"
     c.write_text(program)

@@ -354,14 +354,44 @@ void dashDevicesRefreshMemoryCards(DashDevice *devices, int count)
 	}
 }
 
+static int hideEmptySlots(void)
+{
+	return setting && setting->Hide_MCMMCE && !boot_show_all_devices;
+}
+
+int dashDevicesHiddenSlots(void)
+{
+	int hidden = 0;
+
+	/* Unknown or unresponsive slots must stay available for a manual retry. */
+	if (hideEmptySlots())
+		for (int port = 0; port < 2; port++)
+			if (filerRootMcPresent(port, NULL, NULL) == 0)
+				hidden |= 1 << port;
+	return hidden;
+}
+
+int dashDevicesCardLayoutChanged(int hidden_slots, int modal)
+{
+	if (dashWorkerIoBusy() || dashIopParked())
+		return 0;
+	/* Modal browsers suspend the dashboard's periodic device poll. */
+	if (modal && hideEmptySlots())
+		pollRootMemoryCardDevices();
+	return hidden_slots != dashDevicesHiddenSlots();
+}
+
 int dashDevicesList(DashDevice *out, int max)
 {
 	int n = 0, port, i;
+	int hidden = dashDevicesHiddenSlots();
 	DashDevice *d;
 
 	for (port = 0; port < 2; port++) {
 		char name[32], mount[8], browse[8];
 
+		if (hidden & (1 << port))
+			continue;
 		/* PS2 port 0 is mc0 (physical slot 1); port 1 is mc1 (slot 2).
 		 * Keep the label and actual filesystem mount tied to the same port. */
 		snprintf(name, sizeof(name), "Memory card (Slot %d)", port + 1);
@@ -389,14 +419,16 @@ int dashDevicesList(DashDevice *out, int max)
 		add(out, &n, max, DI_USB, DASH_DEV_PROBE, "USB Mass Storage", "usb:", "usb:/", "Not connected");
 
 #ifdef MMCE
-	addStorage(out, &n, max, DI_MICROSD, "MMCE Slot 1", "mmce0:", "mmce0:/", "SD2PSX / MemCard PRO2", "No MMCE storage found");
-	addStorage(out, &n, max, DI_MICROSD, "MMCE Slot 2", "mmce1:", "mmce1:/", "SD2PSX / MemCard PRO2", "No MMCE storage found");
+	if (!(hidden & 1))
+		addStorage(out, &n, max, DI_MICROSD, "MMCE Slot 1", "mmce0:", "mmce0:/", "SD2PSX / MemCard PRO2", "No MMCE storage found");
+	if (!(hidden & 2))
+		addStorage(out, &n, max, DI_MICROSD, "MMCE Slot 2", "mmce1:", "mmce1:/", "SD2PSX / MemCard PRO2", "No MMCE storage found");
 #endif
 #ifdef MX4SIO
 	addStorage(out, &n, max, DI_MICROSD, "MX4SIO SD Card Slot 2", "mx4sio:", "mx4sio:/", "Ready (slot 2)", "No MX4SIO storage found");
 #endif
 
-	if (filerShowHddUnit(0) && !console_is_PSX) {
+	if (filerShowHddUnit(0)) {
 		addStorage(out, &n, max, DI_HDD, "Internal HDD (APA)", "hdd0:", "hdd0:/", "APA partitions", "No browsable APA storage found");
 	}
 	if (filerShowHddUnit(1) && !console_is_PSX) {
@@ -648,6 +680,27 @@ static int startSync(const char *mount, const char *title)
 	dashLoadingEnd();
 	return ok;
 }
+
+#ifdef UDPFS
+void dashDevicesUdpfsUnavailable(void)
+{
+	recordProbe("udpfs:", 0);
+	dashAppsRebuildView();
+}
+
+/* Resident modules can outlive the server. Probe the live root first, then
+ * use the browser's absent-device retry exactly once, after IO has drained. */
+int dashDevicesEnsureUdpfs(void)
+{
+	if (!dashWorkerAwaitAll("Finishing up"))
+		return -1;
+	if (storageState("udpfs:") != DASH_DEV_ABSENT && probeMount("udpfs:"))
+		return 1;
+	int ok = startSync("udpfs:", "Reconnecting to UDPFS");
+	dashAppsRebuildView();
+	return ok;
+}
+#endif
 
 int dashDevicesStart(const DashDevice *dev, DashProbeDone cb, void *user)
 {

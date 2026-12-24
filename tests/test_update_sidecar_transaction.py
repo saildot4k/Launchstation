@@ -41,7 +41,6 @@ typedef uint64_t u64;
 #define MAX_PATH 256
 #define MAX_NAME 128
 #define UPDATE_MAX_ELF (16*1024*1024)
-#define UPDATE_ASSET_COUNT 8
 #define FIO_S_ISREG(mode) ((mode)==1)
 #define FIO_S_ISDIR(mode) ((mode)==2)
 #define sceMcFileAttrFile 0x10
@@ -50,8 +49,8 @@ typedef uint64_t u64;
 typedef struct { unsigned char bytes[8]; } sceMcStDateTime;
 typedef struct { int mode; } iox_stat_t;
 typedef struct { char name[MAX_NAME];struct { int AttrFile; } stats; } FILEINFO;
-static const char *boot="mc0:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF";
-static const char *parent="mc0:/APP_LAUNCHSTATION/";
+static const char *boot="mc0:/APP_R3LAUNCHELF/R3LAUNCHELF.ELF";
+static const char *parent="mc0:/APP_R3LAUNCHELF/";
 static char files[64][MAX_PATH];
 static int values[64];
 static int capture_result,restore_error,captures,restores,mutations,restored_at;
@@ -147,7 +146,7 @@ static int download_file(const char *url,const char *path,const char *ca,
                          int max_bytes,unsigned char actual[32],
                          char *error,int error_size) {
     (void)ca;(void)error;(void)error_size;
-    assert(!strcmp(url,"https://github.com/saildot4k/Launchstation/releases/download/latest/" SELF_UPDATE_ASSET));
+    assert(!strcmp(url,"https://github.com/saildot4k/R3LaunchELF/releases/download/latest/" SELF_UPDATE_ASSET));
     assert(max_bytes>=4096);downloads++;
     memset(actual,bad_digest?0:0x5a,32);
     put(path);
@@ -160,7 +159,9 @@ int selfUpdateExtractPsuSidecar(const char *pkg,const char *asset,
                                        const char *stage,int size) {
     assert(has(pkg) && size==8192);
     sidecar_calls++;
-    if(legacy==1 || (legacy==2 && strcmp(asset,"WLE-UPDATE-CA.PEM") && strcmp(asset,"BGM.ADP")))return 0;
+    assert(!strstr(asset,".PEM"));
+    if(legacy==1 || (legacy==2 && strcmp(asset,"BGM.ADP")))return 0;
+    if(legacy==3 && strcmp(asset,"list.icn") && strcmp(asset,"APPINFO.PBT"))return 0;
     if(fail_bgm_stage && !strcmp(asset,"BGM.ADP"))return -1;
     assert(!has(stage));put(stage);set_value(stage,2);extraction_progress(asset,128,128);return 128;
 }
@@ -170,7 +171,7 @@ int selfUpdateExtractPsuTitle(const char *pkg,const char *stage,int size,const c
     assert(!has(stage));put(stage);set_value(stage,2);return 128;
 }
 int selfUpdateExtractPsuAppInfo(const char *pkg,const char *stage,int size,const char *leaf,const char *folder) {
-    assert(!strcmp(leaf,strrchr(boot,'/')+1) && !strcmp(folder,"APP_LAUNCHSTATION"));
+    assert(!strcmp(leaf,strrchr(boot,'/')+1) && !strcmp(folder,"APP_R3LAUNCHELF"));
     return selfUpdateExtractPsuSidecar(pkg,"APPINFO.PBT",stage,size);
 }
 static int checkELFheader(const char *stage) { assert(has(stage));return bad_header?-1:0; }
@@ -205,8 +206,8 @@ static int Rename(const char *p,const FILEINFO *file,const char *newname) {
     snprintf(from,sizeof(from),"%s%s",p,old);
     snprintf(to,sizeof(to),"%s%s",p,newname);
     if(fail_bgm_rename && !strcmp(newname,"BGM.ADP"))return -1;
-    if(fail_elf_rename && !strcmp(newname,"LAUNCHSTATION.ELF"))return -1;
-    if(fail_elf_once && !strcmp(newname,"LAUNCHSTATION.ELF")) {
+    if(fail_elf_rename && !strcmp(newname,"R3LAUNCHELF.ELF"))return -1;
+    if(fail_elf_once && !strcmp(newname,"R3LAUNCHELF.ELF")) {
         fail_elf_once=0;return -EIO;
     }
     if(title_backup_fail && !strcmp(old,"title.cfg"))return -EACCES;
@@ -246,6 +247,7 @@ for sig in [
 ]:
     program+=function(sig)
 program+=function("static int reserve_update_space(")
+program+=source[source.index("static const char *const update_assets[]"):source.index("static const char *update_asset_name(")]
 for sig in ("static void updateCopyProgress(", "static const char *update_asset_name(",
             "static int update_is_asset_name(", "static int update_asset_paths(",
             "static int publish_update_file("):
@@ -265,38 +267,45 @@ static void reset(void) {
     bad_digest=fail_elf_rename=fail_elf_once=bad_header=0;
     case_insensitive=listing_alloc_fail=lookup_error=lookup_directory=path_error=0;
     backup_error=backup_applied_error=renames=protected_path=fixes=stats=0;
-    boot="mc0:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF";
-    parent="mc0:/APP_LAUNCHSTATION/";
+    boot="mc0:/APP_R3LAUNCHELF/R3LAUNCHELF.ELF";
+    parent="mc0:/APP_R3LAUNCHELF/";
     put(boot);mutations=0;
 }
 static int install(char *msg) {
     mutations=0;
-    int ret=selfUpdateInstall("settings/legacy-ca.pem","sha256:mock",msg,512);
+    int ret=selfUpdateInstall("","sha256:mock",msg,512);
     assert(captures==1 && !extraction_progress);
     assert(restores==(capture_result>0));
     if(restores)assert(restored_at==mutations);
     return ret;
 }
 int main(void) {
-    const char *title="mc0:/APP_LAUNCHSTATION/title.cfg";
-    const char *tmp="mc0:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF.UPDATE";
-    const char *pkg="mc0:/APP_LAUNCHSTATION/LAUNCHSTATION.ELF.PACKAGE";
-    const char *reserve="mc0:/APP_LAUNCHSTATION/WLE-UPDATE.SPACE";
-    const char *ca="mc0:/APP_LAUNCHSTATION/WLE-UPDATE-CA.PEM";
-    const char *bgm="mc0:/APP_LAUNCHSTATION/BGM.ADP";
+    const char *title="mc0:/APP_R3LAUNCHELF/title.cfg";
+    const char *tmp="mc0:/APP_R3LAUNCHELF/R3LAUNCHELF.ELF.UPDATE";
+    const char *pkg="mc0:/APP_R3LAUNCHELF/R3LAUNCHELF.ELF.PACKAGE";
+    const char *reserve="mc0:/APP_R3LAUNCHELF/WLE-UPDATE.SPACE";
+    const char *ca="mc0:/APP_R3LAUNCHELF/R3LAUNCHELF-CA.PEM";
+    const char *bgm="mc0:/APP_R3LAUNCHELF/BGM.ADP";
     char msg[512];
     reset();put(title);assert(install(msg)==0);
-    assert(value(boot)==2 && value(title)==2 && has(ca) && has(bgm));
+    assert(value(boot)==2 && value(title)==2 && !has(ca) && has(bgm));
     assert(!has(tmp) && !has(pkg) && !has(reserve) && progress_count>=4);
     for(int i=0;i<count;i++)assert(!strstr(files[i],".BAK"));
     reset();put(ca);put(bgm);put(title);assert(install(msg)==0);
-    assert(value(ca)==2 && value(bgm)==2 && sidecar_calls==7 && value(title)==2);
-    assert(install_progress==18 && last_progress==9 && total_progress==9 && copy_progress>=2);
+    assert(value(ca)==1 && value(bgm)==2 && sidecar_calls==6 && value(title)==2);
+    assert(install_progress==16 && last_progress==8 && total_progress==8 && copy_progress>=2);
     const char *extras[]={"icon.sys","list.icn","copy.icn","del.icn","APPINFO.PBT"};
     for(int i=0;i<5;i++) { char path[MAX_PATH];snprintf(path,sizeof(path),"%s%s",parent,extras[i]);assert(value(path)==2); }
     reset();legacy=1;assert(install(msg)==0 && !has(ca) && !has(bgm) && total_progress==2);
     reset();legacy=2;put(ca);put(bgm);assert(install(msg)==0);
-    assert(value(ca)==2 && value(bgm)==2 && total_progress==4);
+    assert(value(ca)==1 && value(bgm)==2 && total_progress==3);
+    /* Four files can be ELF + title + two optional assets in any combination. */
+    reset();legacy=3;put(ca);put(bgm);put("mc0:/APP_R3LAUNCHELF/icon.sys");
+    assert(install(msg)==0 && value(boot)==2 && value(title)==2);
+    assert(total_progress==4 && last_progress==4 && install_progress==8);
+    assert(value(ca)==1 && value(bgm)==1 && value("mc0:/APP_R3LAUNCHELF/icon.sys")==1);
+    assert(value("mc0:/APP_R3LAUNCHELF/list.icn")==2 && value("mc0:/APP_R3LAUNCHELF/APPINFO.PBT")==2);
+    assert(!has("mc0:/APP_R3LAUNCHELF/del.icn"));
     reset();space_known=0;assert(install(msg)==0 && !has(reserve));
     reset();available=8192;assert(install(msg)==0); /* exact contents upper bound */
     reset();available=8191;assert(install(msg)<0 && value(boot)==1);
@@ -305,7 +314,7 @@ int main(void) {
     assert(value(boot)==1 && !has(reserve));
     reset();put(reserve);assert(install(msg)<0 && !downloads && has(reserve));
     for(int kind=0;kind<3;kind++) {
-        reset();put(kind==0?tmp:kind==1?pkg:"mc0:/APP_LAUNCHSTATION/title.cfg.UPDATE");
+        reset();put(kind==0?tmp:kind==1?pkg:"mc0:/APP_R3LAUNCHELF/title.cfg.UPDATE");
         assert(install(msg)<0 && !downloads && value(boot)==1 && !has(reserve));
     }
     for(int i=0;i<UPDATE_ASSET_COUNT;i++) {
@@ -318,17 +327,17 @@ int main(void) {
     reset();bad_header=1;assert(install(msg)<0 && value(boot)==1 && !has(tmp));
     reset();title_stage_fail=1;assert(install(msg)<0 && value(boot)==1 && !has(tmp));
     reset();fail_bgm_stage=1;assert(install(msg)<0 && value(boot)==1 && !has(ca));
-    reset();fail_bgm_rename=1;assert(install(msg)<0 && value(boot)==1 && has(ca));
+    reset();fail_bgm_rename=1;assert(install(msg)<0 && value(boot)==1 && !has(ca));
     reset();delete_boot_fail=1;assert(install(msg)<0 && value(boot)==1 && has(tmp));
     reset();fail_elf_rename=1;assert(install(msg)<0 && !has(boot) && has(tmp));
     assert(strstr(msg,"No backup") && !has(reserve));
     reset();put(title);title_publish_fail=1;assert(install(msg)<0 && value(boot)==2);
-    assert(!has(title) && has("mc0:/APP_LAUNCHSTATION/title.cfg.UPDATE"));
+    assert(!has(title) && has("mc0:/APP_R3LAUNCHELF/title.cfg.UPDATE"));
     reset();elf_applied_fail=1;assert(install(msg)<0 && value(boot)==2 && !has(tmp));
     reset();capture_result=-EIO;mutations=0;
     assert(selfUpdateInstall("ca","sha256:mock",msg,sizeof(msg))<0 && !mutations && !downloads);
     reset();restore_error=-EIO;assert(install(msg)==0 && strstr(msg,"SAS date"));
-    reset();count=0;boot="mc0:/APP_LAUNCHSTATION/BOOT.ELF";put(boot);
+    reset();count=0;boot="mc0:/APP_R3LAUNCHELF/BOOT.ELF";put(boot);
     assert(install(msg)==0 && value(boot)==2 && value(title)==2);
     puts("PASS: all release assets replaced after staging, download/install progress, legacy packages, reserved space, failure retention and SAS dates");
 }
@@ -336,7 +345,7 @@ int main(void) {
 '''
 compiler=shutil.which("gcc") or shutil.which("clang")
 assert compiler,"Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-update-transaction-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-update-transaction-") as tmp:
     path=Path(tmp)/"test.c"
     exe=Path(tmp)/"test"
     path.write_text(program)

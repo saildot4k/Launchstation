@@ -10,7 +10,6 @@ extern int latestDVRPMount;
 
 #if defined(ETH) || defined(UDPFS)
 extern int host_error;
-extern int host_ready;
 extern int host_use_Bsl;
 #endif
 

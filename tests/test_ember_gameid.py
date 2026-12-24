@@ -1,5 +1,5 @@
 """Real CUE/BIN and equivalent VCD fixtures must produce identical RetroGem IDs."""
-# Backported from NathanNeurotic/Launchstation at c184101e38d58dde5c41a43b95e0c8b07af5e10e.
+# Backported from NathanNeurotic upstream at c184101e38d58dde5c41a43b95e0c8b07af5e10e.
 from pathlib import Path
 import shutil
 import struct

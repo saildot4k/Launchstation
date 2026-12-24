@@ -55,9 +55,10 @@ int uLE_related(char *pathout, const char *pathin)
 
 const char *const *textEditorFileExtensions(void)
 {
+	/* Tools displays the File Browser's extensions in this order. */
 	static const char *const extensions[] = {
-		"TXT", "LOG", "CHT", "CFG", "INI", "CNF", "PBT",
-		"JS", "LUA", "XML", "TOML", "YAML", "YML", "ARG", NULL
+		"ARG", "CFG", "CHT", "CNF", "INI", "JS", "LOG",
+		"LUA", "PBT", "TOML", "TXT", "XML", "YAML", "YML", NULL
 	};
 	return extensions;
 }
@@ -68,21 +69,4 @@ int IsTextEditorFileType(const char *path)
 		if (genCmpFileExt(path, *ext))
 			return 1;
 	return 0;
-}
-
-int IsSupportedFileType(char *path)
-{
-	if (strchr(path, ':') != NULL) {
-		if (genCmpFileExt(path, "ELF") || genCmpFileExt(path, "XLF") || genCmpFileExt(path, "KELF"))
-			return (checkELFheader(path) >= 0);
-		if (IsPopstarterVcdPath(path) || genCmpFileExt(path, "CUE") ||
-		    IsEmberGamePath(path) || IsNeutrinoIsoPath(path))
-			return 1;
-		if (IsTextEditorFileType(path))
-			return 1;
-		return 0;
-	}
-
-	//No ':', hence no device name in path, which means it is a special action (e.g. MISC/*).
-	return 1;
 }

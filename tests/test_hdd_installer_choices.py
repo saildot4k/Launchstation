@@ -11,7 +11,7 @@ class Extent(c.Structure):
     _fields_=[('start',c.c_uint32),('sectors',c.c_uint32)]
 class Install(c.Structure):
     _fields_=[('flags',c.c_uint),('jail',c.c_int),('commit',c.c_char*41),('stage',c.c_char*1024),('ca_path',c.c_char*1024),('error',c.c_char*256),
-              ('sizes',c.c_uint32*15),('hashes',(c.c_char*41)*15),('archives',(c.c_char*128)*2),('linux',Extent*10),
+              ('sizes',c.c_uint32*16),('hashes',(c.c_char*41)*15),('archives',(c.c_char*128)*2),('linux',Extent*10),
               ('owner',c.c_ubyte*20),('owned',c.c_uint),('ready',c.c_uint),('ca_data',c.c_void_p),('ca_size',c.c_uint),
               ('music_mb',c.c_uint),('contents_mb',c.c_uint),('linux_home_mb',c.c_uint),('reserved_mb',c.c_uint), ('game_launcher', c.c_uint), ('launcher_files', c.c_void_p), ('launcher_count', c.c_uint), ('language', c.c_char * 52), ('archive_item', c.c_char * 96), ('channels', c.c_char * 128)] + [(name, c.c_uint) for name in ('recovery_attempts','stage_ready','manifest_ready','downloaded_assets','downloaded_launchers','applied','populated','committed','apa_sectors','resumed')]
 def function(source,signature):
@@ -62,6 +62,19 @@ with tempfile.TemporaryDirectory(prefix='hdd-install-choices-') as directory:
     out=c.create_string_buffer(4096)
     assert lib.hddInstallConfig(c.byref(in_),1,out,len(out))>0
     assert b'boot_circle = $PSBBN\n' in out.value and b'pfs0:/p2lboot/ps2-linux-ntsc' in out.value
+    in_.flags=19;in_.game_launcher=3
+    configured_mb=lib.hddInstallRequiredMb(c.byref(in_),2048)
+    in_.flags=7
+    assert configured_mb==lib.hddInstallRequiredMb(c.byref(in_),2048)
+    in_.flags=19
+    assert not lib.hddInstallNeedsAsset(19,6) and not lib.hddInstallNeedsAsset(19,7)
+    assert lib.hddInstallNeedsAsset(27,6) and not lib.hddInstallNeedsAsset(27,7)
+    in_.flags=27
+    assert lib.hddInstallConfig(c.byref(in_),1,out,len(out))>0
+    assert b'boot_auto = $HOSDSYS\n' in out.value and b'boot_circle = hdd0:__system:pfs:/p2lboot/linuxboot.elf\n' in out.value
+    assert b'prefer_bbn = 0\n' in out.value and b'RIPTOPL-RA-UNPAKT.ELF' in out.value
+    assert lib.hddInstallConfig(c.byref(in_),0,out,len(out))>0
+    assert b'BB Navigator' not in out.value and b'Open PS2 Loader: RiptOPL' in out.value
     in_.flags=7;assert lib.hddInstallConfig(c.byref(in_),1,out,len(out))>0 and b'boot_circle = \n' in out.value
     for choice, elf, label in ((0,b'OPNPS2LD.ELF',b'Open PS2 Loader'),(1,b'nhddl.elf',b'Neutrino (NHDDL)')):
         in_.game_launcher=choice
@@ -116,16 +129,19 @@ static int dashModalMenu(const char *title,const char *subtitle,const DashMenuIt
     int software=!strcmp(title,"Software after formatting");
     for(int j=0;j<count;j++)assert(items[j].icon==(j==expected_check?DI_CHECK:-1)&&(!items[j].detail||(software&&j==1))&&!items[j].disabled);
     if(software){
-        assert(count==2&&!strcmp(items[0].label,"No software, format only"));
-        if(items[1].detail)assert(!strcmp(items[1].label,"PSBBN DP, HOSDMenu")&&!strcmp(items[1].detail,"EXPERIMENTAL"));
-        else assert(!strcmp(items[1].label,"Install HOSDMenu and supporting apps"));
+        assert(!strcmp(items[0].label,"No software, format only"));
+        if(items[1].detail){
+            assert(count==3&&!strcmp(items[2].label,"HOSDMenu"));
+            assert(!strcmp(items[1].label,"PSBBN DP, HOSDMenu")&&!strcmp(items[1].detail,"EXPERIMENTAL"));
+        }else assert(count==2&&!strcmp(items[1].label,"Install HOSDMenu and supporting apps"));
     }
-    if(strstr(title,"Default PS2 game core"))assert(!strcmp(title,"Choice 1 of 6: Default PS2 game core")&&messages==1&&!strcmp(items[0].label,"Neutrino (RiptOPL)")&&!strcmp(items[1].label,"OPL (RiptOPL)"));
-    if(strstr(title,"Music partition"))assert(!strcmp(title,"Choice 2 of 6: Music partition size"));
-    if(strstr(title,"Contents partition"))assert(!strcmp(title,"Choice 3 of 6: Contents partition size"));
+    int choices=messages?6:5;
+    if(strstr(title,"Default PS2 game core"))assert(title[12]=='0'+choices&&!strcmp(items[0].label,"Neutrino (RiptOPL)")&&!strcmp(items[1].label,"OPL (RiptOPL)"));
+    if(strstr(title,"Music partition"))assert(title[7]=='2'&&title[12]=='0'+choices);
+    if(strstr(title,"Contents partition"))assert(title[7]=='3'&&title[12]=='0'+choices);
     if(strstr(title,"Standalone PS2 Linux")){
         const char *linux_choices[]={"Do not install PS2 Linux","1 GiB","2 GiB","4 GiB","8 GiB"};
-        assert(!strcmp(title,"Choice 4 of 6: Standalone PS2 Linux")&&subtitle&&strstr(subtitle,"2 GiB system")&&count==5);
+        assert(title[7]=='4'&&title[12]=='0'+choices&&subtitle&&strstr(subtitle,"2 GiB system")&&count==5);
         for(int j=0;j<count;j++)assert(!strcmp(items[j].label,linux_choices[j]));
     }
     else assert(!subtitle);
@@ -137,7 +153,7 @@ static void dashModalMessage(int icon,const char *title,const char *body,const c
     choice_source=(root/'src/dash_ui.c').read_text()
     for signature in ('static int modalChoice(', 'int dashModalChoice(', 'int dashModalSelect('):
         code+=function(choice_source,signature)
-    code+=function(source,'const char *dashHddInstallChoiceTitle(')+function(source,'int dashHddInstallChoose(')+function(source,'static int installSize(')+function(source,'int dashHddInstallConfigure(')
+    code+=function(source,'const char *dashHddInstallChoiceTitle(')+function(source,'int dashHddInstallGameCore(')+function(source,'int dashHddInstallChoose(')+function(source,'static int installSize(')+function(source,'int dashHddInstallConfigure(')
     code+=r'''
 int main(void){HddInstall in={.flags=7,.jail=1};
  const char *options[]={"First","Second"};
@@ -155,11 +171,15 @@ int main(void){HddInstall in={.flags=7,.jail=1};
   assert(dashHddInstallChoose(&in,0)&&in.flags==expected[profile]&&!in.game_launcher&&asked==1);
  }
  asked=messages=0;cancel=0;assert(!dashHddInstallChoose(&in,0)&&asked==1&&!messages);cancel=-1;
- memset(answers,0,sizeof(answers));asked=messages=0;in.flags=7;in.jail=1;in.game_launcher=HDD_GAME_RIPTOPL;
- assert(dashHddInstallConfigure(&in,8192)&&asked==3&&!messages&&in.flags==7&&in.music_mb==1024&&in.contents_mb==1024&&!in.linux_home_mb);
- asked=messages=0;answers[0]=1;answers[1]=2;answers[2]=4;
- assert(dashHddInstallConfigure(&in,8192)&&asked==3&&!messages&&in.flags==15&&in.music_mb==2048&&in.contents_mb==4096&&in.linux_home_mb==8192);
- asked=messages=0;assert(dashHddInstallConfigure(&in,32768)&&asked==3&&in.linux_home_mb==8192);
+ answers[0]=2;answers[1]=0;asked=messages=0;
+ assert(dashHddInstallChoose(&in,1)&&in.flags==19&&in.game_launcher==HDD_GAME_RIPTOPL_NEUTRINO&&asked==2&&!messages);
+ asked=0;answers[0]=1;answers[1]=2;answers[2]=3;
+ assert(dashHddInstallConfigure(&in,8192)&&asked==3&&in.flags==27&&in.music_mb==2048&&in.contents_mb==4096&&in.linux_home_mb==4096);
+ memset(answers,0,sizeof(answers));asked=0;messages=1;in.flags=7;in.jail=1;in.game_launcher=HDD_GAME_RIPTOPL;
+ assert(dashHddInstallConfigure(&in,8192)&&asked==3&&in.flags==7&&in.music_mb==1024&&in.contents_mb==1024&&!in.linux_home_mb);
+ asked=0;answers[0]=1;answers[1]=2;answers[2]=4;
+ assert(dashHddInstallConfigure(&in,8192)&&asked==3&&in.flags==15&&in.music_mb==2048&&in.contents_mb==4096&&in.linux_home_mb==8192);
+ asked=0;assert(dashHddInstallConfigure(&in,32768)&&asked==3&&in.linux_home_mb==8192);
  for(cancel=0;cancel<3;cancel++){asked=0;assert(!dashHddInstallConfigure(&in,8192)&&asked==cancel+1);}
  for(unsigned step=1;step<=HDD_CHOICE_COUNT;step++){char title[100],expected[100];snprintf(expected,sizeof(expected),"Choice %u of 6: Question",step);assert(!strcmp(dashHddInstallChoiceTitle(&in,step,"Question",title,sizeof(title)),expected));}
  puts("PASS: installer choice defaults/cancellation, single-extent sizes, APA allocation/reserve bounds, optional Linux metadata/assets and Circle boot config");}

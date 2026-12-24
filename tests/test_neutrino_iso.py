@@ -4,7 +4,7 @@ from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 launcher = (root / "src/neutrino_iso.c").read_text(encoding="utf-8")
 main_actions = (root / "src/main_actions.c").read_text(encoding="utf-8")
-main_fileops = (root / "src/main_fileops.c").read_text(encoding="utf-8")
+dash_main = (root / "src/dash_main.c").read_text(encoding="utf-8")
 dash_browser = (root / "src/dash_browser.c").read_text(encoding="utf-8")
 dash_settings = component_source('src/dash_settings.c')
 elf = (root / "src/elf.c").read_text(encoding="utf-8")
@@ -56,7 +56,7 @@ assert "cleanup_hdd_launch = !preserve_devices" in elf
 
 assert "IsNeutrinoIsoPath(path)" in main_actions
 assert "LaunchNeutrinoIso(path" in main_actions
-assert "IsNeutrinoIsoPath(path)" in main_fileops
+assert "iso_launch = IsNeutrinoIsoPath(path);" in dash_main
 assert 'genCmpFileExt(path, "ISO")' in dash_browser
 assert "S_NEUTRINO_PATH" in dash_settings
 

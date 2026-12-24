@@ -8,6 +8,8 @@
 
 static struct {
     char lines[HDD_INSTALL_LOG_ROWS][HDD_INSTALL_LOG_COLS];
+    unsigned char danger[HDD_INSTALL_LOG_ROWS];
+    float width, advance[256], right[256];
     unsigned next, saved;
     u64 started, changed, stopped, io_started;
     u64 paused_at, excluded;
@@ -26,7 +28,7 @@ static const char *const phase_names[] = {
 static void lock(void) { if (log_sema >= 0) WaitSema(log_sema); }
 static void unlock(void) { if (log_sema >= 0) SignalSema(log_sema); }
 int hddInstallLogEnabled(void) { return log_state.active; }
-void hddInstallLogStart(void)
+void hddInstallLogStart(float width)
 {
     if (log_sema < 0) {
         ee_sema_t sema;
@@ -35,6 +37,10 @@ void hddInstallLogStart(void)
     }
     if (log_sema < 0) return;
     lock(); memset(&log_state, 0, sizeof(log_state));
+    /* Snapshot the active font on the UI thread. Logging from a worker
+     * uses only these measurements, even during an IOP reset. */
+    log_state.width = width;
+    dashTextWrapMetrics(DASH_FS_SMALL, log_state.advance, log_state.right);
     log_state.active = 1; log_state.started = log_state.changed = Timer(); unlock();
 }
 void hddInstallLogStop(void) { lock(); log_state.stopped = Timer(); log_state.active = 0; unlock(); }
@@ -50,6 +56,37 @@ void hddInstallLogPauseElapsed(int paused)
     }
     unlock();
 }
+static const char *wrapLogLine(char *line, unsigned prefix, const char *text)
+{
+    unsigned used = prefix, split = 0;
+    float width = 0;
+    for (unsigned i = 0; i < prefix; i++) width += log_state.advance[(unsigned char)line[i]];
+    const char *p = text;
+    while (*p && *p != '\n') {
+        unsigned char c = (unsigned char)*p;
+        if (c < 32) c = ' ';
+        /* The dashboard decodes a pad icon as a two-byte sequence. */
+        unsigned bytes = c == 0xff && p[1] && p[1] != '\n' ? 2 : 1;
+        if (used + bytes >= HDD_INSTALL_LOG_COLS ||
+            (used > prefix && width + log_state.right[c] > log_state.width)) {
+            if (c != ' ' && split > prefix) {
+                used = split;
+                p = text + (split - prefix);
+            }
+            while (used > prefix && line[used - 1] == ' ') used--;
+            while (*p == ' ') p++;
+            break;
+        }
+        width += log_state.advance[c];
+        line[used++] = c;
+        if (bytes == 2) line[used++] = p[1];
+        p += bytes;
+        if (c == ' ' || c == '/') split = used;
+    }
+    line[used] = 0;
+    return *p == '\n' ? p + 1 : p;
+}
+
 void hddInstallLog(const char *format, ...)
 {
     char text[sizeof(log_state.path) + 128];
@@ -59,20 +96,19 @@ void hddInstallLog(const char *format, ...)
     if (!log_state.active) return;
     va_start(args, format); vsnprintf(text, sizeof(text), format, args); va_end(args);
     text[sizeof(text) - 1] = 0;
+    /* Classify the whole message, including rows that scroll out of view. */
+    int danger = strstr(text, "ERROR") || strstr(text, "FAILED") || strstr(text, "WARNING");
     lock();
     log_state.changed = Timer();
     elapsed = log_state.changed - log_state.started;
     p = text;
     do {
-        char *line = log_state.lines[log_state.next++ % HDD_INSTALL_LOG_ROWS];
-        unsigned used = snprintf(line, HDD_INSTALL_LOG_COLS, "[%5u.%03u] %s",
-                                  (unsigned)(elapsed / 1000), (unsigned)(elapsed % 1000), p == text ? "" : "  ");
-        while (*p && *p != '\n' && used + 1 < HDD_INSTALL_LOG_COLS) {
-            unsigned char c = (unsigned char)*p++;
-            line[used++] = c < 32 ? ' ' : c;
-        }
-        line[used] = 0;
-        if (*p == '\n') p++;
+        unsigned slot = log_state.next++ % HDD_INSTALL_LOG_ROWS;
+        char *line = log_state.lines[slot];
+        log_state.danger[slot] = danger;
+        unsigned used = snprintf(line, HDD_INSTALL_LOG_COLS, "[%5u.%03u] ",
+                                  (unsigned)(elapsed / 1000), (unsigned)(elapsed % 1000));
+        p = wrapLogLine(line, used, p);
     } while (*p);
     unlock();
 }
@@ -164,12 +200,16 @@ void hddInstallLogSnapshot(HddInstallLogSnapshot *out)
     memcpy(out->status, log_state.status, sizeof(out->status)); memcpy(out->path, log_state.path, sizeof(out->path));
     unlock();
 }
-int hddInstallLogRead(unsigned index, char line[HDD_INSTALL_LOG_COLS])
+int hddInstallLogRead(unsigned index, char line[HDD_INSTALL_LOG_COLS], int *danger)
 {
     int exists;
     lock();
     exists = index < log_state.next && log_state.next - index <= HDD_INSTALL_LOG_ROWS;
-    if (exists) memcpy(line, log_state.lines[index % HDD_INSTALL_LOG_ROWS], HDD_INSTALL_LOG_COLS);
+    if (exists) {
+        unsigned slot = index % HDD_INSTALL_LOG_ROWS;
+        memcpy(line, log_state.lines[slot], HDD_INSTALL_LOG_COLS);
+        if (danger) *danger = log_state.danger[slot];
+    }
     unlock(); return exists;
 }
 static int writeLog(int fd, const char *text, unsigned size)
@@ -202,7 +242,7 @@ void hddInstallLogFlush(HddInstall *in)
         }
         written = next;
         while (ret >= 0 && next < snap.next) {
-            if (!hddInstallLogRead(next, line)) { ret = -EAGAIN; break; }
+            if (!hddInstallLogRead(next, line, NULL)) { ret = -EAGAIN; break; }
             { unsigned length = strlen(line); line[length] = '\n'; line[length + 1] = 0; }
             ret = writeLog(fd, line, strlen(line));
             if (ret >= 0) written = ++next;

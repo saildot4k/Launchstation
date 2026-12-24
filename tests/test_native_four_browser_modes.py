@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory(prefix='native-browser-modes-') as folder:
 assert '"File names", "Names and details", "Game titles and details", "Game titles"' in src
 assert 'dashModalChoice("Show", show_names, 4, fb_show)' in src
 assert 'j->titles = (fbShowsTitles(fb_show) || fb_sort == FB_SORT_TITLE);' in src
-assert 'int details = fbShowsDetails(fb_show) && !isMisc(fb.dir);' in src
+assert 'int details = fbShowsDetails(fb_show);' in src
 assert 'if (fbShowsTitles(fb_show) && f->title[0])' in src
 assert 'file_show = fbShowsTitles(fb_show) ? 2 : fb_show;' in src
 print('PASS: four native display modes, title loading/fallback, details and legacy mapping')

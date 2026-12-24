@@ -10,7 +10,7 @@ Brown (2003), under AFL-2.0; see PS2SDK_LICENSE.txt and preserved file notices.
 No FatFs, replacement BDM, firmware, FMCB images, or mymc tooling is vendored.
 The module uses the installed PS2SDK BDM 1.1 interface.
 
-Launchstation adaptations: remove the dedicated-session forced power reclaim
+R3LaunchELF adaptations: remove the dedicated-session forced power reclaim
 from the module entry point; reject a resident DEV9 export library before
 any semaphore allocation or MMIO access. Use uintptr_t for pointer alignment
 so the host MMIO harness also builds correctly on Windows LLP64. Keep conservative 1000-us PIO settling and the
@@ -19,7 +19,7 @@ hardware code against MMIO fixtures; they do not establish console acceptance.
 
 The standard and DS34 application definitions embed this driver. The EE
 on-demand service reserves the bus during probing and while the module remains
-resident, rejects competing DEV9 loads, and uses the Launchstation-specific
+resident, rejects competing DEV9 loads, and uses the R3LaunchELF-specific
 `pccfctl:` status/shutdown endpoint. No boot probe or Files/Devices entry calls
 the service yet. Filesystem mount/rescan/handle invalidation remains unfinished.
 Shutdown is final for an IOP session; it is not a filesystem unmount and does

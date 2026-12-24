@@ -39,6 +39,10 @@ int process_args(FtpServer *pServer, int argc, char *argv[])
 #ifndef LINUX
 		} else if (!strcmp("-no-hdd", argv[i])) {
 			FileSystem_SetHddEnabled(0);
+		} else if (!strcmp("-xfrom", argv[i])) {
+			FileSystem_SetXfromEnabled(1);
+		} else if (!strcmp("-dvr", argv[i])) {
+			FileSystem_SetDvrEnabled(1);
 #endif
 		} else if (!strcmp("-user", argv[i])) {
 			// set new username

@@ -28,7 +28,7 @@ Emotion Engine version 1.10 (June 16, 2014) is by Neale Davidson / Pixel Sagas:
 The included license permits embedding for general software use and limits
 commercial use. Original TTF files are not redistributed in this repository;
 obtain them from the designer/distribution page. The generated bitmap atlases
-are embedded in Launchstation, with a credit in About Launchstation.
+are embedded in R3LaunchELF, with a credit in About R3LaunchELF.
 
 The downloaded source files have these SHA-256 hashes:
 

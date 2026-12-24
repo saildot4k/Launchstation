@@ -340,6 +340,7 @@ static int ensurePathDeviceStackReady(const char *path) {
     return load(S_HOST) && (media & S_HOST);
 }
 static int loadFlashModules(void) { return 1; }
+static const char *flashStartupError(void) { return "PSX flash xfromInit failed (-121)"; }
 static int loadDVRPHddModules(void) { return 1; }
 #define MMCE_CMD_PING 1
 static int fileXioDevctl(const char *p,int cmd,void *arg,int len,void *out,int size) {
@@ -357,7 +358,10 @@ static int fileXioDopen(const char *p) {
 }
 static void fileXioDclose(int dd) { assert(dd==0); closes++; }
 static void DelayThread(int us) { now_ms+=us/1000; }
-static void pollRootMemoryCardDevices(void) {}
+static int mc_polls, io_busy, parked;
+static int dashWorkerIoBusy(void) { return io_busy; }
+static int dashIopParked(void) { return parked; }
+static void pollRootMemoryCardDevices(void) { mc_polls++; }
 static void filerRootMcPollIdle(void) {}
 static int filerRootMcPresent(int p,int *t,int *f) {
     if(t)*t=mc_types[p]; if(f)*f=mc_free[p]; return mc_present[p];
@@ -385,7 +389,8 @@ static int reloadUdpfsModules(void) {
 #define DPRINTF(...) ((void)0)
 static void loadUsbModules(void) { usb_loaded=1; }
 static int prepareUsbRootBrowse(void) { return usb_mask?0:-1; }
-static int filerShowHddUnit(int p) { (void)p; return 1; }
+static int hide_hdd0;
+static int filerShowHddUnit(int p) { return p || !hide_hdd0; }
 static int filerShowAtaUnit(int p) { (void)p; return 1; }
 static int device_sounds[32], device_sound_count, device_view_updates;
 static void dashSoundPlay(int i) {
@@ -402,6 +407,7 @@ static void dashLoadingStatus(const char *t,int d,int n) { (void)t;(void)d;(void
 static void (*drawMsgOverride)(const char *msg);
 static void dashLoadingEnd(void) {}
 static void dashInputFlush(void) {}
+static struct { int Hide_MCMMCE; } config, *setting=&config;
 static int boot_show_all_devices = 0;
 static int boot_safe_mode = 0;
 static int isPcCardCfPath(const char *p) { return p && !strncmp(p, "cf", 2); }
@@ -414,17 +420,16 @@ static int getPcCardCfCapacitySectors(u32 *s) { (void)s; return -1; }
 static int loadPcCardCfModules(void) { return 0; }
 """
 devcode += re.sub(r"^#include[^\n]*\n", "", devices, flags=re.M)
+devcode += function(read("src/dash_hdd.c"), "static int partitionUdpfsReady(")
 devcode += library_icon
 # Compile the browser's real root-list assembly to catch duplicate VMCs and capacity loss.
 browser = read("src/dash_browser.c")
 a = browser.index('		fb.ndevs = dashDevicesList(')
-b = browser.index('\n\tif (isMisc(dir))', a)
+b = browser.index('\n\t/* drivers and the HDD partition list', a)
 root_body = browser[a:b].rstrip()
 assert root_body.endswith('}')
 devcode += r"""
-static struct { DashDevice devs[DASH_MAX_DEVICES];char dir[1];int n,ndevs,loading,sel,top;float sel_anim; } fb;
-static struct { char Misc[24]; } cfg,*setting=&cfg;
-static int fb_tab_active;
+static struct { DashDevice devs[DASH_MAX_DEVICES];char dir[1];int n,ndevs,hidden_slots,loading,sel,top;float sel_anim; } fb;
 """
 devcode += "static float dashGfxViewportHeight(void) { return 448.0f; }\n"
 for macro in ("DASH_FOOTER_INSET", "DASH_FOOTER_Y", "DASH_PANE_B", "DASH_PANE_STATUS_H", "DASH_LIST_ROW_H"):
@@ -443,11 +448,17 @@ static void dashModalMessage(int icon,const char *title,const char *body,const c
     (void)icon;(void)title;(void)body;(void)detail;insert_prompts++;
 }
 static int browserStartDevice(const DashDevice *device) { (void)device;driver_starts++;return 0; }
-static void dashToast(int kind,const char *msg) { (void)kind;(void)msg;insert_prompts++; }
+static char last_warning[96];
+static void dashToast(int kind,const char *msg) {
+    if(kind==DASH_TOAST_WARN) snprintf(last_warning,sizeof(last_warning),"%s",msg);
+    insert_prompts++;
+}
 static void openDir(const char *path,const char *select) {
-    (void)select;root_opens++;snprintf(opened_card,sizeof(opened_card),"%s",path);
+    if(!path[0]) { opened_card[0]=0;fb.sel=0;openRoot(select);return; }
+    root_opens++;snprintf(opened_card,sizeof(opened_card),"%s",path);
 }
 """
+devcode += function(browser, "static void browserRefreshDevices(")
 activation = function(browser, "static void activate(void)")
 a = activation.index("\tif (fb.dir[0] == '\\0') {")
 b = activation.index("\tif (fb.loading ||", a)
@@ -594,6 +605,30 @@ int main(void) {
     reset_generation++; resident=media=usb_loaded=usb_mask=0;
     mc_present[0]=mc_present[1]=0;
     before=opens; int before_loads=loads;
+    openRoot("hdd0:/");
+    int all=fb.ndevs, polls=mc_polls;
+    config.Hide_MCMMCE=1;
+    browserRefreshDevices(0);
+    assert(fb.ndevs==all-4 && !strcmp(fb.devs[fb.sel].browse,"hdd0:/") && mc_polls==polls);
+    assert(state("mc0:")==-1 && state("mmce0:")==-1 && state("mc1:")==-1 && state("mmce1:")==-1);
+    assert(state("mx4sio:")==DASH_DEV_PROBE);
+    vmcMounted[0]=1;assert(state("vmc0:")==DASH_DEV_READY);vmcMounted[0]=0;
+    mc_present[0]=1;
+    io_busy=1;browserRefreshDevices(1);io_busy=0;
+    parked=1;browserRefreshDevices(1);parked=0;
+    assert(fb.ndevs==all-4 && mc_polls==polls);
+    browserRefreshDevices(1);
+    assert(fb.ndevs==all-2 && mc_polls==polls+1 && !strcmp(fb.devs[fb.sel].browse,"hdd0:/"));
+    assert(state("mc0:")==DASH_DEV_READY && state("mmce0:")==DASH_DEV_PROBE && state("mc1:")==-1);
+    mc_present[0]=0;mc_present[1]=1;browserRefreshDevices(0);
+    assert(!strcmp(fb.devs[0].browse,"mc1:/") && !strcmp(fb.devs[fb.sel].browse,"hdd0:/"));
+    assert(state("mc0:")==-1 && state("mmce0:")==-1 && state("mmce1:")==DASH_DEV_PROBE);
+    mc_present[0]=-1;mc_present[1]=-2;browserRefreshDevices(0);
+    assert(fb.ndevs==all && state("mc0:")==DASH_DEV_BUSY && state("mc1:")==DASH_DEV_BUSY);
+    mc_present[0]=mc_present[1]=0;boot_show_all_devices=1;browserRefreshDevices(1);
+    assert(fb.ndevs==all && state("mc1:")==DASH_DEV_ABSENT && state("mmce0:")==DASH_DEV_PROBE);
+    boot_show_all_devices=0;browserRefreshDevices(0);assert(fb.ndevs==all-4);
+    config.Hide_MCMMCE=0;browserRefreshDevices(0);assert(fb.ndevs==all);
     assert(state("usb:")==DASH_DEV_PROBE);
     assert(state("hdd0:")==DASH_DEV_PROBE);
     assert(state("mmce0:")==DASH_DEV_PROBE);
@@ -615,6 +650,18 @@ int main(void) {
     absent_hdd_units=absent_ata_units=0;resident=0;reset_generation++;
     dashDevicesStartForPath("hdd1:/APPS/");assert(!strcmp(last_open,"hdd1:"));
     dashDevicesStartForPath("ata1:/APPS/");assert(!strcmp(last_open,"ata1:/"));
+    /* PSX exposes the PS2-side APA root separately from the recorder. */
+    console_is_PSX=1;boot_show_all_devices=0;resident=0;reset_generation++;media=S_HDD;
+    assert(state("hdd0:")==DASH_DEV_PROBE && state("dvr_hdd0:")==DASH_DEV_PROBE);
+    assert(state("xfrom0:")==DASH_DEV_PROBE && state("hdd1:")==-1 && state("ata0:")==-1);
+    probe("hdd0:");assert(result && !strcmp(last_open,"hdd0:") && dashDevicePathReady("hdd0:/"));
+    hide_hdd0=1;assert(state("hdd0:")==-1 && state("dvr_hdd0:")==DASH_DEV_PROBE);
+    openRoot("xfrom0:/");
+    assert(!strcmp(fb.devs[fb.sel].browse,"xfrom0:/"));
+    activateRoot(); /* The mock driver remains unavailable. */
+    assert(!strcmp(last_warning,flashStartupError()) && !opened_card[0]);
+    hide_hdd0=console_is_PSX=0;
+    assert(state("xfrom0:")==-1 && state("dvr_hdd0:")==-1);
     /* Host starts on the UI thread, including a change from another network mode. */
     resident=S_UDPFS;media=S_HOST;reset_on_type=S_HOST;
     unsigned int host_gen=reset_generation;
@@ -622,18 +669,18 @@ int main(void) {
     assert(reset_generation==host_gen+1 && (resident&S_HOST) && !(resident&S_UDPFS));
     before_loads=loads;dashDevicesStartForPath("host:/APPS/");assert(loads==before_loads);
     resident=media=0;reset_generation++;probe("host:");assert(!result);
-    /* Every supported root fits, including ten USB units, both VMCs and MISC. */
+    /* Every supported storage root fits, including ten USB units and both VMCs. */
     usb_loaded=usb_snapshot_valid=1;usb_mask=0x3ff;cf_eligible=boot_show_all_devices=1;
-    vmcMounted[0]=vmcMounted[1]=1;strcpy(setting->Misc,"MISC/");
+    vmcMounted[0]=vmcMounted[1]=1;
     before=opens;before_loads=loads;
-    for(int tab=0;tab<2;tab++) {
-        fb_tab_active=tab;openRoot("vmc1:/");
-        assert(fb.ndevs==28-tab && fb.ndevs<DASH_MAX_DEVICES);
-        assert(!strcmp(fb.devs[fb.sel].browse,"vmc1:/"));
-        assert(fb.sel>=fb.top && fb.sel<fb.top+FB_ROWS && fb.sel_anim==(float)fb.sel);
-        for(int i=0;i<fb.ndevs;i++) for(int j=i+1;j<fb.ndevs;j++)
-            assert(strcmp(fb.devs[i].browse,fb.devs[j].browse));
-    }
+    openRoot("vmc1:/");
+    assert(fb.ndevs==27 && fb.ndevs<DASH_MAX_DEVICES);
+    assert(!strcmp(fb.devs[fb.sel].browse,"vmc1:/"));
+    assert(fb.sel>=fb.top && fb.sel<fb.top+FB_ROWS && fb.sel_anim==(float)fb.sel);
+    for(int i=0;i<fb.ndevs;i++) for(int j=i+1;j<fb.ndevs;j++)
+        assert(strcmp(fb.devs[i].browse,fb.devs[j].browse));
+    for(int i=0;i<fb.ndevs;i++)
+        assert(strcmp(fb.devs[i].browse,"TOOLS/"));
     assert(opens==before && loads==before_loads);
     puts("PASS: both HDD units probe independently; every root fits without duplicate VMCs or enumeration IO");
     /* Configured-folder menus and root pickers must use the same artwork
@@ -679,6 +726,28 @@ int main(void) {
     before_reloads=udpfs_reloads;reset_generation++;resident=0;media=S_UDPFS;
     udp_gen=reset_generation;probe("udpfs:");
     assert(result && reset_generation==udp_gen && udpfs_reloads==before_reloads);
+    /* HDD Manager must notice a dead session even while both modules are
+     * resident. The retry restores APA/PFS even when the server stays down. */
+    reset_generation++;resident=0;media=S_HDD|S_UDPFS;
+    udp_gen=reset_generation;
+    assert(partitionUdpfsReady() && reset_generation==udp_gen);
+    assert(state("hdd0:")==DASH_DEV_READY && state("udpfs:")==DASH_DEV_READY);
+    udpfs_server_seen=0;
+    assert(partitionUdpfsReady() && reset_generation==++udp_gen);
+    assert((resident&(S_UDPFS|S_HDD))==(S_UDPFS|S_HDD));
+    media=S_HDD;
+    assert(!partitionUdpfsReady() && reset_generation==++udp_gen);
+    assert(state("udpfs:")==DASH_DEV_ABSENT && state("hdd0:")==DASH_DEV_READY);
+    media=S_HDD|S_UDPFS;worker_allowed=0;before=opens;
+    assert(!partitionUdpfsReady() && reset_generation==udp_gen && opens==before);
+    worker_allowed=1;reset_refused=1;
+    assert(!partitionUdpfsReady() && reset_generation==udp_gen && opens==before);
+    reset_refused=0;
+    assert(partitionUdpfsReady() && reset_generation==++udp_gen);
+    dashDevicesUdpfsUnavailable();
+    assert(state("udpfs:")==DASH_DEV_ABSENT && reset_generation==udp_gen);
+    assert(partitionUdpfsReady() && reset_generation==++udp_gen);
+    puts("PASS: partition transfers reconnect stale UDPFS once, reload HDD even offline and respect cancelled/refused resets");
     puts("PASS: offline UDPFS stays selectable; explicit retry reloads after failure, respects worker/reset refusal, reuses healthy sessions and forgets failures after reboot");
 }
 """
@@ -689,13 +758,12 @@ if not compiler:
 failures = []
 waitcode = common + r"""
 enum { PAD_STATE_STABLE=1, PAD_STATE_FINDCTP1=2, PAD_STATE_DISCONN=0 };
-static int states[2]={3,3}, settle;
-static int pad_reopen_active=1;
-static int legacy_reads;
+static int states[2]={3,3}, state_reads;
 static int padGetState(int p,int s) {
     (void)s;
-    if(!pad_reopen_active && states[p]==3 && ++legacy_reads>=4) return PAD_STATE_STABLE;
-    return settle && now_ms>=1500 ? PAD_STATE_STABLE : states[p];
+    if (states[p] == 3 && ++state_reads >= 4)
+        return PAD_STATE_STABLE;
+    return states[p];
 }
 static void padStateInt2String(int s,char *out) { (void)s; out[0]=0; }
 static void DelayThread(int us) { now_ms+=us/1000; }
@@ -703,16 +771,19 @@ static void DelayThread(int us) { now_ms+=us/1000; }
 waitcode += function(pad, "void waitPadReady(") + function(pad, "void waitAnyPadReady(")
 waitcode += r"""
 int main(void) {
-    waitPadReady(0,0); assert(now_ms==2000);
-    states[0]=PAD_STATE_DISCONN; waitAnyPadReady(); assert(now_ms==2000);
-    states[0]=PAD_STATE_STABLE; pad_reopen_active=0; waitPadReady(0,0); assert(now_ms==2000);
-    pad_reopen_active=1;
-    now_ms=1000; states[0]=3; settle=1; waitPadReady(0,0); assert(now_ms==1500);
-    now_ms=1000; settle=0; pad_reopen_active=0; legacy_reads=0;
-    waitPadReady(0,0); assert(now_ms==1003 && legacy_reads==4);
-    now_ms=1000;legacy_reads=0;waitAnyPadReady();
-    assert(now_ms==1001 && legacy_reads==4); /* Both negotiations yield for rendering. */
-    puts("PASS: runtime pad wait yields/expires; legacy ready/disconnected handling is preserved");
+    int start = now_ms;
+    waitPadReady(0,0); assert(now_ms == start + 3 && state_reads == 4);
+    start = now_ms; state_reads = 0;
+    waitAnyPadReady(); assert(now_ms == start + 1 && state_reads == 4);
+
+    start = now_ms;
+    states[0] = PAD_STATE_DISCONN;
+    waitAnyPadReady(); assert(now_ms == start);
+    states[0] = PAD_STATE_STABLE;
+    waitPadReady(0,0); assert(now_ms == start);
+    states[0] = PAD_STATE_FINDCTP1;
+    waitPadReady(0,0); assert(now_ms == start);
+    puts("PASS: controller waits yield during negotiation and accept ready or disconnected states");
 }
 """
 art = read("src/dash_art.c")

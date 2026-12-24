@@ -2,6 +2,7 @@
 //File name:    lang.c
 //---------------------------------------------------------------------------
 #include "launchelf.h"
+#include "config_private.h"
 
 Language Lang_Default[] = {
 #define lang(id, name, value) {value},
@@ -353,96 +354,6 @@ static int copy_LANG_value(char *dst, const char *src, int len)
 	return di;
 }
 
-/* Presentation only: saved/localized command paths keep their aliases. */
-const char *getMiscEntryDisplayName(const char *path, const char *name)
-{
-	size_t prefix = strlen(setting->Misc);
-	if (!strcmp(path, setting->Misc) &&
-	    !strncmp(setting->Misc_PS2Net, setting->Misc, prefix) &&
-	    !strcmp(name, setting->Misc_PS2Net + prefix))
-		return "FTP Server";
-	return name;
-}
-
-static int isMiscLaunchNameAlias(const char *name, const char *configured_path, const char *default_name)
-{
-	return !strcmp(name, configured_path + strlen(setting->Misc)) || !strcmp(name, default_name);
-}
-
-static void updateLocalizedMiscPaths(void)
-{
-	int i;
-	char *tmp;
-	char default_misc[64];
-	size_t default_misc_len;
-
-	if (setting == NULL)
-		return;
-
-	sprintf(default_misc, "%s/", LNG_DEF(MISC));
-	default_misc_len = strlen(default_misc);
-
-	if (strlen(setting->Misc) > 0) {
-		for (i = 0; i < 16; i++) {  //Loop to rename the ELF paths with new language for launch keys
-			if ((i < 12) || (setting->LK_Flag[i] != 0)) {
-				if (!strncmp(setting->LK_Path[i], setting->Misc, strlen(setting->Misc)) ||
-				    !strncmp(setting->LK_Path[i], default_misc, default_misc_len)) {
-					tmp = strrchr(setting->LK_Path[i], '/');
-					if (tmp == NULL)
-						continue;
-					if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_PS2Disc, LNG_DEF(PS2Disc)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(PS2Disc));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_FileBrowser, LNG_DEF(FileBrowser)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(FileBrowser));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_PS2Browser, LNG_DEF(PS2Browser)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(PS2Browser));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_PS2Net, LNG_DEF(PS2Net)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(PS2Net));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_PS2PowerOff, LNG_DEF(PS2PowerOff)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(PS2PowerOff));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_HddManager, LNG_DEF(HddManager)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(HddManager));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_TextEditor, LNG_DEF(TextEditor)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(TextEditor));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Configure, LNG_DEF(Configure)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(Configure));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_ShowFont, LNG_DEF(ShowFont)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(ShowFont));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Debug_Info, LNG_DEF(Debug_Info)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(Debug_Info));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_About_uLE, LNG_DEF(About_uLE)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(About_uLE));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Show_Build_Info, LNG_DEF(Build_Info)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(Build_Info));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_OSDSYS, LNG_DEF(OSDSYS)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(OSDSYS));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Exploit_Installer, LNG_DEF(Exploit_Installer)) ||
-					         !strcmp(tmp + 1, "Exploit Installer"))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(Exploit_Installer));
-					else if (isMiscLaunchNameAlias(tmp + 1, setting->Misc_Reboot_IOP, LNG_DEF(Reboot_IOP)))
-						sprintf(setting->LK_Path[i], "%s/%s", LNG(MISC), LNG(Reboot_IOP));
-				}  // end if Misc
-			}      // end if LK assigned
-		}          // end for
-	}              // end if Misc Initialized
-
-	sprintf(setting->Misc, "%s/", LNG(MISC));
-	sprintf(setting->Misc_PS2Disc, "%s/%s", LNG(MISC), LNG(PS2Disc));
-	sprintf(setting->Misc_FileBrowser, "%s/%s", LNG(MISC), LNG(FileBrowser));
-	sprintf(setting->Misc_PS2Browser, "%s/%s", LNG(MISC), LNG(PS2Browser));
-	sprintf(setting->Misc_PS2Net, "%s/%s", LNG(MISC), LNG(PS2Net));
-	sprintf(setting->Misc_PS2PowerOff, "%s/%s", LNG(MISC), LNG(PS2PowerOff));
-	sprintf(setting->Misc_HddManager, "%s/%s", LNG(MISC), LNG(HddManager));
-	sprintf(setting->Misc_TextEditor, "%s/%s", LNG(MISC), LNG(TextEditor));
-	sprintf(setting->Misc_Configure, "%s/%s", LNG(MISC), LNG(Configure));
-	sprintf(setting->Misc_ShowFont, "%s/%s", LNG(MISC), LNG(ShowFont));
-	sprintf(setting->Misc_Debug_Info, "%s/%s", LNG(MISC), LNG(Debug_Info));
-	sprintf(setting->Misc_About_uLE, "%s/%s", LNG(MISC), LNG(About_uLE));
-	sprintf(setting->Misc_Show_Build_Info, "%s/%s", LNG(MISC), LNG(Build_Info));
-	sprintf(setting->Misc_OSDSYS, "%s/%s", LNG(MISC), LNG(OSDSYS));
-	sprintf(setting->Misc_Exploit_Installer, "%s/%s", LNG(MISC), LNG(Exploit_Installer));
-	sprintf(setting->Misc_Reboot_IOP, "%s/%s", LNG(MISC), LNG(Reboot_IOP));
-}
 //---------------------------------------------------------------------------
 void Init_Default_Language(void)
 {
@@ -456,7 +367,7 @@ void Set_Language(int language)
 	if (setting != NULL)
 		setting->language = normalizeBuiltinLanguage(language);
 	memcpy(Lang_String, getBuiltinLanguageTable(language), sizeof(Lang_String));
-	updateLocalizedMiscPaths();
+	configUpdateLocalizedCommandPaths();
 }
 //Ends Set_Language
 //---------------------------------------------------------------------------
@@ -576,7 +487,7 @@ void Load_External_Language(void)
 	}
 
 	memcpy(Lang_String, Lang, sizeof(Lang_String));
-	updateLocalizedMiscPaths();
+	configUpdateLocalizedCommandPaths();
 }
 //Ends Load_External_Language
 //---------------------------------------------------------------------------

@@ -9,9 +9,19 @@ static const char *debug_fault_stage;
 
 const char *dashHddInstallChoiceTitle(const HddInstall *in, unsigned choice, const char *title, char *out, size_t size)
 {
-    if (!(in->flags & HDD_INSTALL_PSBBN)) return title;
-    snprintf(out, size, "Choice %u of %u: %s", choice, (unsigned)HDD_CHOICE_COUNT, title);
+    if (!(in->flags & HDD_INSTALL_JAIL_SOFTWARE)) return title;
+    unsigned count = in->flags & HDD_INSTALL_PSBBN ? HDD_CHOICE_COUNT : HDD_CHOICE_RESERVE;
+    snprintf(out, size, "Choice %u of %u: %s", choice, count, title);
     return out;
+}
+
+int dashHddInstallGameCore(HddInstall *in, const char *title)
+{
+    static const char *const cores[] = {"Neutrino (RiptOPL)", "OPL (RiptOPL)"};
+    int selected = dashModalSelect(title, cores, 2, 0);
+    if (selected < 0) return 0;
+    in->game_launcher = selected ? HDD_GAME_RIPTOPL : HDD_GAME_RIPTOPL_NEUTRINO;
+    return 1;
 }
 
 int dashHddInstallChoose(HddInstall *in, int jail)
@@ -26,23 +36,24 @@ int dashHddInstallChoose(HddInstall *in, int jail)
             "No software, format only",
             "Install HOSDMenu and supporting apps"
         };
-        static const unsigned flags[] = {0, HDD_INSTALL_HOSD | HDD_INSTALL_APPS};
         static const DashMenuItem jail_profiles[] = {
             {-1, "No software, format only", NULL, 0},
-            {-1, "PSBBN DP, HOSDMenu", "EXPERIMENTAL", 0}
+            {-1, "PSBBN DP, HOSDMenu", "EXPERIMENTAL", 0},
+            {-1, "HOSDMenu", NULL, 0}
         };
-        int selected = jail ? dashModalMenu("Software after formatting", NULL, jail_profiles, 2, 0) :
+        int selected = jail ? dashModalMenu("Software after formatting", NULL, jail_profiles, sizeof(jail_profiles) / sizeof(jail_profiles[0]), 0) :
                               dashModalSelect("Software after formatting", profiles, 2, 0);
         if (selected < 0) return 0;
-        in->flags = jail && selected ? HDD_INSTALL_PSBBN | HDD_INSTALL_HOSD | HDD_INSTALL_APPS : flags[selected];
+        if (selected) in->flags = HDD_INSTALL_HOSD | HDD_INSTALL_APPS;
+        if (jail && selected) in->flags |= selected == 1 ? HDD_INSTALL_PSBBN : HDD_INSTALL_JAIL_HOSD;
         if (in->flags & HDD_INSTALL_PSBBN) {
             dashModalMessage(DI_INFO, "PSBBN DP installation",
                 "PSBBN DP requires a Sony Network Adapter. Third party clones are not compatible (Example: GameStar). HOSDMenu, is installed as well which does not have this limitation.", NULL);
+        }
+        if (in->flags & HDD_INSTALL_JAIL_SOFTWARE) {
             char title[128];
-            static const char *const cores[] = {"Neutrino (RiptOPL)", "OPL (RiptOPL)"};
-            selected = dashModalSelect(dashHddInstallChoiceTitle(in, HDD_CHOICE_LAUNCHER, "Default PS2 game core", title, sizeof(title)), cores, 2, 0);
-            if (selected < 0) return 0;
-            in->game_launcher = selected ? HDD_GAME_RIPTOPL : HDD_GAME_RIPTOPL_NEUTRINO;
+            if (!dashHddInstallGameCore(in, dashHddInstallChoiceTitle(in, HDD_CHOICE_LAUNCHER, "Default PS2 game core", title, sizeof(title))))
+                return 0;
         }
     }
 #endif
@@ -91,18 +102,20 @@ int dashHddInstallConfigure(HddInstall *in, unsigned max_extent)
 #endif
 }
 
-/* Preserve the CA file before formatting, including when Launchstation and
+/* Preserve the CA file before formatting, including when R3LaunchELF and
  * its settings were loaded from the drive that is about to be erased. */
 #if defined(ETH) && defined(WLE_NATIVE_HTTPS)
 typedef struct {
     HddInstall *install;
     HddInstallLanguage languages[HDD_INSTALL_LANGUAGES];
     int count;
-} LanguageChoices;
-static void loadLanguages(void *context)
+} InstallSources;
+static void checkInstallSources(void *context)
 {
-    LanguageChoices *choices = context;
-    choices->count = hddInstallLanguageChoices(choices->install, choices->languages, HDD_INSTALL_LANGUAGES);
+    InstallSources *sources = context;
+    sources->count = sources->install->flags & HDD_INSTALL_PSBBN ?
+        hddInstallLanguageChoices(sources->install, sources->languages, HDD_INSTALL_LANGUAGES) :
+        hddInstallCheckHosdSources(sources->install);
 }
 #endif
 int dashHddInstallPrepare(HddInstall *in)
@@ -117,29 +130,36 @@ int dashHddInstallPrepare(HddInstall *in)
         return 0;
     }
     hddInstallLog("Preparing network stack");
-    if (!ensureDashboardIpNetworkReady()) {
-        dashModalMessage(DI_WARNING, "Internet unavailable", dashboardIpNetworkError(), NULL);
+    if (!dashPrepareHttpsNetwork()) {
+        snprintf(in->error, sizeof(in->error), "%s", dashboardIpNetworkError());
+        if (!hddInstallLogEnabled()) dashModalMessage(DI_WARNING, "Internet unavailable", in->error, NULL);
         hddInstallRelease(in); return 0;
     }
-    if (in->flags & HDD_INSTALL_PSBBN) {
-        LanguageChoices choices = {.install = in, .count = -EIO};
+    int psbbn = !!(in->flags & HDD_INSTALL_PSBBN);
+    InstallSources choices = {.install = in, .count = -EIO};
+    if (psbbn || !(in->flags & HDD_INSTALL_EXISTING)) {
+        const char *activity = psbbn ? "Reading PSBBN languages" : "Checking HOSDMenu download sources";
+        /* Network setup can reset audsrv. Restart it before submitting the job. */
+        dashSoundMaintain();
+        int id = dashWorkerSubmit(activity, DASH_JOB_VISIBLE, checkInstallSources, NULL, &choices);
+        if (id < 0 || !dashHddInstallAwait(id, activity, 0) || choices.count < 0 || (psbbn && !choices.count)) {
+            if (!in->error[0]) snprintf(in->error, sizeof(in->error), "Could not check download sources. The HDD has not been changed.");
+            if (!hddInstallLogEnabled()) dashModalMessage(DI_WARNING, "Download sources unavailable", in->error, NULL);
+            hddInstallRelease(in); return 0;
+        }
+    }
+    if (psbbn) {
         const char *labels[HDD_INSTALL_LANGUAGES];
         int initial = 0, selected;
         char title[128];
-        /* Network setup can reset audsrv. Serialize its restart before the
-         * language job so navigation audio is ready for the remaining choices. */
-        dashSoundMaintain();
-        int id = dashWorkerSubmit("Reading PSBBN languages", DASH_JOB_VISIBLE, loadLanguages, NULL, &choices);
-        if (id < 0 || !dashHddInstallAwait(id, "Reading PSBBN languages", 0) || choices.count < 1) {
-            dashModalMessage(DI_WARNING, "PSBBN languages unavailable", in->error[0] ? in->error : "Could not read the repository language choices. The HDD has not been changed.", NULL);
-            hddInstallRelease(in); return 0;
-        }
         for (int i = 0; i < choices.count; i++) {
             labels[i] = choices.languages[i].name;
             if (!strcmp(choices.languages[i].code, "eng")) initial = i;
         }
         hddInstallLogPauseElapsed(1);
-        selected = dashModalSelect(dashHddInstallChoiceTitle(in, HDD_CHOICE_LANGUAGE, "PSBBN language", title, sizeof(title)), labels, choices.count, initial);
+        const char *language_title = in->flags & HDD_INSTALL_EXISTING ? "PSBBN language" :
+            dashHddInstallChoiceTitle(in, HDD_CHOICE_LANGUAGE, "PSBBN language", title, sizeof(title));
+        selected = dashModalSelect(language_title, labels, choices.count, initial);
         hddInstallLogPauseElapsed(0);
         if (selected < 0) { hddInstallRelease(in); return -ECANCELED; }
         in->language = choices.languages[selected];
@@ -159,14 +179,20 @@ int dashHddInstallPrepareStorage(HddInstall *in)
     /* Formatting resets the IOP. Restore networking and the HDD stack
      * (including ATA_BD in exFAT builds) before opening the staging folder. */
     hddInstallLog("Preparing network stack");
-    if (!ensureDashboardIpNetworkReady()) {
+    /* A fresh software install already checked the clock before formatting.
+     * Resumes and standalone app installs enter here directly. */
+    int first_connection = in->resumed || !in->flags;
+    if (!(first_connection ? dashPrepareHttpsNetwork() : ensureDashboardIpNetworkReady())) {
         snprintf(in->error, sizeof(in->error), "%s", dashboardIpNetworkError());
         return -EIO;
     }
     hddInstallLog("Loading HDD/PFS modules");
     if (!loadHddModules()) return -ENODEV;
     if (!in->resumed) in->stage_on_ata = in->jail;
-    if (in->stage_on_ata) {
+    if (in->flags & HDD_INSTALL_EXISTING) {
+        snprintf(in->stage, sizeof(in->stage), "%s", in->stage_on_ata ? HDD_INSTALL_EXISTING_ATA : "pfs2:/" HDD_INSTALL_EXISTING_DIR);
+        hddInstallLog("Installer cache: %s", in->stage);
+    } else if (in->stage_on_ata) {
         snprintf(in->stage, sizeof(in->stage), "%s", HDD_INSTALL_ATA_TEMP);
         hddInstallLog("Installer cache: %s", HDD_INSTALL_ATA_TEMP);
     } else {
@@ -187,17 +213,17 @@ int dashHddInstallPrepareStorage(HddInstall *in)
 int dashHddInstallPrepareExtraction(HddInstall *in)
 {
 #ifdef NO_IOP_RESET
-    snprintf(in->error, sizeof(in->error), "PSBBN extraction requires IOP reset support. Cached downloads are retained.");
+    snprintf(in->error, sizeof(in->error), "Archive extraction requires IOP reset support. Cached downloads are retained.");
     return -ENOSYS;
 #else
     int ret;
-    if (!dashWorkerAwaitAll("Preparing PSBBN extraction")) {
+    if (!dashWorkerAwaitAll("Preparing archive extraction")) {
         snprintf(in->error, sizeof(in->error), "Could not finish pending I/O before the planned IOP reboot. Cached downloads are retained.");
         return -EBUSY;
     }
     unsigned before = getIopResetGeneration();
-    hddInstallLog("PLANNED IOP reset: downloads closed; preparing local PSBBN installation");
-    hddInstallProgress("Restarting IOP before PSBBN extraction", 0, 0);
+    hddInstallLog("PLANNED IOP reset: downloads closed; preparing local archive extraction");
+    hddInstallProgress("Restarting IOP before archive extraction", 0, 0);
     rebootInstallerIopForExtraction();
     if (getIopResetGeneration() == before) ret = -EIO;
     else if (!loadHddModules()) ret = -ENODEV;
@@ -229,10 +255,22 @@ static void debugInput(const DashInput *in)
     if (top < (int)snapshot.first) top = snapshot.first;
     debug_top = top >= tail || (in->pressed & DASH_IN_FAV) ? -1 : top;
 }
+/* Use the dashboard coordinate space for text and clipping. PAL/576p
+ * scale the vertical axis only. Keep the scrollbar outside the text. */
+static float debugPanelWidth(void)
+{
+    return (SCREEN_WIDTH < DASH_VW ? SCREEN_WIDTH : DASH_VW) - 40;
+}
+static float debugLogWidth(void)
+{
+    return debugPanelWidth() - 54;
+}
+
 static void debugDraw(const char *title)
 {
     HddInstallLogSnapshot snapshot;
-    const float x = 20, y = 20, w = DASH_VW - 40, h = DASH_VH - 40;
+    const float x = 20, y = 20, w = debugPanelWidth(), h = DASH_VH - 40;
+    const float log_width = debugLogWidth();
     const float hints_y = y + h - 50;
     char line[HDD_INSTALL_LOG_COLS], counters[160];
     unsigned first, tail;
@@ -297,11 +335,12 @@ static void debugDraw(const char *title)
              first + debug_rows < snapshot.next ? first + debug_rows : snapshot.next,
              snapshot.next, debug_top < 0 ? " (live)" : " (scrolling)");
     dashText(x + 20, y + 160 + log_offset, counters, DASH_FS_CAPTION, DASH_C_TEXT3);
-    dashGfxScissorPush(x + 20, log_y, w - 54, debug_rows * 24);
+    dashGfxScissorPush(x + 20, log_y, log_width, debug_rows * 24);
     for (int row = 0; row < debug_rows && first + row < snapshot.next; row++) {
-        if (!hddInstallLogRead(first + row, line)) continue;
-        dashTextFit(x + 20, log_y + row * 24, w - 54, line, DASH_FS_SMALL,
-                    strstr(line, "ERROR") || strstr(line, "FAILED") ? DASH_C_DANGER : DASH_C_TEXT);
+        int danger;
+        if (!hddInstallLogRead(first + row, line, &danger)) continue;
+        dashTextFit(x + 20, log_y + row * 24, log_width, line, DASH_FS_SMALL,
+                    danger ? DASH_C_DANGER : DASH_C_TEXT);
     }
     dashGfxScissorPop();
     dashDrawScrollbar(x + w - 16, log_y, debug_rows * 24,
@@ -329,14 +368,15 @@ static void debugDraw(const char *title)
 }
 void dashHddInstallDebugBegin(HddInstall *in, const HddFormatPlan *plan)
 {
-    if (!(in->flags & HDD_INSTALL_PSBBN)) return;
-    hddInstallLogStart();
+    if (!(in->flags & (HDD_INSTALL_JAIL_SOFTWARE | HDD_INSTALL_EXISTING))) return;
+    hddInstallLogStart(debugLogWidth());
     if (!hddInstallLogEnabled()) return;
     debug_top = -1; debug_open = 1; debug_review = debug_fault = debug_result = 0;
     debug_update = plan == NULL;
     debug_previous_view = dashLoadingSetView(debugDraw);
-    hddInstallLog("PSBBN DP %s started", debug_update ? "update" : "installation");
-    hddInstallLog("Launchstation build %s", GIT_HASH);
+    hddInstallLog("%s %s started", in->flags & HDD_INSTALL_PSBBN ? "PSBBN DP" : "HOSDMenu",
+                  debug_update ? "update" : "installation");
+    hddInstallLog("R3LaunchELF build %s", GIT_HASH);
     if (debug_update) {
         hddInstallStatus("Checking the installed PSBBN system software", 0, 0);
         dashLoadingBegin("PSBBN DP update log");
@@ -350,7 +390,9 @@ void dashHddInstallDebugBegin(HddInstall *in, const HddFormatPlan *plan)
     if (in->game_launcher >= HDD_GAME_RIPTOPL)
         hddInstallLog("Ember by Gageformer: https://github.com/Gageformer/Ember/releases");
     hddInstallStatus("Preparing installer; the HDD has not been erased yet", 0, 0);
-    dashLoadingBegin("PSBBN DP installer log (Experimental)");
+    dashLoadingBegin(in->flags & HDD_INSTALL_EXISTING ? "HDD exploit installer log" :
+                     in->flags & HDD_INSTALL_JAIL_HOSD ? "HOSDMenu installer log" :
+                     "PSBBN DP installer log (Experimental)");
 }
 void dashHddInstallRecoveryFailed(void)
 {
@@ -383,9 +425,9 @@ static void debugShowFault(void)
 
     /* Keep an outstanding RPC's buffers pinned. The worker may finish
      * unwinding a returned error and add details to the RAM log. */
-    hddInstallLog(watchdog ? "ERROR: Installer RPC timed out." : "ERROR: ATA timeout (-502).");
     debug_fault_stage = watchdog ? hddFormatRawStage() : NULL;
-    if (debug_fault_stage) hddInstallLog("Last IOP stage: %s", debug_fault_stage);
+    if (debug_fault_stage) hddInstallLog("ERROR: Installer RPC timed out.\nLast IOP stage: %s", debug_fault_stage);
+    else hddInstallLog(watchdog ? "ERROR: Installer RPC timed out." : "ERROR: ATA timeout (-502).");
     debug_fault = 1;
     debug_review = 0;
     debug_top = -1;
@@ -485,6 +527,10 @@ void dashHddInstallDebugEnd(HddInstall *in, int result)
     if (result != -ECANCELED) {
         const char *title = debug_update ?
             (result < 0 ? "PSBBN DP update failed" : "PSBBN DP update complete") :
+            in->flags & HDD_INSTALL_EXISTING ?
+            (result < 0 ? "HDD software installation failed" : "HDD software installation complete") :
+            in->flags & HDD_INSTALL_JAIL_HOSD ?
+            (result < 0 ? "HOSDMenu installation failed" : "HOSDMenu installation complete") :
             (result < 0 ? "PSBBN DP installer failed (Experimental)" : "PSBBN DP installer complete (Experimental)");
         dashInputFlush();
         for (;;) {

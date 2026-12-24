@@ -26,10 +26,14 @@ assert "dashTextWrapScrollTimed(dx + 42, dy + dh - 58, dw - 62, 36, t->note," in
 assert "18, dashUiFocusAge()" in draw
 assert re.search(r"if \(t->action == TA_EDITOR\)\s*drawEditorExtensions\(", draw)
 literal = r'"(?:\\.|[^"\\])*"'
-table = tools[tools.index("static const Tool tools[]"):tools.index("#define NTOOLS")]
+table = tools[tools.index("static const Tool all_tools[]"):tools.index("#define NTOOLS")]
 notes = re.findall(r"\{TA_\w+,\s*\w+,\s*(" + literal + r"),\s*" + literal +
                    r",\s*(" + literal + r"),", table)
 assert notes and any(name == '"FTP Server"' for name, note in notes)
+hdd_warning = next(note for name, note in notes if name == '"HDD exploit installer"')
+console_fixture = "static char ROMVER_data[16];\nstatic int console_is_PSX;\n"
+console_fixture += function((root / "src/init.c").read_text(), "int isPcCardCfEligible(")
+console_fixture += function((root / "src/main_console_info.c").read_text(), "int IsDtlConsoleIdentity(")
 
 code = r'''
 #include <assert.h>
@@ -85,6 +89,8 @@ static void dashText(float x,float y,const char *s,float scale,DashColor color) 
 code += function((root / "src/main_fileops.c").read_text(), "const char *const *textEditorFileExtensions(")
 code += function(tools, "static void drawEditorExtensions(")
 code += "static const char *const notes[]={\n" + ",\n".join(note for _, note in notes) + "\n};\n"
+code += "static const char hdd_warning[] = " + hdd_warning + ";\n"
+code += console_fixture + function(tools, "static void formatHddExploitNote(")
 code += r'''
 static float ui_time,focus_since,focus_pop;
 static struct { int anim; } dashCfg={100};
@@ -97,6 +103,7 @@ static const struct { int action; } tools[]={{TA_HEADER},{1},{1}};
 #define NTOOLS 3
 static int tsel=1;
 static float tsel_anim=1,ttop_anim=-1;
+static void filterTools(void) {}
 '''
 code += function(tools, "static int tMove(") + function(tools, "static void toolsEnter(")
 code += r'''
@@ -146,8 +153,13 @@ static void checkCycle(const char *text,float w,float h) {
     drawAt(text,-5,w,h);assert(rendered[0].y==332);
 }
 int main(void) {
+    char pcmcia_note[384], slim_note[384];
+    formatHddExploitNote(pcmcia_note,sizeof(pcmcia_note),hdd_warning,"DTL-H10000S");
+    formatHddExploitNote(slim_note,sizeof(slim_note),hdd_warning,"SCPH-70012");
     for(font_face=0;font_face<2;font_face++)for(font_scale=90;font_scale<=115;font_scale+=5) {
         for(unsigned i=0;i<sizeof(notes)/sizeof(notes[0]);i++)checkCycle(notes[i],166,36);
+        checkCycle(pcmcia_note,166,36);
+        checkCycle(slim_note,166,36);
         clear();
         drawEditorExtensions(380,302,210);
         assert(!strcmp(rendered[0].text,"Supported extensions")&&!fits);
@@ -157,7 +169,7 @@ int main(void) {
             compact(row,rendered[i].text);strcat(list,row);
             assert(rendered[i].y+dashTextLineH(DASH_FS_CAPTION)<=390);
         }
-        assert(!strcmp(list,".TXT,.LOG,.CHT,.CFG,.INI,.CNF,.PBT,.JS,.LUA,.XML,.TOML,.YAML,.YML,.ARG"));
+        assert(!strcmp(list,".ARG,.CFG,.CHT,.CNF,.INI,.JS,.LOG,.LUA,.PBT,.TOML,.TXT,.XML,.YAML,.YML"));
         checkCycle("Short warning",166,36);
         checkCycle("First line\nSecond line\nThird line\nFinal line",166,36);
         char word[401];memset(word,'W',400);word[400]=0;checkCycle(word,40,36);
@@ -194,3 +206,128 @@ with tempfile.TemporaryDirectory(prefix="tools-caution-scroll-") as folder:
     subprocess.run([compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                     str(path / "scroll.c"), "-lm", "-o", str(executable)], check=True)
     subprocess.run([str(executable)], check=True, timeout=10)
+
+# The same filtered list drives display, focus and invocation.
+profiles = tools[tools.index("enum ToolAction"):tools.index("static int tsel =")]
+icons = sorted(set(re.findall(r"\bDI_[A-Z_]+\b", profiles)))
+visibility = r'''
+#include <assert.h>
+#include <string.h>
+#include <stddef.h>
+#include <stdio.h>
+static const char *console_model = "Unknown";
+static const char *dashConsoleModelName(void) { return console_model; }
+'''
+fields = sorted(set(re.findall(r"MISC\((Misc_\w+)\)", profiles)))
+visibility += "typedef struct { " + "".join(f"char {field}[64]; " for field in fields) + "} SETTING;\n"
+visibility += console_fixture + "enum {" + ", ".join(icons) + "};\n" + profiles
+visibility += r'''
+static int installerRow(const char *rom, int psx)
+{
+    strcpy(ROMVER_data, rom);
+    console_is_PSX=psx;
+    filterTools();
+    for(int i=0;i<NTOOLS;i++){
+        if(tools[i].action!=TA_HDD_EXPLOIT)continue;
+        assert(i>0&&tools[i].icon==DI_HDD);
+        assert(!strcmp(tools[i-1].name,"Memory card exploit installer"));
+        assert(!strcmp(tools[i].name,"HDD exploit installer"));
+        assert(!strcmp(tools[i].desc,"Install HDD system update to APA or APA-JAIL formatted drive. Requires internet access."));
+        assert(strstr(tools[i].note,"OSDMenu MBR and HOSDMenu by pcm720"));
+        return i;
+    }
+    return -1;
+}
+int main(void)
+{
+    assert(!strcmp(DashToolName(0),"File Browser"));
+    assert(!strcmp(DashToolName(3),"CDVD Ripper"));
+    assert(!strcmp(DashToolName(4),"USB unit diagnostics"));
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && !defined(NO_IOP_RESET)
+    assert(installerRow("0100JC",0)>0);
+    assert(!strcmp(DashToolName(7),"HDD exploit installer"));
+    const struct {
+        const char *model;
+        const char *rom;
+        const char *early_name;
+        int slim;
+    } models[] = {
+        {"SCPH-10000", "0100JC", " (SCPH-10000)", 0},
+        {"SCPH-15000", "0101JC", " (SCPH-15000)", 0},
+        {"SCPH-18000", "0120JC", " (SCPH-18000)", 0},
+        {"Unknown", "0120JC", "", 0},
+        {"DTL-H10000", "0100JD", " (DTL-H10000)", 0},
+        {"DTL-H10000S", "0101JD", " (DTL-H10000S)", 0},
+        {"SCPH-10000", "0100JD", " (DTL-H10000)", 0},
+        {"Unknown", "0101JD", "", 0},
+        {"Unknown", "0101XD", " (DTL-H10000)", 0},
+        {"SCPH-70012", "0190AC", NULL, 1},
+        {"DTL-H70002", "0190ED", NULL, 1},
+        {"SCPH-39004", "0160EC", NULL, 0},
+        {"SCPH-50001", "0190AC", NULL, 0},
+        {"DTL-H50002", "0170ED", NULL, 0},
+        {"SCPH-75001", "0190AC", NULL, 0},
+        {"Unknown", "0180EC", NULL, 0},
+    };
+    for(unsigned i=0;i<sizeof(models)/sizeof(models[0]);i++) {
+        console_model=models[i].model;
+        int row=installerRow(models[i].rom,0);
+        assert(row>0);
+        const char *note=tools[row].note;
+        const char *base="Installs or replaces the drive's system update with OSDMenu MBR and HOSDMenu by pcm720.";
+        char expected[384];
+        if(models[i].early_name) {
+            snprintf(expected,sizeof(expected),
+                     "%s For HDD boot, this model%s needs hddload.irx, dev9.irx and atad.irx in mc?:/BIEXEC-SYSTEM.",
+                     base,models[i].early_name);
+        } else if(models[i].slim) {
+            snprintf(expected,sizeof(expected),
+                     "%s HDD autoboot requires an IDE mod and an HDD-capable replacement boot ROM based on a late 1.90 boot ROM.",
+                     base);
+        } else {
+            snprintf(expected,sizeof(expected),"%s",base);
+        }
+        assert(!strcmp(note,expected));
+    }
+    console_model="SCPH-70012";
+    assert(installerRow("0200AC",0)==-1);
+    assert(installerRow("0180JC",0)==-1);
+    assert(installerRow("0170JC",1)==-1);
+    assert(installerRow("0200JC",0)==-1);
+    assert(installerRow("0210JC",0)==-1);
+    assert(installerRow("",0)==-1);
+    assert(installerRow("018xJC",0)==-1);
+#else
+    assert(installerRow("0100JC",0)==-1);
+#endif
+    int ftp=0, update=0, visible=0;
+    for(int i=0;i<NTOOLS;i++) {
+        if(tools[i].action==TA_HEADER)continue;
+        assert(!strcmp(DashToolName(visible++),tools[i].name));
+        ftp+=!strcmp(tools[i].name,"FTP Server");
+        update+=tools[i].action==TA_CHECK_UPDATES;
+    }
+    assert(!DashToolName(visible));
+#ifdef ETH
+    assert(ftp==1);
+#else
+    assert(ftp==0);
+#endif
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+    assert(update==1);
+#else
+    assert(update==0);
+#endif
+}
+'''
+
+with tempfile.TemporaryDirectory(prefix="hdd-tools-eligibility-") as temp:
+    source = Path(temp) / "visibility.c"
+    binary = Path(temp) / "visibility"
+    source.write_text(visibility)
+    for options in ([], ["-DETH"], ["-DETH", "-DWLE_NATIVE_HTTPS"],
+                    ["-DETH", "-DWLE_NATIVE_HTTPS", "-DNO_IOP_RESET"]):
+        subprocess.run([compiler, "-std=c99", "-Wall", "-Wextra", "-Werror",
+                        *options, str(source), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+print("PASS: HDD installer warnings match console models and availability follows ROM and build eligibility")

@@ -19,7 +19,7 @@ void dashGameMetadataStart(DashGameMetadata *metadata, const char *activity)
     dashLoadingBegin(activity);
     dashHttpsCaPath(ca_path, sizeof(ca_path));
     metadata->ca = httpsLoadCaBundle(ca_path, &metadata->ca_size);
-    if (metadata->ca) metadata->online = ensureDashboardIpNetworkReady();
+    if (metadata->ca) metadata->online = dashPrepareHttpsNetwork();
     dashLoadingEnd();
     dashSoundMaintain();
 }

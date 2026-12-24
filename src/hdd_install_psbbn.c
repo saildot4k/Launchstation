@@ -30,6 +30,78 @@ enum {
 static uint32_t le32(const unsigned char *p)
 { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
+static int existingExtent(const HddInstall *in, const char *name, unsigned type,
+                          unsigned minimum_mb, unsigned maximum_mb, uint32_t *start, uint32_t *sectors)
+{
+    char path[64];
+    iox_stat_t st;
+    snprintf(path, sizeof(path), "hdd0:%s", name);
+    int ret = fileXioGetStat(path, &st);
+    if (ret == -ENOENT) return 0;
+    if (ret < 0) return ret;
+    if (st.mode != type || st.attr || st.private_0 ||
+        st.size < minimum_mb * 2048u || st.size > maximum_mb * 2048u ||
+        (st.size & (st.size - 1)) || st.private_5 < 2048 || st.private_5 % st.size ||
+        st.size > in->apa_sectors || st.private_5 > in->apa_sectors - st.size) return 0;
+    *start = st.private_5; *sectors = st.size;
+    return 1;
+}
+
+int hddInstallInspectPartitions(HddInstall *in)
+{
+    HddInstall defaults = {.flags = HDD_INSTALL_PS2LINUX};
+    unsigned available = in->jail ? HDD_INSTALL_PAYLOAD : HDD_INSTALL_PS2LINUX;
+    memset(in->linux, 0, sizeof(in->linux));
+    in->contents_mb = 0;
+    for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
+        unsigned dependent = i == HDD_INSTALL_SWAP_INDEX ? HDD_INSTALL_PAYLOAD :
+            i < HDD_INSTALL_ROOT_INDEX ? HDD_INSTALL_PSBBN : HDD_INSTALL_PS2LINUX;
+        if (!(available & dependent)) continue;
+        unsigned minimum = hddInstallPartitionMb(&defaults, i);
+        unsigned maximum = i == HDD_INSTALL_MUSIC_INDEX ? 32768 :
+            i == HDD_INSTALL_HOME_INDEX ? HDD_INSTALL_HOME_MAX_MB : minimum;
+        int ret = existingExtent(in, linux_names[i], i == HDD_INSTALL_SWAP_INDEX ? 0x82u : 0x83u,
+                                 minimum, maximum, &in->linux[i].start, &in->linux[i].sectors);
+        if (ret < 0) return ret;
+        if (!ret) available &= ~dependent;
+    }
+    if (available & HDD_INSTALL_PSBBN) {
+        uint32_t start, sectors;
+        int ret = existingExtent(in, "__contents", 0x100, 1024, 32768, &start, &sectors);
+        if (ret < 0) return ret;
+        if (ret) in->contents_mb = sectors / 2048;
+        else available &= ~HDD_INSTALL_PSBBN;
+    }
+    in->music_mb = in->linux[HDD_INSTALL_MUSIC_INDEX].sectors / 2048;
+    in->linux_home_mb = in->linux[HDD_INSTALL_HOME_INDEX].sectors / 2048;
+    return available;
+}
+
+int hddInstallValidateExistingPartitions(const HddInstall *in)
+{
+    HddInstall defaults = {.flags = HDD_INSTALL_PS2LINUX};
+    for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
+        if (!hddInstallUsesLinuxPartition(in->flags, i)) continue;
+        uint32_t start, sectors;
+        unsigned mb = hddInstallPartitionMb(in, i);
+        unsigned minimum = hddInstallPartitionMb(&defaults, i);
+        unsigned maximum = i == HDD_INSTALL_MUSIC_INDEX ? 32768 :
+            i == HDD_INSTALL_HOME_INDEX ? HDD_INSTALL_HOME_MAX_MB : minimum;
+        if (mb < minimum || mb > maximum) return -EINVAL;
+        int ret = existingExtent(in, linux_names[i], i == HDD_INSTALL_SWAP_INDEX ? 0x82u : 0x83u,
+                                 mb, mb, &start, &sectors);
+        if (ret <= 0 || start != in->linux[i].start || sectors != in->linux[i].sectors)
+            return ret < 0 ? ret : -EINVAL;
+    }
+    if (in->flags & HDD_INSTALL_PSBBN) {
+        uint32_t start, sectors;
+        if (in->contents_mb < 1024 || in->contents_mb > 32768) return -EINVAL;
+        int ret = existingExtent(in, "__contents", 0x100, in->contents_mb, in->contents_mb, &start, &sectors);
+        if (ret <= 0) return ret < 0 ? ret : -EINVAL;
+    }
+    return 0;
+}
+
 int hddInstallPsbbnPartitions(HddInstall *in)
 {
     char path[96];
@@ -56,7 +128,7 @@ int hddInstallPsbbnPartitions(HddInstall *in)
         ret = hddCheckAllocation(mb * 2048u);
         hddInstallLog("Allocation check %s: rc=%d", linux_names[i], ret);
         if (ret < 0) return ret;
-        hddInstallStatus("Creating PSBBN partitions", i, in->flags & HDD_INSTALL_PS2LINUX ? 11 : 9);
+        hddInstallStatus("Creating APA partitions", i, in->flags & HDD_INSTALL_PS2LINUX ? 11 : 9);
         /* The stock driver's size lookup accepts 1G/2G, not 1024M/2048M. */
         snprintf(path, sizeof(path), "hdd0:%s,,,%u%c,%s", linux_names[i],
                  mb >= 1024 ? mb / 1024 : mb,
@@ -107,6 +179,7 @@ typedef struct {
     uint32_t input_offset, file_done, file_size;
     uint32_t blocks[HDD_INSTALL_LINUX_PARTITIONS + 3], inodes[HDD_INSTALL_LINUX_PARTITIONS + 3];
     char current[INSTALL_TAR_PATH];
+    unsigned char loader_header[20];
 } Payload;
 static int routePath(const char *name, const char **relative)
 {
@@ -155,7 +228,8 @@ static int stagePfsFile(Payload *p, const char *path)
 }
 static int mountTargets(Payload *p)
 {
-    for (unsigned i = 0; i < (p->updating ? 2u : 3u); i++) {
+    unsigned count = p->updating || (p->in->flags & HDD_INSTALL_EXISTING) ? 2 : 3;
+    for (unsigned i = 0; i < count; i++) {
         unsigned bit = 1u << pfs_slots[i];
         if (p->mounted & bit) continue;
         char mount[8], partition[32];
@@ -240,9 +314,20 @@ static int begin(void *context, const InstallTarEntry *entry)
     if (ret < 0) return ret;
     p->entry_finished = 0;
     snprintf(p->current, sizeof(p->current), "%s", entry->name);
-    if (p->archive == HI_PS2LINUX) { r = 8; relative = entry->name; }
-    else r = routePath(entry->name, &relative);
+    if (p->archive == HI_PS2LINUX) { r = HDD_INSTALL_ROOT_INDEX; relative = entry->name; }
+    else if (!(p->in->flags & HDD_INSTALL_PSBBN)) {
+        /* Use just the patched bootloader from the system archive. Its
+         * standalone path keeps it distinct from BB Navigator's entry point. */
+        if (strcmp(entry->name, required_paths[0])) { p->route = -3; return 0; }
+        if (entry->type != '0' || entry->size < 52 || entry->size > 1024 * 1024 || (p->required & 1))
+            return -EINVAL;
+        r = HDD_INSTALL_LINUX_PARTITIONS;
+        relative = HDD_INSTALL_LINUX_LOADER + 1;
+    } else r = routePath(entry->name, &relative);
     p->route = r;
+    if ((p->in->flags & HDD_INSTALL_EXISTING) && r == HDD_INSTALL_LINUX_PARTITIONS + 2) {
+        p->route = -3; return 0; /* Preserve the user's Contents PFS volume. */
+    }
     if (p->updating && r >= 0) {
         int preserve = r == 5 || r == HDD_INSTALL_LINUX_PARTITIONS + 2;
         if (r == HDD_INSTALL_LINUX_PARTITIONS + 1)
@@ -346,6 +431,12 @@ static int data(void *context, const void *bytes, unsigned size)
         return ret;
     }
     if (p->output < 0) return -EINVAL;
+    if (!(p->in->flags & HDD_INSTALL_PSBBN) && p->archive == HI_SYSTEM &&
+        p->file_done < sizeof(p->loader_header)) {
+        unsigned count = sizeof(p->loader_header) - p->file_done;
+        if (count > size) count = size;
+        memcpy(p->loader_header + p->file_done, bytes, count);
+    }
     while (done < size) {
         int n = genWrite(p->output, (void *)((const unsigned char *)bytes + done), size - done);
         if (n <= 0 || (unsigned)n > size - done) return n < 0 ? n : -EIO;
@@ -370,6 +461,11 @@ static int end(void *context)
         if (hddInstallRecoveryFault()) return HDD_INSTALL_ATA_TIMEOUT;
         ret = genClose(p->output); p->output = -1;
     }
+    if (ret >= 0 && !(p->in->flags & HDD_INSTALL_PSBBN) && p->archive == HI_SYSTEM &&
+        p->route == HDD_INSTALL_LINUX_PARTITIONS &&
+        (p->file_done < sizeof(p->loader_header) || memcmp(p->loader_header, "\x7f" "ELF\x01\x01", 6) ||
+         p->loader_header[18] != 8 || p->loader_header[19]))
+        ret = -EINVAL;
     p->entry_finished = ret >= 0;
     return ret;
 }
@@ -402,7 +498,7 @@ static int archives(Payload *p)
     InstallArchiveIo io = {p, readArchive, NULL};
     InstallTarSink sink = {p, begin, data, end};
     int ret = 0;
-    unsigned assets[4] = {HI_SYSTEM, HI_LANGUAGE}, count = 2;
+    unsigned assets[4] = {HI_SYSTEM, HI_LANGUAGE}, count = p->in->flags & HDD_INSTALL_PSBBN ? 2 : 1;
     if (hddInstallSelectedAsset(p->in, HI_CHANNELS)) assets[count++] = HI_CHANNELS;
     if (p->in->flags & HDD_INSTALL_PS2LINUX) assets[count++] = HI_PS2LINUX;
     if (p->updating) {
@@ -425,7 +521,9 @@ static int archives(Payload *p)
             snprintf(p->in->error, sizeof(p->in->error), "Could not open %s (error %d).", name, p->input);
             return p->input;
         }
-        hddInstallStatus(p->checking ? "Validating PSBBN archives" : "Installing PSBBN archives", a, count);
+        hddInstallStatus(p->checking ? "Validating PSBBN archives" :
+                         p->in->flags & HDD_INSTALL_PSBBN ? "Installing PSBBN archives" :
+                         "Installing standalone PS2 Linux", a, count);
         hddInstallLog("%s %s (%u compressed bytes)", p->checking ? "CHECK" : "EXTRACT", p->archive_path, (unsigned)p->in->sizes[i]);
         hddInstallLogFlush(p->in);
         if (p->checking) {
@@ -471,7 +569,8 @@ static int verifyRequired(const Payload *p)
 {
     char osd_path[64];
     const char *missing = NULL;
-    for (unsigned i = 0; i < REQUIRED_PATHS + REQUIRED_OSD; i++) {
+    unsigned required = p->in->flags & HDD_INSTALL_PSBBN ? REQUIRED_PATHS + REQUIRED_OSD : 1;
+    for (unsigned i = 0; i < required; i++) {
         if ((p->required & (1u << i)) ||
             (i == 1 && p->updating && p->in->update_enter &&
              p->in->update_enter != (hddInstallCircleConfirms(p->in) ? 'O' : 'X'))) continue;
@@ -493,19 +592,24 @@ int hddInstallPsbbnPayload(void *context, const HddFormatIo *io)
     HddInstall *in = context;
     Payload *p;
     int ret;
-    const char *step = "Preparing PSBBN filesystems";
-    unsigned char header[1024];
-    if (!in || !in->jail || !(in->flags & HDD_INSTALL_PSBBN)) return -EINVAL;
+    unsigned char header[1024] __attribute__((aligned(64)));
+    if (!in || !(in->flags & HDD_INSTALL_PAYLOAD) || (!in->jail && !(in->flags & HDD_INSTALL_EXISTING))) return -EINVAL;
+    int psbbn = !!(in->flags & HDD_INSTALL_PSBBN);
+    const char *step = psbbn ? "Preparing PSBBN filesystems" : "Preparing PS2 Linux filesystems";
     p = calloc(1, sizeof(*p)); if (!p) return -ENOMEM;
     in->error[0] = 0;
     p->in = in; p->input = p->output = -1;
+    unsigned filesystems = psbbn ? (in->flags & HDD_INSTALL_PS2LINUX ? 10 : 8) : 3;
+    unsigned prepared = 0;
     for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) {
-        if (!hddInstallPartitionMb(in, i)) continue;
+        if (!hddInstallUsesLinuxPartition(in->flags, i)) continue;
         uint32_t sum = 0, start = in->linux[i].start, sectors = in->linux[i].sectors;
         ret = hddInstallCancelPoint();
         if (ret < 0) goto done;
         /* Revalidate each exact extent through raw I/O before writing it. */
-        if (sectors != hddInstallPartitionMb(in, i) * 2048u || start < 2048 || start > 131072u * 2048 - sectors) { ret = -EINVAL; goto done; }
+        uint32_t limit = in->flags & HDD_INSTALL_EXISTING ? in->apa_sectors : 131072u * 2048;
+        if (sectors <= 8192 || sectors != hddInstallPartitionMb(in, i) * 2048u ||
+            start < 2048 || sectors > limit || start > limit - sectors) { ret = -EINVAL; goto done; }
         ret = io->read(io->context, start, 2, header); if (ret < 0) goto done;
         for (unsigned w = 1; w < 256; w++) sum += le32(header + 4 * w);
         hddInstallLog("APA header %s: checksum=0x%08x calculated=0x%08x start=%u length=%u type/flags=0x%x subs=%u",
@@ -514,26 +618,31 @@ int hddInstallPsbbnPayload(void *context, const HddFormatIo *io)
         if (sum != le32(header) || le32(header + 4) != 0x00415041 ||
             memcmp(header + 16, linux_names[i], strlen(linux_names[i]) + 1) ||
             le32(header + 64) != start || le32(header + 68) != sectors ||
-            le32(header + 72) != (i == 1 ? 0x82u : 0x83u) || le32(header + 76)) { ret = -EINVAL; goto done; }
-        hddInstallStatus("Preparing PSBBN filesystems", i, in->flags & HDD_INSTALL_PS2LINUX ? 10 : 8);
+            le32(header + 72) != (i == HDD_INSTALL_SWAP_INDEX ? 0x82u : 0x83u) || le32(header + 76)) { ret = -EINVAL; goto done; }
+        hddInstallStatus(step, prepared++, filesystems);
+        if ((i == HDD_INSTALL_MUSIC_INDEX && (in->flags & HDD_INSTALL_KEEP_MUSIC)) ||
+            (i == HDD_INSTALL_HOME_INDEX && (in->flags & HDD_INSTALL_KEEP_HOME))) {
+            hddInstallLog("Keeping filesystem in %s", linux_names[i]);
+            continue;
+        }
         hddInstallLog("MKFS %s: data LBA=%u sectors=%u", linux_names[i], (unsigned)(start + 8192), (unsigned)(sectors - 8192));
         hddInstallLogFlush(in);
-        if (i == 1) ret = installPsbbnSwap(io, start + 8192, sectors - 8192);
-        else if (i == 7) ret = installPsbbnMusic(io, start + 8192, sectors - 8192, (uint32_t)time(NULL));
+        if (i == HDD_INSTALL_SWAP_INDEX) ret = installPsbbnSwap(io, start + 8192, sectors - 8192);
+        else if (i == HDD_INSTALL_MUSIC_INDEX) ret = installPsbbnMusic(io, start + 8192, sectors - 8192, (uint32_t)time(NULL));
         else ret = installExt2Create(&p->fs[i], io, start + 8192, sectors - 8192, (uint32_t)time(NULL));
         hddInstallLog("MKFS %s rc=%d", linux_names[i], ret);
         if (ret < 0) goto done;
     }
-    step = "Mounting PSBBN partitions";
+    step = "Mounting archive destinations";
     ret = mountTargets(p); if (ret < 0) goto done;
-    step = "Extracting PSBBN archives";
+    step = psbbn ? "Extracting PSBBN archives" : "Extracting PS2 Linux archives";
     ret = archives(p); if (ret < 0) goto done;
     ret = hddInstallCancelPoint(); if (ret < 0) goto done;
     /* Every archive is decompressed exactly once. Its CRC, routes, bounds
      * and required boot files must pass before marking clean or enabling boot. */
     ret = verifyRequired(p); if (ret < 0) goto done;
-    step = "Writing the PSBBN game shortcut";
-    {
+    if (psbbn) {
+        step = "Writing the PSBBN game shortcut";
         InstallTarEntry entry = {0}; char shortcut[1024];
         ret = hddInstallGameShortcut(in, shortcut, sizeof(shortcut));
         if (ret < 0) goto done;
@@ -543,11 +652,11 @@ int hddInstallPsbbnPayload(void *context, const HddFormatIo *io)
         if (ret >= 0) ret = installExt2Data(p->fs[5], shortcut, entry.size);
         if (ret >= 0) ret = installExt2End(p->fs[5]);
         if (ret < 0) goto done;
+        /* Tar overlays never supply our generated component-specific settings. */
+        step = "Installing launchers and boot configuration";
+        ret = hddInstallWriteConfigs(in); if (ret < 0) goto done;
     }
-    /* Tar overlays never supply our generated component-specific settings. */
-    step = "Installing launchers and boot configuration";
-    ret = hddInstallWriteConfigs(in); if (ret < 0) goto done;
-    step = "Finalizing PSBBN filesystems";
+    step = "Finalizing archive filesystems";
     for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) if (p->fs[i]) {
         ret = hddInstallCancelPoint();
         if (ret >= 0) ret = installExt2Finish(p->fs[i]);
@@ -555,18 +664,18 @@ int hddInstallPsbbnPayload(void *context, const HddFormatIo *io)
     }
     ret = io->flush(io->context);
 done:
-    if (ret >= 0) step = "Unmounting PSBBN partitions";
+    if (ret >= 0) step = "Unmounting archive destinations";
     ret = unmountTargets(p, ret);
     for (unsigned i = 0; i < HDD_INSTALL_LINUX_PARTITIONS; i++) installExt2Free(p->fs[i]);
     if (ret >= 0) {
-        step = "Saving the PSBBN installation checkpoint";
+        step = "Saving the filesystem installation checkpoint";
         in->populated = 1; ret = hddInstallResumeSave(in);
     }
     if (ret < 0 && ret != -ECANCELED) {
         if (!*in->error) snprintf(in->error, sizeof(in->error), "%s failed (error %d).", step, ret);
         hddInstallLog("ERROR: %s", in->error);
     }
-    hddInstallLog("PSBBN population finished rc=%d entries=%u last=%s", ret, p->entries, p->current);
+    hddInstallLog("Filesystem population finished rc=%d entries=%u last=%s", ret, p->entries, p->current);
     hddInstallLogFlush(in);
     free(p); return ret;
 }

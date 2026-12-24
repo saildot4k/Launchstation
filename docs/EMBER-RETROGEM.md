@@ -1,6 +1,6 @@
 # Ember RetroGEM identity
 
-Backported from [NathanNeurotic/Launchstation at c184101e38d58dde5c41a43b95e0c8b07af5e10e](https://github.com/NathanNeurotic/Launchstation/tree/c184101e38d58dde5c41a43b95e0c8b07af5e10e).
+Backported from [NathanNeurotic upstream at c184101e38d58dde5c41a43b95e0c8b07af5e10e](https://github.com/saildot4k/R3LaunchELF/tree/c184101e38d58dde5c41a43b95e0c8b07af5e10e).
 The imported components are `src/ember_gameid.c`, the shared PS1 reader and
 serial parser changes in `src/popstarter_vcd.c` and `src/popstarter_gameid.c`,
 and the two Ember identity/handoff regression tests. Local integration retains

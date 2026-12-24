@@ -201,7 +201,7 @@ int main(void) {
 """
 cc = shutil.which("gcc") or shutil.which("clang")
 assert cc, "Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-pad-corners-") as temp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-pad-corners-") as temp:
     source, binary = Path(temp) / "icons.c", Path(temp) / "icons"
     source.write_text(code)
     subprocess.run([cc, "-std=c99", "-Wall", "-Wextra", "-Werror", str(source), "-lm", "-o", str(binary)], check=True)

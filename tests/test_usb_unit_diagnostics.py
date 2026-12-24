@@ -167,7 +167,7 @@ int main(void) {
 '''
 compiler = shutil.which("gcc") or shutil.which("clang")
 assert compiler,"Host C compiler required"
-with tempfile.TemporaryDirectory(prefix="launchstation-usb-unit-diag-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-usb-unit-diag-") as tmp:
     src = Path(tmp)/"check.c"
     src.write_text(code)
     for label,flags in (("fatfs",["-DEXFAT"]),("legacy",[])):

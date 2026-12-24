@@ -1,9 +1,7 @@
 //--------------------------------------------------------------
 //File name:   dash_tools.c
 //TOOLS: every wLaunchELF function with a friendly name and a short
-//description. Each entry dispatches the MISC command path through
-//dashRunMisc(), which opens the native dashboard version of each tool or
-//runs the command (disc, OSDSYS, network...) behind the loading overlay.
+//description. The TOOLS folder uses this same list.
 //--------------------------------------------------------------
 #include "dash_internal.h"
 #include "dash_sound.h"
@@ -13,6 +11,7 @@
 #include "https_client.h"
 #endif
 #include "init.h"
+#include "main_console_info.h"
 #include "filer_shared.h"
 #include <stddef.h>
 #include <stdlib.h>
@@ -24,7 +23,8 @@ enum ToolAction {
 	TA_EDITOR,
 	TA_USB_DIAG,
 	TA_CDVD_RIPPER,
-	TA_CHECK_UPDATES
+	TA_CHECK_UPDATES,
+	TA_HDD_EXPLOIT
 };
 
 typedef struct
@@ -34,13 +34,13 @@ typedef struct
 	const char *name;
 	const char *desc;
 	const char *note; /* safety note shown in the detail panel */
-	int confirm;      /* 1: ask before running, 2: dangerous or leaves Launchstation (red confirm) */
+	int confirm;      /* 1: ask before running, 2: dangerous or leaves R3LaunchELF (red confirm) */
 	size_t misc_offset;
 } Tool;
 
 #define MISC(field) offsetof(SETTING, field)
 
-static const Tool tools[] = {
+static const Tool all_tools[] = {
     {TA_HEADER, -1, "ESSENTIALS", NULL, NULL, 0, 0},
     {TA_BROWSER, DI_FOLDER, "File Browser", "Browse every device, copy, move, rename, delete, create folders, build and extract PSU saves, mount VMC images and launch anything.", "Press Triangle inside the browser for file operations; Square selects.", 0, 0},
     {TA_EDITOR, DI_TEXT, "Text Editor", "Edit text files or launch an ELF with custom arguments.", NULL, 0, 0},
@@ -50,25 +50,110 @@ static const Tool tools[] = {
     {TA_USB_DIAG, DI_USB, "USB unit diagnostics", "Load USB drivers if needed, then inspect cached units or manually probe logical USB unit 0 or 1 one at a time.", "Each manual probe is a synchronous IOP request and could freeze a failing console. Logical units may not match physical USB ports.", 0, 0},
     {TA_MISC, DI_HDD_MANAGER, "HDD Manager", "Create, remove, rename and expand APA partitions, view HDL game information and format the internal HDD.", "Partition changes and formatting are permanent.", 0, MISC(Misc_HddManager)},
     {TA_MISC, DI_MC, "Memory card exploit installer", "Install a memory card system-update exploit for this console, another model or region, or PSX/DESR.", "Writes system folders to the memory card. Follow the on-screen checks carefully.", 0, MISC(Misc_Exploit_Installer)},
+    {TA_HDD_EXPLOIT, DI_HDD, "HDD exploit installer",
+     "Install HDD system update to APA or APA-JAIL formatted drive. Requires internet access.",
+     "Installs or replaces the drive's system update with OSDMenu MBR and HOSDMenu by pcm720.", 0, 0},
     {TA_HEADER, -1, "SYSTEM", NULL, NULL, 0, 0},
-    {TA_MISC, DI_APP, "PS2 system browser", "Leave Launchstation and open the console's own Browser.", NULL, 2, MISC(Misc_PS2Browser)},
-    {TA_MISC, DI_APP, "OSDSYS", "Start the console's OSD (or the OSDSYS path configured in Launchstation).", NULL, 2, MISC(Misc_OSDSYS)},
-#ifdef ETH
-    {TA_MISC, DI_NETWORK_FOLDER, "FTP Server", "Transfer files using memory cards 0/1, USB units 0/1, HDD0 PFS partitions and ATA0. Required drivers load when FTP starts.", "Launchstation remains on the FTP screen until you stop the server.", 0, MISC(Misc_PS2Net)},
-#endif
+    {TA_MISC, DI_APP, "PS2 system browser", "Leave R3LaunchELF and open the console's own Browser.", NULL, 2, MISC(Misc_PS2Browser)},
+    {TA_MISC, DI_APP, "OSDSYS", "Start the console's OSD (or the OSDSYS path configured in R3LaunchELF).", NULL, 2, MISC(Misc_OSDSYS)},
+    {TA_MISC, DI_NETWORK_FOLDER, "FTP Server", "Transfer files using memory cards 0/1, USB units 0/1, HDD0 PFS partitions and ATA0. Required drivers load when FTP starts.", "R3LaunchELF remains on the FTP screen until you stop the server.", 0, MISC(Misc_PS2Net)},
     {TA_MISC, DI_INFO, "System information", "Console model, ROM version, boot path, loaded configuration and debug details.", NULL, 0, MISC(Misc_Debug_Info)},
-    {TA_MISC, DI_CHIP, "Build information", "Features and drivers included in this build of Launchstation.", NULL, 0, MISC(Misc_Show_Build_Info)},
+    {TA_MISC, DI_CHIP, "Build information", "Features and drivers included in this build of R3LaunchELF.", NULL, 0, MISC(Misc_Show_Build_Info)},
     {TA_MISC, DI_TEXT, "Font viewer", "Show every glyph of the active font.", NULL, 0, MISC(Misc_ShowFont)},
-    {TA_MISC, DI_INFO, "About Launchstation", "Credits and version.", NULL, 0, MISC(Misc_About_uLE)},
-#if defined(ETH) && defined(WLE_NATIVE_HTTPS)
+    {TA_MISC, DI_INFO, "About R3LaunchELF", "Credits and version.", NULL, 0, MISC(Misc_About_uLE)},
     {TA_CHECK_UPDATES, DI_UPDATE, "Check for updates", "Compare with the rolling latest release; a newer build can be downloaded, SHA-256 verified and installed in place.", NULL, 0, 0},
-#endif
     {TA_HEADER, -1, "POWER", NULL, NULL, 0, 0},
     {TA_MISC, DI_REFRESH, "Reboot IOP", "Restart the I/O processor and all device drivers. Devices are detected again when used.", NULL, 2, MISC(Misc_Reboot_IOP)},
     {TA_MISC, DI_POWER, "Power off", "Turn the console off.", NULL, 2, MISC(Misc_PS2PowerOff)},
 };
 
-#define NTOOLS ((int)(sizeof(tools) / sizeof(tools[0])))
+static Tool tools[sizeof(all_tools) / sizeof(all_tools[0])];
+static int tool_count;
+#define NTOOLS tool_count
+
+static int hddExploitAvailable(void)
+{
+#if defined(ETH) && defined(WLE_NATIVE_HTTPS) && !defined(NO_IOP_RESET)
+    if (console_is_PSX || !strncmp(ROMVER_data, "0180J", 5)) return 0;
+    for (unsigned i = 0; i < 4; i++)
+        if (ROMVER_data[i] < '0' || ROMVER_data[i] > '9') return 0;
+    return memcmp(ROMVER_data, "0200", 4) < 0;
+#else
+    return 0;
+#endif
+}
+
+static int toolAvailable(const Tool *tool)
+{
+	if (tool->action == TA_HDD_EXPLOIT)
+		return hddExploitAvailable();
+#ifndef ETH
+	if (tool->action == TA_MISC && tool->misc_offset == MISC(Misc_PS2Net))
+		return 0;
+#endif
+#if !defined(ETH) || !defined(WLE_NATIVE_HTTPS)
+	if (tool->action == TA_CHECK_UPDATES)
+		return 0;
+#endif
+	return 1;
+}
+
+static void formatHddExploitNote(char *out, size_t size, const char *base, const char *model)
+{
+	if (!strncmp(model, "SCPH-700", 8) || !strncmp(model, "DTL-H700", 8)) {
+		snprintf(out, size, "%s HDD autoboot requires an IDE mod and an HDD-capable replacement boot ROM based on a late 1.90 boot ROM.", base);
+		return;
+	}
+
+	/* Early model lookup can report a retail label for a TEST ROM.
+	 * The 0101JD ROMVER is shared by more than one TEST model. */
+	int unknown_model = !model[0] || !strcmp(model, "Unknown");
+	int early_test_rom = (!strncmp(ROMVER_data, "0100", 4) || !strncmp(ROMVER_data, "0101", 4)) &&
+	                     IsDtlConsoleIdentity(ROMVER_data, model);
+	int unresolved_test = early_test_rom && (unknown_model || !strncmp(model, "SCPH-", 5));
+	if (unresolved_test)
+		model = !strncmp(ROMVER_data, "0101JD", 6) ? "" : "DTL-H10000";
+
+	if (!strncmp(model, "SCPH-10000", 10) || !strncmp(model, "SCPH-15000", 10) ||
+	    !strncmp(model, "SCPH-18000", 10) || !strncmp(model, "DTL-H10000", 10) ||
+	    unresolved_test || (unknown_model && isPcCardCfEligible())) {
+		const char *name = unknown_model && !unresolved_test ? "" : model;
+		snprintf(out, size, "%s For HDD boot, this model%s%s%s needs hddload.irx, dev9.irx and atad.irx in mc?:/BIEXEC-SYSTEM.",
+		         base, name[0] ? " (" : "", name, name[0] ? ")" : "");
+		return;
+	}
+
+	snprintf(out, size, "%s", base);
+}
+
+static void filterTools(void)
+{
+	static char hdd_exploit_note[384];
+
+	tool_count = 0;
+	for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
+		if (!toolAvailable(&all_tools[i]))
+			continue;
+
+		Tool *tool = &tools[tool_count++];
+		*tool = all_tools[i];
+		if (tool->action == TA_HDD_EXPLOIT) {
+			formatHddExploitNote(hdd_exploit_note, sizeof(hdd_exploit_note),
+			                     tool->note, dashConsoleModelName());
+			tool->note = hdd_exploit_note;
+		}
+	}
+}
+
+const char *DashToolName(unsigned index)
+{
+	for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
+		const Tool *tool = &all_tools[i];
+		if (tool->action != TA_HEADER && toolAvailable(tool) && index-- == 0)
+			return tool->name;
+	}
+	return NULL;
+}
 
 static int tsel = 1, ttop;
 static float tsel_anim = 1.0f;
@@ -105,6 +190,8 @@ static int tMove(int d)
 
 static void toolsEnter(void)
 {
+	filterTools();
+	if (tsel >= NTOOLS) tsel = NTOOLS - 1;
 	ttop_anim = -1.0f;
 	if (tools[tsel].action == TA_HEADER)
 		tMove(1);
@@ -271,7 +358,7 @@ void dashHttpsCaPath(char *path, int path_size)
     if (path_size <= 0) return;
     if (dir[0]) {
         size_t len = strlen(dir);
-        int n = snprintf(path, path_size, "%s%sWLE-UPDATE-CA.PEM", dir,
+        int n = snprintf(path, path_size, "%s%sR3LAUNCHELF-CA.PEM", dir,
                          dir[len - 1] == '/' ? "" : "/");
         if (n > 0 && n < path_size && ensurePathDeviceStackReady(path)) {
             iox_stat_t stat;
@@ -408,13 +495,13 @@ static void checkUpdates(const char *ca_path)
 	HttpsResponse response;
 	char error[192], latest[80], asset_digest[80], updated[32], body[320];
 	const char headers[] =
-	    "User-Agent: Launchstation-PS2\r\n"
+	    "User-Agent: R3LaunchELF-PS2\r\n"
 	    "Accept: application/vnd.github+json\r\n";
 	int same = 0;
 
 	memset(&response, 0, sizeof(response));
 	error[0] = latest[0] = asset_digest[0] = '\0';
-	if (updateRequest("Checking for Launchstation updates",
+	if (updateRequest("Checking for R3LaunchELF updates",
 	                  SELF_UPDATE_API_PATH "/releases/tags/latest",
 	                  headers, ca_path, &response, error, sizeof(error)) < 0) {
 		updateCheckMessage(DI_WARNING, "Update check failed",
@@ -440,7 +527,7 @@ static void checkUpdates(const char *ca_path)
 
 	if (same) {
 		snprintf(body, sizeof(body), "This build (%.7s) matches the latest release.\nUpdated: %s", GIT_HASH, updated);
-		updateCheckMessage(DI_CHECK, "Launchstation is up to date", body, NULL);
+		updateCheckMessage(DI_CHECK, "R3LaunchELF is up to date", body, NULL);
 	} else {
 		char install_result[384];
 		int installed, relation;
@@ -472,12 +559,12 @@ static void checkUpdates(const char *ca_path)
 		         "Current: %.7s\nLatest: %.7s\nUpdated: %s\n\nInstall this newer build and refresh its bundled assets?",
 		         GIT_HASH, latest, updated);
 		dashLoadingEnd();
-		if (!dashModalConfirm("A newer Launchstation build is available",
+		if (!dashModalConfirm("A newer R3LaunchELF build is available",
 		                      body, "Install update", 0))
 			return;
 
 		install_result[0] = '\0';
-		dashLoadingBegin("Downloading and verifying Launchstation update");
+		dashLoadingBegin("Downloading and verifying R3LaunchELF update");
 		installed = selfUpdateInstall(ca_path, asset_digest, install_result, sizeof(install_result));
 		dashLoadingEnd();
 		if (installed == 0) {
@@ -486,7 +573,7 @@ static void checkUpdates(const char *ca_path)
 				DashApp app;
 				memset(&app, 0, sizeof(app));
 				dashStrCopy(app.path, wleBootElfPath(), sizeof(app.path));
-				dashStrCopy(app.title, "Launchstation", sizeof(app.title));
+				dashStrCopy(app.title, "R3LaunchELF", sizeof(app.title));
 				dashLaunchApp(&app, 0);
 			}
 		} else {
@@ -508,14 +595,14 @@ void dashToolsCheckUpdates(void)
 		         "This ELF identifies its commit as '%.7s'. Update checks need a usable Git commit ID.",
 		         GIT_HASH);
 		dashModalMessage(DI_WARNING, "Update check needs build information", body,
-		                 "Install a complete release package built with commit information, then restart Launchstation.");
+		                 "Install a complete release package built with commit information, then restart R3LaunchELF.");
 		return;
 	}
 
 	/* CA/device access and network stack changes use synchronous IOP RPCs.
 	 * Finish queued IO and any root-card status request before starting. */
-	dashLoadingBegin("Checking for Launchstation updates");
-	if (!dashWorkerAwaitAll("Checking for Launchstation updates")) {
+	dashLoadingBegin("Checking for R3LaunchELF updates");
+	if (!dashWorkerAwaitAll("Checking for R3LaunchELF updates")) {
 		dashLoadingEnd();
 		return;
 	}
@@ -531,7 +618,7 @@ void dashToolsCheckUpdates(void)
 		                   ca_path[0] ? ca_path : "Embedded CA bundle");
 		return;
 	}
-	if (!ensureDashboardIpNetworkReady()) {
+	if (!dashPrepareHttpsNetwork()) {
 		free(ca_data);
 		updateCheckMessage(DI_WARNING, "Update check unavailable",
 		                   dashboardIpNetworkError(), NULL);
@@ -622,6 +709,10 @@ static void dashToolsUsbUnitDiagnostics(void)
 
 static void runTool(const Tool *t)
 {
+	if (!toolAvailable(t)) {
+		dashToast(DASH_TOAST_WARN, "This tool is unavailable on this console or build");
+		return;
+	}
 	if (t->confirm) {
 		char body[200];
 		const char *action_label = t->confirm == 2 ? t->name : "Continue";
@@ -634,7 +725,7 @@ static void runTool(const Tool *t)
 	}
 	switch (t->action) {
 		case TA_MISC:
-			dashRunMisc((const char *)setting + t->misc_offset);
+			dashRunConfiguredCommand((const char *)setting + t->misc_offset);
 			break;
 		case TA_BROWSER:
 			dashNavigateFilesTab(NULL);
@@ -651,7 +742,38 @@ static void runTool(const Tool *t)
 		case TA_CHECK_UPDATES:
 			dashToolsCheckUpdates();
 			break;
+		case TA_HDD_EXPLOIT:
+			dashHddExploitInstaller();
+			break;
 	}
+}
+
+static const Tool *findToolPath(const char *path)
+{
+	const size_t prefix = sizeof(DASH_TOOLS_DIR) - 1;
+	if (strncasecmp(path, DASH_TOOLS_DIR, prefix))
+		return NULL;
+
+	for (unsigned i = 0; i < sizeof(all_tools) / sizeof(all_tools[0]); i++) {
+		const Tool *tool = &all_tools[i];
+		if (tool->action != TA_HEADER && !stricmp(path + prefix, tool->name))
+			return tool;
+	}
+	return NULL;
+}
+
+int DashIsToolPath(const char *path)
+{
+	return findToolPath(path) != NULL;
+}
+
+int DashRunToolPath(const char *path)
+{
+	const Tool *tool = findToolPath(path);
+	if (tool == NULL)
+		return 0;
+	runTool(tool);
+	return 1;
 }
 
 static void tPage(int direction)
@@ -722,7 +844,7 @@ static void toolsDraw(void)
 	const Tool *t = &tools[tsel];
 	int i;
 
-	dashDrawSectionTitle(lx, 68, "Tools", "everything Launchstation can do");
+	dashDrawSectionTitle(lx, 68, "Tools", "everything R3LaunchELF can do");
 	ttop = listCenteredTop(tsel, NTOOLS, rows);
 	ttop_anim = listSlideTop(ttop_anim, ttop, tsel, NTOOLS, rows,
 	                         dashApproach(0.0f, 1.0f, 14.0f * dashAnimSpeed(), dashFrameDelta()));

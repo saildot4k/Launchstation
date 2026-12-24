@@ -120,7 +120,7 @@ code += function('static void bootBegin(') + function('static void bootUpdate(')
 # Run the production entry sequence, ending just before its never-ending loop.
 entry = function('void DashRun(')
 entry = entry[:entry.index('\t/* the dashboard is the only shell: it never returns */')]
-code += entry + '(void)in;(void)next_device_poll;(void)next_disc_poll;(void)next_remote_poll;\n}\n'
+code += entry + '(void)in;(void)next_device_poll;(void)next_disc_poll;\n}\n'
 code += r'''
 static int settleBackgroundWork(const char *title) {
  assert(title&&!startup_audio_ready);present();return settle_ok;

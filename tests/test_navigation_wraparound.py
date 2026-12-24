@@ -102,10 +102,8 @@ static struct {
  FILEINFO *files;unsigned char *mark;u64 free_bytes;
 } fb;
 enum { FB_SORT_STORED,FB_SORT_NAME,FB_SORT_TITLE,FB_SORT_SIZE,FB_SORT_DATE };
-static int file_show,file_sort,fb_show=1,fb_sort=FB_SORT_NAME;
+static int file_show,fb_show=1,fb_sort=FB_SORT_NAME;
 static int browser_usb_jobs,browser_usb_input_rearm;
-static struct { char Misc[MAX_NAME]; } config={"MISC/"}, *setting=&config;
-static int isMisc(const char *dir) { return !strcmp(dir,"MISC/"); }
 static void dashStrCopy(char *out,const char *in,int n) { snprintf(out,n,"%s",in); }
 static int compareName(const void *a,const void *b) { return strcmp(((const FILEINFO *)a)->name,((const FILEINFO *)b)->name); }
 static void fbSortFiles(FILEINFO *files,int n) { qsort(files,n,sizeof(*files),compareName); }
@@ -176,7 +174,7 @@ code += widgets[ip_start:ip_end] + "*selected=sel; *animated=sel_anim; }\n"
 for macro in ("LIST_Y", "ROW_H", "ROWS"):
     code += re.search(r"^#define " + macro + r" .+$", hdd, re.M).group() + "\n"
 code += "static struct { int n; } hm;\n"
-hdd_start = hdd.index("\t\tif (hm.n > 0)", hdd.index("void dashHddManager("))
+hdd_start = hdd.index("\t\tif (hm.n > 0)", hdd.index("static void hddManagerOpen("))
 hdd_end = hdd.index("\t\tif (sel != prev)", hdd_start)
 code += "static void hddNavigate(DashInput in) { int wrapped=0;\n" + hdd[hdd_start:hdd_end] + "}\n"
 code += r"""
@@ -230,7 +228,7 @@ static void checkParentCompletion(void) {
   if(n)assert(!strcmp(fb.files[fb.sel].name,name));
   assert(fb.free_valid && fb.free_bytes==123456);
   assert(fb.card_type==card_type && fb.ps1_free==ps1_free);
-  assert(file_sort==1 && file_show==fb_show && !fb.nmarked);
+  assert(file_show==fb_show && !fb.nmarked);
   assert(!browser_usb_jobs && browser_usb_input_rearm==(storage==1));
  }
  /* A late result from a previous folder must not move the current view. */
@@ -239,8 +237,8 @@ static void checkParentCompletion(void) {
   j->gen=fb.gen-!abandoned;j->abandoned=abandoned;j->n=1;
   int sel=fb.sel,top=fb.top,card_type=fb.card_type,ps1_free=fb.ps1_free;float anim=fb.sel_anim;
   listDone(j);assert(fb.sel==sel && fb.top==top && fb.sel_anim==anim);
-  const char *card_roots[]={"mc0:/","mc1:/","mmce0:/","mmce1:/"};
-  for(int port=0;port<4;port++) {
+  const char *card_roots[]={"mc0:/","mc1:/","mmce0:/","mmce1:/","xfrom0:/"};
+  for(unsigned port=0;port<sizeof(card_roots)/sizeof(*card_roots);port++) {
    FbListJob *failed=calloc(1,sizeof(*failed));assert(failed);
    failed->files=calloc(1,sizeof(*failed->files));assert(failed->files);
    failed->gen=fb.gen;failed->n=-12;snprintf(failed->path,sizeof(failed->path),"%s",card_roots[port]);

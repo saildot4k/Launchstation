@@ -30,7 +30,7 @@ code = r"""
 enum {STORAGE_STACK_DEFAULT, STORAGE_STACK_MMCE, STORAGE_STACK_MX4SIO};
 static int storage_driver_stack_mode, mx4sio_driver_running, loads, load_ok;
 static int loadMmceModules(void) { loads++; return load_ok; }
-static struct { int TV_mode, screen_x, screen_y; char Misc[64], Misc_PS2Net[64]; } config, *setting = &config;
+static struct { int TV_mode, screen_x, screen_y; } config, *setting = &config;
 """ + video_modes + r"""
 static int updates, checks, invalidations, accept,can576=1,effective_mode;
 static int is576pSupported(void) { return can576; }
@@ -47,16 +47,8 @@ static int dashModalKeepVideo(void) { return accept; }
 code += function("src/init.c", "int loadMmceModulesForGameID(")
 code += function("src/draw_gs.c", "static int requestedTVMode(")
 code += function("src/dash_settings.c", "static int previewVideoMode(")
-code += function("src/lang.c", "const char *getMiscEntryDisplayName(")
 code += r"""
 int main(void) {
- strcpy(setting->Misc,"MISC/");strcpy(setting->Misc_PS2Net,"MISC/PS2Net");
- assert(!strcmp(getMiscEntryDisplayName("MISC/","PS2Net"),"FTP Server"));
- assert(!strcmp(getMiscEntryDisplayName("usb0:/","PS2Net"),"PS2Net"));
- assert(!strcmp(setting->Misc_PS2Net,"MISC/PS2Net"));
- strcpy(setting->Misc,"Tools/");strcpy(setting->Misc_PS2Net,"Tools/CustomFTP");
- assert(!strcmp(getMiscEntryDisplayName("Tools/","CustomFTP"),"FTP Server"));
- assert(!strcmp(getMiscEntryDisplayName("Tools/","Configure"),"Configure"));
  for(int stack=0;stack<=2;stack++) for(int mx=0;mx<=1;mx++) for(int ok=0;ok<=1;ok++) {
   loads=0;storage_driver_stack_mode=stack;mx4sio_driver_running=mx;load_ok=ok;
   int safe=stack!=STORAGE_STACK_MX4SIO && !mx;

@@ -45,7 +45,7 @@ static void ftpFrame(const LsFtpStatus *status, int stopping)
 		dashTextFit(x + 24, y + 228, w - 48, line, DASH_FS_SMALL, DASH_C_TEXT2);
 	}
 	dashTextFit(x + 24, y + 258, w - 48,
-				stopping ? "Closing files and connections..." : "Stop FTP to return to Launchstation.",
+				stopping ? "Closing files and connections..." : "Stop FTP to return to R3LaunchELF.",
 				DASH_FS_SMALL, DASH_C_TEXT3);
 	if (!stopping)
 		dashModalHintRow(x + 24, y + h - 42, 0, NULL, dashBackIcon(), "Cancel");
@@ -57,8 +57,7 @@ int DashFtpServer(void)
 	LsFtpStatus status;
 	int stopping = 0, ok = 1;
 	u64 next_poll = 0;
-	/* No worker callbacks, device probes, artwork IO, remote launch commands
-	 * or ISO receiver polling run inside this screen. Rendering and controller input remain. */
+	/* Only rendering and controller input run while the FTP screen owns the session. */
 	if (!dashWorkerAwaitAll("Preparing FTP Server"))
 		return 0;
 	filerRootMcPollIdle();

@@ -8,7 +8,6 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "src/dash_editor.c").read_text()
 widgets = (root / "src/dash_widgets.c").read_text()
-classic = (root / "src/editor_input.c").read_text()
 header = (root / "include/launchelf.h").read_text()
 dash_header = (root / "include/dash_internal.h").read_text()
 
@@ -49,12 +48,12 @@ code += dash_header[api_start:api_end]
 code += re.search(r"^#define DASH_SELECT_EXTRA_W .+$", dash_header, re.M).group() + "\n"
 layout_start = header.rfind("enum ", 0, header.index("VKEY_LAYOUT_ABC"))
 code += header[layout_start:header.index("};", layout_start) + 2] + "\n"
-for name in ("VKEY_LAYOUT_COLS", "VKEY_LAYOUT_ROWS", "VKEY_LAYOUT_SIZE", "VKEY_EDITOR_COLS", "VKEY_EDITOR_SIZE"):
+for name in ("VKEY_LAYOUT_COLS", "VKEY_LAYOUT_ROWS", "VKEY_LAYOUT_SIZE"):
     code += re.search(rf"^#define {name} .+$", header, re.M).group() + "\n"
 code += (root / "src/virtual_keyboard.c").read_text().replace('#include "launchelf.h"', "")
-table_start = classic.index("const unsigned char EditorSpecialChars[]")
-table_end = classic.index(";", classic.index("const int EditorSpecialCharCount")) + 1
-code += classic[table_start:table_end] + "\n"
+table_start = widgets.index("static const unsigned char EditorSpecialChars[]")
+table_end = widgets.index(";", widgets.index("static const int EditorSpecialCharCount")) + 1
+code += widgets[table_start:table_end] + "\n"
 doc_end = source.index("} EdDoc;") + len("} EdDoc;")
 code += source[source.rfind("typedef struct", 0, doc_end):doc_end] + "\n"
 for name in ("ED_MAX_SIZE", "ED_TAB", "ED_X", "ED_Y", "ED_W", "ED_ROW", "ED_KB_PADDING", "ED_KB_BOTTOM"):

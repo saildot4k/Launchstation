@@ -15,7 +15,7 @@
 #define MAJOR 2
 #define MINOR 1
 
-/* Retain Launchstation's preferred two bounded startup probes per port. */
+/* Retain R3LaunchELF's preferred two bounded startup probes per port. */
 #define MMCE_PING_ATTEMPTS 2
 
 const char *mmce_product_ids[] = {"Unknown", "SD2PSX", "MemCard PRO2", "PicoMemcard+", "PicoMemcardZero"};

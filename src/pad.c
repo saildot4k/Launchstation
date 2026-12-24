@@ -12,10 +12,12 @@ u32 new_pad, new_pad_t[2];
 u32 joy_value = 0;
 static u64 rpt_time[2];
 static int rpt_count[2];
-static int pad_reopen_active;
 
 void clearPadPressState(void)
 {
+#ifdef DVRP
+	psxRemoteClear();
+#endif
 	memset(old_pad_t, 0, sizeof(old_pad_t));
 	memset(new_pad_t, 0, sizeof(new_pad_t));
 	memset(paddata_t, 0, sizeof(paddata_t));
@@ -61,6 +63,9 @@ int readpad_noKBnoRepeat(void)
 	}                                       //ends for
 	new_pad = new_pad_t[0] | new_pad_t[1];  //This has only new button bits
 	paddata = paddata_t[0] | paddata_t[1];  //This has all pressed button bits
+#ifdef DVRP
+	if (psxRemoteMerge(&paddata, &new_pad, 0)) return 1;
+#endif
 	return (ret[0] | ret[1]);
 }
 //------------------------------
@@ -140,6 +145,9 @@ int readpad_no_KB(void)
 	}      //ends for
 	new_pad = new_pad_t[0] | new_pad_t[1];
 	paddata = paddata_t[0] | paddata_t[1];  //This has all pressed button bits
+#ifdef DVRP
+	if (psxRemoteMerge(&paddata, &new_pad, 1)) return 1;
+#endif
 	return (ret[0] | ret[1]);
 }
 //------------------------------
@@ -352,15 +360,10 @@ void waitPadReady(int port, int slot)
 {
 	int state, lastState;
 	char stateString[16];
-	u64 deadline = pad_reopen_active ? Timer() + 1000 : 0;
 
 	state = padGetState(port, slot);
 	lastState = -1;
 	while ((state != PAD_STATE_DISCONN) && (state != PAD_STATE_STABLE) && (state != PAD_STATE_FINDCTP1)) {
-		if (pad_reopen_active) {
-			if (Timer() >= deadline)
-				return;
-		}
 		DelayThread(1000); /* Cooperate while PADMAN is negotiating after a reset. */
 		if (state != lastState)
 			padStateInt2String(state, stateString);
@@ -426,35 +429,11 @@ int setupPad(void)
 		if (state != PAD_STATE_DISCONN && state != PAD_STATE_STABLE && state != PAD_STATE_FINDCTP1)
 			return 0;
 	}  //ends for (port)
+#ifdef DVRP
+	psxRemoteStart();
+#endif
 	return 1;
 }
-//---------------------------------------------------------------------------
-// Fully rebind the EE libpad client after a runtime USB/IOP topology change.
-// Re-running setupPad() on top of stale RPC/port bindings is intermittent on
-// real hardware; close both ports and end the client before reopening them.
-//---------------------------------------------------------------------------
-int reopenPadPorts(void)
-{
-	int attempt, ok;
-
-	for (attempt = 0; attempt < 2; attempt++) {
-		padPortClose(1, 0);
-		padPortClose(0, 0);
-		padEnd();
-		DelayThread((attempt ? 100 : 50) * 1000);
-		pad_reopen_active = 1;
-		ok = setupPad();
-		pad_reopen_active = 0;
-		if (ok) {
-			clearPadPressState();
-			return 1;
-		}
-	}
-
-	clearPadPressState();
-	return 0;
-}
-
 //---------------------------------------------------------------------------
 // End of file: pad.c
 //---------------------------------------------------------------------------

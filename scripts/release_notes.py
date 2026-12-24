@@ -7,8 +7,8 @@ import re
 import subprocess
 
 ASSETS = (
-    "APP_LAUNCHSTATION.zip", "APP_LAUNCHSTATION.psu",
-    "APP_LAUNCHSTATION-DS.zip", "APP_LAUNCHSTATION-DS.psu",
+    "APP_R3LAUNCHELF.zip", "APP_R3LAUNCHELF.psu",
+    "APP_R3LAUNCHELF-DS.zip", "APP_R3LAUNCHELF-DS.psu",
 )
 
 

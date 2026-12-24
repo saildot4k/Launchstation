@@ -38,6 +38,7 @@ typedef struct {unsigned pressed;} DashInput;
 #define DASH_FS_SMALL 0.66f
 #define DASH_FS_CAPTION 0.6f
 #define DASH_VW 640
+static int SCREEN_WIDTH=640;
 #define DASH_VH view_h
 static float view_h=448;
 static int debug_review,debug_result,debug_rows=8,debug_top=-1,debug_fault,debug_update;
@@ -75,13 +76,18 @@ void hddInstallLog(const char *fmt,...){fault_line=fmt;snapshot.next++;}
 static int DC(int r,int g,int b,int a){assert(!r&&!g&&!b&&a==255);return 0;}
 static void dashGfxBeginFrame(void){assert(debug_fault);drawn=0;file_seen=raw_seen=restart_seen=stage_seen=0;}
 void hddInstallLogSnapshot(HddInstallLogSnapshot *out){*out=snapshot;}
-int hddInstallLogRead(unsigned n,char out[HDD_INSTALL_LOG_COLS]){assert(n>=snapshot.first&&n<snapshot.next);if(!drawn)first_drawn=n;drawn++;snprintf(out,HDD_INSTALL_LOG_COLS,"row %u",n);return 1;}
+int hddInstallLogRead(unsigned n,char out[HDD_INSTALL_LOG_COLS],int *danger){*danger=n%2;assert(n>=snapshot.first&&n<snapshot.next);if(!drawn)first_drawn=n;drawn++;snprintf(out,HDD_INSTALL_LOG_COLS,"row %u",n);return 1;}
 static void dashRenderScene(void){assert(!debug_fault);}
 static void dashModalBackdrop(float k){assert(k==1);}
 static void dashModalPanel(float x,float y,float w,float h,float k){assert(x>=0&&y>=0&&x+w<=640&&y+h<=view_h&&k==1);}
 static void dashIcon(int icon,float x,float y,float size,int c){(void)icon;(void)c;assert(x>=20&&y>=20&&x+size<=620&&y+size<=view_h-20);}
 static float dashTextFit(float x,float y,float w,const char*s,float scale,int color){
- (void)scale;(void)color;assert(x>=20&&x+w<=620&&y>=20&&y+14<=view_h-20);
+ unsigned row;
+ if(sscanf(s,"row %u",&row)==1){
+  assert(color==(row%2?DASH_C_DANGER:DASH_C_TEXT));
+  assert(w==SCREEN_WIDTH-94);
+ }
+ (void)scale;assert(x>=20&&x+w<=620&&y>=20&&y+14<=view_h-20);
  if(debug_fault){
   if(y==38)assert(strstr(s,watchdog?"RPC timeout":"ATA timeout"));
   file_seen|=!strcmp(s,snapshot.status);
@@ -100,7 +106,7 @@ static void dashRect(float x,float y,float w,float h,int c){if(debug_fault&&!x&&
 }
 static int dashColorA(int c,float a){(void)a;return c;}
 static float dashClampf(float x,float a,float b){return x<a?a:x>b?b:x;}
-static void dashGfxScissorPush(float x,float y,float w,float h){assert(!clipped&&h==debug_rows*24&&x>=20&&x+w<=620&&y+h<view_h-70);clipped=1;}
+static void dashGfxScissorPush(float x,float y,float w,float h){assert(w==SCREEN_WIDTH-94&&!clipped&&h==debug_rows*24&&x>=20&&x+w<=620&&y+h<view_h-70);clipped=1;}
 static void dashGfxScissorPop(void){assert(clipped);clipped=0;}
 static void dashDrawScrollbar(float x,float y,float h,float first,int visible,int total){
  assert(!clipped&&x>=20&&x+5<=620&&y>=20&&y+h<view_h-70);
@@ -126,6 +132,7 @@ static void dashGfxPresent(void){
  }
 }
 '''
+code+=function('static float debugPanelWidth(')+function('static float debugLogWidth(')
 code+=function('static void debugInput(')+function('static void debugDraw(')+function('static u32 debugFaultButtons(')+function('static void debugShowFault(')
 code+=r'''
 int main(void){
@@ -144,6 +151,8 @@ int main(void){
   assert(scrollbar_height==debug_rows*24&&scrollbar_visible==debug_rows&&scrollbar_total==50+1);
   debug_review=1;debug_result=-1;drawn=0;debugDraw("Installer failed");assert(closed_hint==1&&drawn==(unsigned)debug_rows);
  }
+ SCREEN_WIDTH=608;drawn=0;debugDraw("Narrow viewport");assert(debugLogWidth()==514);
+ SCREEN_WIDTH=640;
  debug_review=0;cancel_state=HDD_INSTALL_CANCEL_READY;debugDraw("Installer");assert(cancel_hint==1);
  cancel_state=HDD_INSTALL_CANCEL_DISABLED;debug_review=1;
  snapshot.first=300;snapshot.next=556;debug_top=100;drawn=0;debugDraw("History rollover");assert(first_drawn==300);

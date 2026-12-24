@@ -18,7 +18,7 @@ source = root / "iop/oldlibs/ps2ftpd/src"
 cc = os.environ.get("CC") or shutil.which("gcc") or shutil.which("clang")
 if not cc:
     raise SystemExit("A host C compiler is required")
-with tempfile.TemporaryDirectory(prefix="launchstation-ftp-network-") as tmp:
+with tempfile.TemporaryDirectory(prefix="r3launchelf-ftp-network-") as tmp:
     work = Path(tmp)
     exe = work / "ftp-server"
     subprocess.run([
@@ -83,6 +83,10 @@ with tempfile.TemporaryDirectory(prefix="launchstation-ftp-network-") as tmp:
         lines = []
         first.retrlines("LIST", lines.append)
         assert sum(line.endswith(" folder") for line in lines) == 1
+        assert set(first.nlst("-al", "/")) == set(names)
+        flagged = []
+        first.retrlines("LIST -a", flagged.append)
+        assert flagged == lines
         first.cwd("folder")
         first.cwd(".")
         assert first.pwd() == "/folder/"

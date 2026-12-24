@@ -1,4 +1,4 @@
-"""Protect Launchstation's automatic rolling-release publication contract.
+"""Protect R3LaunchELF's automatic rolling-release publication contract.
 
 This is a host-side workflow test. It does not publish anything.
 """
@@ -29,8 +29,8 @@ assert "gh api --method PATCH" in publish
 assert publish.index('for asset in "${assets[@]}"') < publish.index("gh release upload")
 assert publish.index("gh release upload") < publish.index("gh api --method PATCH")
 assert publish.index("gh api --method PATCH") < publish.index("gh release edit")
-for asset in ("APP_LAUNCHSTATION.psu", "APP_LAUNCHSTATION.zip",
-              "APP_LAUNCHSTATION-DS.psu", "APP_LAUNCHSTATION-DS.zip"):
+for asset in ("APP_R3LAUNCHELF.psu", "APP_R3LAUNCHELF.zip",
+              "APP_R3LAUNCHELF-DS.psu", "APP_R3LAUNCHELF-DS.zip"):
     assert asset in publish
 
 # Fail the PR before shipping if the release's embedded shell script has

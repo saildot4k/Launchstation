@@ -395,7 +395,7 @@ int LaunchEmberGame(const char *path, char *message, size_t message_size)
 		}
 		/* The live mount number can change when both USB devices enumerate.
 		 * Always hand both the loader and Ember argv[0] the remounted path,
-		 * not the number selected by Launchstation's former IOP stack. */
+		 * not the number selected by R3LaunchELF's former IOP stack. */
 		snprintf(fullpath, sizeof(fullpath), "%s", remounted_elf);
 	}
 

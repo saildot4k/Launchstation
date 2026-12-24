@@ -28,8 +28,10 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "hdd_format.h"
+#include "hdd_backup.h"
 #include "hdd_install.h"
 #include "hdd_partition_dates.h"
+#include "hdd_system_passwords.h"
 typedef uint32_t u32;
 typedef uint64_t u64;
 typedef struct { u32 lba, size; unsigned char data[]; } hddAtaTransfer_t;
@@ -140,7 +142,17 @@ static int fileXioDread(int fd, iox_dirent_t *de) {
     scan_position++; return 1;
 }
 static int fileXioDclose(int fd) { assert(fd == 100 && live_scans == 1); live_scans--; return 0; }
+static int pw_state, checks, repairs, reviews, confirm, ftp;
 static int fileXioDevctl(const char *dev, int cmd, void *arg, int alen, void *buf, int blen) {
+    if (cmd == HDD_DEVCTL_SYSTEM_PASSWORDS) {
+        HddSystemPasswords *req=arg;
+        assert(!strcmp(dev,"hdd0:") && alen==sizeof(*req) && !buf && !blen);
+        assert(req->sector[HDD_PW_NET]==262144 && req->sector[HDD_PW_SYSTEM]==524288);
+        if (!req->repair) {checks++;return pw_state;}
+        assert(confirm && reviews && (int)req->repair==pw_state);
+        assert(slotFor("hdd0:__net")<0 && slotFor("hdd0:__system")<0);
+        repairs++;return 0;
+    }
     if (cmd == HDIOC_READSECTOR) {
         hddAtaTransfer_t *request = arg;
         assert(!strcmp(dev, "hdd0:") && request && alen == sizeof(*request));
@@ -231,15 +243,33 @@ static void checkDateOrder(void)
     assert(partitionDatesDrop(rows, scratch, 5, 0) == 0 && rows[0].part == &parts[2]);
 }
 #define DI_HDD 1
+#define DI_CHECK 2
+#define DI_WARNING 3
+#define ETH
+typedef struct {const char *label,*value;} DashTableRow;
+static int isFtpServerRunning(void){return ftp;}
+static int dashWorkerAwaitAll(const char *title){assert(title);return !busy;}
+static int dashModalConfirmTable(const char *title, const DashTableRow *rows, int n, const char *ok, int danger) {
+    assert(title && n==3 && !strcmp(ok,"Repair") && danger);
+    assert(!strcmp(rows[0].label,"__net") && !strcmp(rows[1].label,"__system"));
+    for(int i=0;i<2;i++)assert(strstr(rows[i].value,pw_state&(1<<i)?"missing":"correct"));
+    reviews++;return confirm;
+}
 static char status_body[320];
 static const char *hddStatusInfoText(int status) { return status == 0 ? "APA formatted" : "Drive status"; }
 static const char *hddStatusShortText(int status) { return status == 0 ? "READY" : "NO APA"; }
 static void dashModalMessage(int icon, const char *title, const char *body, const char *detail) {
-    assert(icon == DI_HDD && !strcmp(title, "HDD status") && detail);
+    if(icon==DI_HDD)assert(!strcmp(title, "HDD status") && detail);
+    else assert(icon==DI_CHECK || icon==DI_WARNING);
     dashStrCopy(status_body, body, sizeof(status_body));
 }
 '''
 code += function("static void actStatus(")
+code += function("static int unmountForRename(")
+start = source.index("case HOP_SYSTEM_PASSWORDS:")
+code += "static int runJob(HddJob *j, const char *title, int cancelable){assert(title&&!cancelable);switch(j->op){\n"
+code += source[start:source.index("case HOP_PARTITION_DATES:",start)] + "default:assert(0);}return 1;}\n"
+code += function("static int runSystemPasswordJob(") + function("static void actSystemPasswords(")
 code += r'''
 static void put32(unsigned offset, u32 value) {
     for (unsigned i = 0; i < 4; i++) format_boot[offset + i] = value >> (i * 8);
@@ -312,7 +342,32 @@ static void preMount(int i, int part) {
     snprintf(mountedParty[i], sizeof(mountedParty[i]), "hdd0:+TEST%d", part);
     dashStrCopy(driver_mounts[i], mountedParty[i], sizeof(driver_mounts[i])); latestMount = i;
 }
+static void testPasswords(void) {
+    reset();hm.formatted=1;
+    actSystemPasswords();assert(!checks); /* missing partitions */
+    strcpy(hm.parts[0].name,"__net");hm.parts[0].main_sector=262144;
+    strcpy(hm.parts[1].name,"__system");hm.parts[1].main_sector=524288;
+    ftp=1;actSystemPasswords();ftp=0;
+    hm.scan_error=-EIO;actSystemPasswords();hm.scan_error=0;
+    assert(!checks && !reviews);
+    preMount(3,3);
+    assert(pfsMountForInfo("hdd0:__net")>=0 && pfsMountForInfo("hdd0:__system")>=0);
+    pw_state=-EEXIST;actSystemPasswords();assert(strstr(status_body,"unchanged"));
+    pw_state=0;actSystemPasswords();assert(strstr(status_body,"already"));
+    assert(checks==2 && !reviews && !repairs && !unmounts);
+    pw_state=3;actSystemPasswords();assert(reviews==1 && !unmounts && !repairs);
+    confirm=1;
+    int pinned=slotFor("hdd0:__net");Party_vmcIndex[pinned]=0;
+    actSystemPasswords();assert(!repairs && !unmounts && strstr(status_body,"VMC"));
+    Party_vmcIndex[pinned]=-1;
+    for(pw_state=1;pw_state<=3;pw_state++) {
+        actSystemPasswords();assert(repairs==pw_state && strstr(status_body,"verified"));
+    }
+    assert(unmounts==2 && mountedCount()==1 && slotFor("hdd0:+TEST3")==3);
+    puts("PASS: APA password repair review, cancellation, FTP, VMC and mount isolation");
+}
 int main(void) {
+    testPasswords();
     HddJob apps = {0};
     reset(); systemAppsRun(&apps);
     assert(apps.ret == HDD_MENU_HOSDMENU && mountedCount() == 1 && mounts == 1);
@@ -374,6 +429,7 @@ int main(void) {
     assert(scan.ret == 0 && scan.n == 3 && scan.used_mb == 1152);
     assert(scan.filesystem == HDD_FS_APA && format_reads == 3);
     assert(scan.parts[0].raw_mb == 384 && scan.parts[1].raw_mb == 256 && scan.parts[2].raw_mb == 512);
+    assert(scan.parts[0].main_sector == 3 * 262144 && scan.parts[1].main_sector == 2 * 262144);
     assert(scan.parts[0].date_sector == 3 * 262144 && scan.parts[0].created.day == 3);
     assert(!scan.parts[1].date_sector && !scan.parts[2].date_sector);
     checkDateOrder();
