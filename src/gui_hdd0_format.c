@@ -68,7 +68,8 @@ int getHddDVRPParty(const char *path, const FILEINFO *file, char *party, char *d
 		pfs_ix = getDVRPPartyMountIndex(party_buf);
 		if (pfs_ix < 0)
 			pfs_ix = 0;
-		snprintf(dir, MAX_PATH, "dvr_pfs%d:%s", pfs_ix, p);
+		snprintf(dir, MAX_PATH, "dvr_pfs%c:%.*s", '0' + pfs_ix,
+		         MAX_PATH - (int)sizeof("dvr_pfs0:"), p);
 	}
 
 	return 0;

@@ -901,6 +901,18 @@ static void pickListDone(void *arg)
 
 	if (pk.active && j->gen == pk.gen && pk.entries != NULL) {
 		pk.n = 0;
+#ifdef UDPFS
+		if (j->n < 0 && !strncmp(j->path, "udpfs:", 6)) {
+			/* Never offer a failed listing as an empty backup folder.
+			 * Reopening the device uses the browser's guarded IOP reset. */
+			dashDevicesUdpfsUnavailable();
+			free(j->files);
+			free(j);
+			pickOpen("");
+			dashToast(DASH_TOAST_WARN, "UDPFS could not be read. Open it again to reconnect.");
+			return;
+		}
+#endif
 		if (j->n < 0 && (!strncmp(j->path, "mc0:", 4) || !strncmp(j->path, "mc1:", 4))) {
 			free(j->files);
 			free(j);
@@ -1264,7 +1276,7 @@ static int pickPath(const char *title, const char *start_dir, int mode, const ch
 					}
 				}
 				sel = 0;
-			} else if (has_use && sel == 0) {
+			} else if (has_use && sel == 0 && !pk.loading) {
 				dashStrCopy(out, pk.dir, out_size);
 				result = 1;
 				break;

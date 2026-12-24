@@ -4,6 +4,7 @@
 #include "launchelf.h"
 #include "init.h"
 #include "main_actions.h"
+#include "gui_hdd0_format.h"
 #include "main_gameid.h"
 #include "main_history.h"
 #include "dash.h"
@@ -230,25 +231,16 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 		goto ELFchecked;
 	} else if (!strncmp(path, "dvr_hdd0:/", 10)) {
 #ifdef DVRP
-		if (!console_is_PSX)
-			goto ELFnotFound;
-		loadDVRPHddModules();
-		if ((t = checkELFheader(path)) <= 0)
-			goto ELFnotFound;
-		//coming here means the ELF is fine
-		snprintf(party, sizeof(party), "dvr_hdd0:%s", path + 10);
-		p = strchr(party, '/');
-		if (p != NULL) {
-			snprintf(fullpath, sizeof(fullpath), "dvr_pfs0:%s", p);
-			*p = 0;
-			fullpath[7] = (getDVRPPartyMountIndex(party) == 1) ? '1' : '0';
-		} else {
-			snprintf(fullpath, sizeof(fullpath), "dvr_pfs%d:/", (getDVRPPartyMountIndex(party) == 1) ? 1 : 0);
-		}
-		goto ELFchecked;
-#else
-		goto ELFnotFound;
+		/* Resolve the browser's fixed DVRFILE volume and check the exact
+		 * loader target while the dashboard and pads are still active. */
+		if (console_is_PSX && loadDVRPHddModules() &&
+		    getHddDVRPParty(path, NULL, party, fullpath) == 0 &&
+		    mountDVRPParty(party) >= 0)
+			goto CheckELF_fullpath;
 #endif
+		LaunchArgsClear();
+		snprintf(ctx->main_msg, MAX_PATH, "PSX DVR volume unavailable: %.*s", MAX_NAME, path);
+		return;
 	} else if (!strncmp(path, "xfrom", 5)) {
 #ifdef XFROM
 		if (!console_is_PSX)
@@ -579,10 +571,13 @@ Recurse_for_ESR:  //Recurse here for PS2Disc command with ESR disc
 		t = 0;
 	ELFnotFound:
 		LaunchArgsClear();
+		/* Leave room for the translated error even on deep paths. */
+		const char *reason = t == 0 ? LNG(is_Not_Found) : LNG(This_file_isnt_an_ELF);
+		int path_limit = MAX_PATH - (int)strlen(reason) - 4;
 		if (t == 0)
-			sprintf(ctx->main_msg, "%s %s.", fullpath, LNG(is_Not_Found));
+			snprintf(ctx->main_msg, MAX_PATH, "%.*s %s.", path_limit, fullpath, reason);
 		else
-			sprintf(ctx->main_msg, "%s: %s.", LNG(This_file_isnt_an_ELF), fullpath);
+			snprintf(ctx->main_msg, MAX_PATH, "%s: %.*s.", reason, path_limit, fullpath);
 		return;
 	}
 }

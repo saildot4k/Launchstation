@@ -2317,11 +2317,32 @@ static int backupDestination(const char *path)
 	return hddBackupDevice(path);
 }
 
+#ifdef UDPFS
+static int partitionUdpfsReady(void)
+{
+	int ready = dashDevicesEnsureUdpfs();
+	if (ready < 0) return 0;
+	/* A network reset also unloaded APA/PFS. Restore the HDD even if the
+	 * server is still offline, before any post-restore partition scan. */
+	dashDevicesStartForPath("hdd0:");
+	return ready && dashDevicePathReady("udpfs:") && dashDevicePathReady("hdd0:");
+}
+#endif
+
 /* Keep the user-facing path, including the selected filename, separate
  * from the driver path. The popup owns progress, so omit the activity pill. */
 static int runPartitionJob(HddJob *j, int action, const char *path)
 {
 	char title[64];
+#ifdef UDPFS
+	/* The server may have disappeared during the confirmation dialog. */
+	if ((action == HDD_BACKUP_SAVE || action == HDD_BACKUP_RESTORE) &&
+	    !strncmp(path, "udpfs:", 6) && !partitionUdpfsReady()) {
+		hddJobFree(j);
+		dashModalMessage(DI_WARNING, "Transfer unavailable", "Check the UDPFS server and internal HDD, then try again.", path);
+		return 0;
+	}
+#endif
 	j->size = action;
 	if (action == HDD_BACKUP_ESTIMATE)
 		dashStrCopy(title, "Estimating backup size", sizeof(title));
@@ -2377,6 +2398,9 @@ static void actBackup(HddPart *part)
 
 	if (!dashWorkerAwaitAll("Preparing storage")) return;
 	if (!(save ? backupDestination(path) : hddBackupDevice(path)) ||
+#ifdef UDPFS
+	    (!strncmp(path, "udpfs:", 6) && !partitionUdpfsReady()) ||
+#endif
 	    prepareTransferDeviceStacks(path, "hdd0:/") < 0 || !isPathDeviceStackLoaded(path) ||
 	    !isPathDeviceStackLoaded("hdd0:")) {
 		dashModalMessage(DI_WARNING, title, "The selected device and internal HDD must both be available.", NULL);
@@ -2425,10 +2449,25 @@ static void actBackup(HddPart *part)
 	}
 	int ret = j->ret;
 	if (ret < 0) {
+		const char *connection = NULL;
+#ifdef UDPFS
+		/* The worker has closed the archive and APA handles and attempted
+		 * cleanup. Recover the drivers, never replay a partially written job. */
+		if (!strncmp(path, "udpfs:", 6) && ret != -EINPROGRESS) {
+			unsigned int generation = getIopResetGeneration();
+			if (!partitionUdpfsReady())
+				connection = "Check the UDPFS server and internal HDD, then try again.";
+			else if (generation != getIopResetGeneration())
+				connection = "UDPFS reconnected. Start the transfer again.";
+		}
+#endif
 		snprintf(detail, sizeof(detail), "Error %d", ret);
 		if (j->backup.cleanup < 0 && !save)
 			snprintf(detail, sizeof(detail), "Incomplete partition: %s", j->backup.pending);
+		else if (j->backup.cleanup < 0)
+			dashStrCopy(detail, "An incomplete backup file may remain.", sizeof(detail));
 		dashModalMessage(DI_WARNING, save ? "Backup failed" : "Restore failed",
+		    connection ? connection :
 		    ret == -EINPROGRESS ? "Restart the console for APA journal recovery before using the HDD." :
 		    ret == -EEXIST ? (save ? "A file with that name already exists. Choose another name." :
 		                     "The partition already exists. Restore never replaces an existing partition.") :
@@ -2446,7 +2485,14 @@ static void actBackup(HddPart *part)
 		dashModalMessage(DI_CHECK, save ? "Partition backup complete" : "Partition restored",
 		                 save ? path : j->backup.name, detail);
 	}
-	if (j->backup.changed && ret != -EINPROGRESS) afterChange();
+	if (j->backup.changed && ret != -EINPROGRESS) {
+		if (isPathDeviceStackLoaded("hdd0:")) afterChange();
+		else {
+			hm.changed = 1;
+			hm.scan_error = -ENODEV;
+			invalidatePartitionCaches();
+		}
+	}
 	hddJobFree(j);
 }
 

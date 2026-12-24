@@ -712,6 +712,10 @@ void dashDevicesRefreshMemoryCards(DashDevice *devices, int count);
 typedef void (*DashProbeDone)(const char *mount, int ok, void *user);
 int dashDevicesStart(const DashDevice *dev, DashProbeDone cb, void *user);
 void dashDevicesStartForPath(const char *path);  /* driver for a path's device */
+#ifdef UDPFS
+void dashDevicesUdpfsUnavailable(void);
+int dashDevicesEnsureUdpfs(void); /* UI thread, -1 if the wait was cancelled */
+#endif
 const char *dashDiscStatus(void);
 int dashMcPresent(int port);
 int dashDevicePathReady(const char *path);

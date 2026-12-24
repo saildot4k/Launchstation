@@ -26,7 +26,8 @@ enum {HIOCNSUB=1,HIOCGETSIZE,HIOCGETPARTSTART,HIOCADDSUB,HIOCFLUSH,HDIOC_MAXSECT
 typedef int iox_stat_t;
 static unsigned char src[2][SIZE], dst[2][SIZE], archive[2*SIZE+8192];
 static unsigned cursor, slice, pos, len, commits, creates, removed, writeFail, fileExists, exists;
-static unsigned estimating, opened, updates;
+static unsigned estimating, opened, updates, archiveClosed, partitionClosed;
+static int disconnected;
 static void dashWorkerStatus(const char*s,unsigned n,unsigned total){
     assert(s&&total&&n<=total);
     if(estimating)assert(!strcmp(s,"Reading allocation map"));
@@ -46,15 +47,17 @@ static int genOpen(const char*p,int mode){
 }
 static int genWrite(int fd,const void*p,unsigned n){
     assert(fd==8&&pos+n<=sizeof(archive));if(n>4373)n=4373;
+    if(disconnected && pos>=1048576)return -ETIMEDOUT;
     memcpy(archive+pos,p,n);pos+=n;len=pos;return n;
 }
 static int genRead(int fd,void*p,unsigned n){
     assert(fd==8);if(n>len-pos)n=len-pos;if(n>997)n=997;
+    if(disconnected && pos>=1048576)return -ETIMEDOUT;
     memcpy(p,archive+pos,n);pos+=n;return n;
 }
-static int genClose(int fd){assert(fd==8);return 0;}
+static int genClose(int fd){assert(fd==8);archiveClosed++;return 0;}
 static int genRenameNoReplace(const char*a,const char*b){assert(strstr(a,".tmp")&&strstr(b,".BIN"));return 0;}
-static int genRemove(char*p){(void)p;return 0;}
+static int genRemove(char*p){(void)p;return disconnected?-ETIMEDOUT:0;}
 static void filerSizeCacheInvalidate(const char*p){(void)p;}
 static int fileXioGetStat(const char*p,int*s){(void)s;assert(!strcmp(p,"hdd0:+TEST"));return exists?0:-ENOENT;}
 static int fileXioOpen(const char*p,int mode,int a){
@@ -62,7 +65,7 @@ static int fileXioOpen(const char*p,int mode,int a){
     if(mode!=1){assert(mode==14&&strstr(p,",,,8M,PFS"));creates++;commits=0;}
     return 9;
 }
-static int fileXioClose(int fd){assert(fd==9);return 0;}
+static int fileXioClose(int fd){assert(fd==9);partitionClosed++;return 0;}
 static int fileXioRemove(const char*p){assert(strstr(p,"hdd0:LS.PFS.")==p);removed++;return 0;}
 static int fileXioIoctl2(int fd,int cmd,void*p,unsigned n,void*out,int size){
     assert(fd==9&&!out&&!size);
@@ -170,6 +173,13 @@ int main(int argc,char**argv){
     /* 6 main and 2 sub chunks, including two short final chunks. */
     assert(predicted==320+2048+16*8+8+8*1048576ULL-2048);
     estimating=0;
+    /* A failed network write closes both handles. The server may also
+     * reject cleanup, so the dashboard needs the separate cleanup status. */
+    HddBackupJob interrupted=j;
+    disconnected=1;archiveClosed=partitionClosed=0;
+    assert(hddBackupRun(&interrupted,HDD_BACKUP_SAVE,"udpfs:/TEST.BIN")==-ETIMEDOUT);
+    assert(archiveClosed==1&&partitionClosed==1&&interrupted.cleanup==-ETIMEDOUT);
+    disconnected=0;updates=0;
     assert(!hddBackupRun(&j,HDD_BACKUP_SAVE,p));assert(len==j.bytes&&len==predicted&&updates==17);
     FILE*f=fopen(argv[1],"wb");assert(f&&fwrite(archive,1,len,f)==len&&!fclose(f));
     memset(&j,0,sizeof(j));p="udpfs:/TEST.BIN";
@@ -184,7 +194,14 @@ int main(int argc,char**argv){
     exists=1;assert(hddBackupRun(&j,HDD_BACKUP_RESTORE,p)==-EEXIST&&!creates);exists=0;
     writeFail=1;assert(hddBackupRun(&j,HDD_BACKUP_RESTORE,p)==-EIO&&removed==1&&!commits);writeFail=0;
     archive[len-1]^=1;assert(hddBackupRun(&j,HDD_BACKUP_RESTORE,p)<0&&removed==2&&!commits);
-    archive[len-1]^=1;assert(!hddBackupRun(&j,HDD_BACKUP_RESTORE,p)&&commits==2);
+    archive[len-1]^=1;
+    disconnected=1;archiveClosed=partitionClosed=0;
+    assert(hddBackupRun(&j,HDD_BACKUP_VERIFY,p)==-ETIMEDOUT);
+    assert(archiveClosed==1&&!partitionClosed&&removed==2);
+    assert(hddBackupRun(&j,HDD_BACKUP_RESTORE,p)==-ETIMEDOUT);
+    assert(archiveClosed==2&&partitionClosed==1&&removed==3&&!commits);
+    disconnected=0;
+    assert(!hddBackupRun(&j,HDD_BACKUP_RESTORE,p)&&commits==2);
     for(unsigned i=0;i<2;i++){
         unsigned char*map=src[i]+(i?8:8200)*512;
         for(unsigned k=0;k<SIZE;k++){
